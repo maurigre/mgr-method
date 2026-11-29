@@ -90,6 +90,18 @@ export function lerBatch(saida, pedidos) {
 }
 
 // `git ls-tree -r -z`: cada entrada é `<modo> <tipo> <oid>\t<caminho>\0`, com o caminho em bytes crus.
+// `git rev-parse --show-toplevel HEAD`: `<raiz>\n<commit>\n`. O commit é a ÚLTIMA linha, porque a raiz
+// absoluta pode conter quebra de linha (QUAL-2). Saída fora desse formato é `{ ok: false }`.
+export function lerRaizECommit(saida) {
+  const texto = saida.toString("utf8");
+  const corpo = texto.endsWith("\n") ? texto.slice(0, -1) : texto;
+  const quebra = corpo.lastIndexOf("\n");
+  const toplevel = corpo.slice(0, quebra);
+  const commit = corpo.slice(quebra + 1);
+  if (quebra <= 0 || !path.isAbsolute(toplevel) || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) return { ok: false };
+  return { ok: true, toplevel, commit };
+}
+
 const CABECALHO_DA_ARVORE = [/^[0-7]{6}$/, /^[a-z]+$/, /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/];
 
 export function lerArvore(saida) {
@@ -200,9 +212,7 @@ export function createReviewIo({ env = process.env, tmpRoot = os.tmpdir() } = {}
       // A raiz do checkout e o commit dele, na pasta do submódulo (quem decide é o núcleo, DT-5).
       submoduleHead(cwd, caminho) {
         const resultado = git(path.join(cwd, caminho), ["rev-parse", "--show-toplevel", "HEAD"]);
-        if (!gitOk(resultado)) return { ok: false };
-        const [toplevel, commit] = resultado.stdout.toString("utf8").split("\n");
-        return { ok: true, toplevel, commit };
+        return gitOk(resultado) ? lerRaizECommit(resultado.stdout) : { ok: false };
       },
     },
   };

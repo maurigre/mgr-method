@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import path from "node:path";
 import { Buffer } from "node:buffer";
 import { review } from "../../src/commands/review.js";
-import { createReviewIo, lerArvore, lerBatch } from "../../bin/review-io.js";
+import { createReviewIo, lerArvore, lerBatch, lerRaizECommit } from "../../bin/review-io.js";
 import { getMessages } from "../../src/core/messages.js";
 import { GUIDE_PATH, PROOF_FILE, buildPrompt } from "../../src/sdd/external-review.js";
 import { readExternalReview, readReviewConsent } from "../../src/plugins/registry.js";
@@ -1204,5 +1204,49 @@ test("should refuse a path the feature removed that came back as an ignored spec
   const amb = ambienteDe({ root, reviewIo });
   assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 1);
   assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["b.js"]))]);
+  assert.deepEqual(falso.chamadas(), []);
+});
+
+test("should read the checkout root and commit of rev-parse with the commit as the last line, even when the root has a line break", () => {
+  const commit = "c".repeat(40);
+  assert.deepEqual(lerRaizECommit(Buffer.from(`/repo/m\n${commit}\n`)), { ok: true, toplevel: "/repo/m", commit });
+  assert.deepEqual(lerRaizECommit(Buffer.from(`/re\npo/m\n${commit}\n`)), { ok: true, toplevel: "/re\npo/m", commit });
+  for (const saida of [`${commit}\n`, `relativa/m\n${commit}\n`, `/repo/m\nnao-e-commit\n`, `/repo/m\n${"c".repeat(39)}\n`, ""]) {
+    assert.deepEqual(lerRaizECommit(Buffer.from(saida)), { ok: false }, JSON.stringify(saida));
+  }
+});
+
+test("should review a submodule whose folder is absent, as in a sparse checkout, as not initialized", async () => {
+  const { root, reviewIo } = cenario();
+  const commit = git(root, "rev-parse", "HEAD").trim();
+  git(root, "update-index", "--add", "--cacheinfo", `160000,${commit},m`);
+  git(root, "commit", "-qm", "gitlink sem pasta");
+  git(root, "update-index", "--skip-worktree", "m");
+  assert.equal(existsSync(path.join(root, "m")), false);
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 0, amb.err.join("\n"));
+  assert.deepEqual(lerProva(root).entries[0].files.find((arquivo) => arquivo.path === "m"), { path: "m", state: "submodule", commit });
+});
+
+test("should refuse a submodule below an ancestor that is a link, without running git in it", async () => {
+  const { root, reviewIo, falso } = cenario();
+  const commit = git(root, "rev-parse", "HEAD").trim();
+  git(root, "update-index", "--add", "--cacheinfo", `160000,${commit},d/m`);
+  writeFileSync(path.join(root, ".gitignore"), "specs/\n.mgr-core/\n/d\n");
+  git(root, "add", ".gitignore");
+  git(root, "commit", "-qm", "gitlink aninhado");
+  git(root, "update-index", "--skip-worktree", "d/m");
+  const fora = tempDir("mgr-review-ancestral-");
+  mkdirSync(path.join(fora, "m"));
+  symlinkSync(fora, path.join(root, "d"));
+  const pastasDoGit = [];
+  const submoduleHead = (cwd, caminho) => {
+    pastasDoGit.push(caminho);
+    return reviewIo.git.submoduleHead(cwd, caminho);
+  };
+  const amb = ambienteDe({ root, reviewIo: { ...reviewIo, git: { ...reviewIo.git, submoduleHead } } });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 1);
+  assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["d/m"]))]);
+  assert.deepEqual(pastasDoGit, []);
   assert.deepEqual(falso.chamadas(), []);
 });

@@ -207,17 +207,20 @@ function lerNoCommit(repo, commit, paths, git, opcoes = {}) {
 // A cópia local de um caminho, sem seguir link em nenhum componente (DT-5; SEC-2): se um ancestral não
 // existe ou não é diretório de verdade (arquivo, link), o caminho não existe na cópia local e nada é lido
 // fora do repositório. Arquivo pelos bytes, link pelo alvo em bytes; qualquer outro erro de leitura sobe.
-function ancestraisSaoDiretorios(repo, caminho) {
+// Os ancestrais do caminho na cópia local: `clear` (todos diretórios de verdade), `absent` (algum não
+// existe) ou `blocked` (algum é link ou arquivo). Nada além deles é consultado antes desta resposta.
+function ancestrais(repo, caminho) {
   const partes = caminho.split("/");
   for (let fim = 1; fim < partes.length; fim += 1) {
     const ancestral = lstatSync(path.join(repo, ...partes.slice(0, fim)), { throwIfNoEntry: false });
-    if (ancestral === undefined || !ancestral.isDirectory()) return false;
+    if (ancestral === undefined) return "absent";
+    if (!ancestral.isDirectory()) return "blocked";
   }
-  return true;
+  return "clear";
 }
 
 function lerCopiaLocal(repo, caminho) {
-  if (!ancestraisSaoDiretorios(repo, caminho)) return { kind: "absent" };
+  if (ancestrais(repo, caminho) !== "clear") return { kind: "absent" };
   const absoluto = path.join(repo, caminho);
   const estado = lstatSync(absoluto, { throwIfNoEntry: false });
   if (estado === undefined) return { kind: "absent" };
@@ -230,9 +233,15 @@ function lerCopiaLocal(repo, caminho) {
 // pasta = checkout; raiz no repositório pai = não inicializado (Q-3; medido: ali o `rev-parse` sobe até o
 // pai); outra raiz ou falha do git = ilegível, que diverge. Antes do git (SEC-2), a pasta e cada ancestral
 // têm de ser diretórios de verdade: um link levaria o git, e a comparação da raiz, para fora do repositório.
+// Os ancestrais são conferidos antes de qualquer consulta à pasta. Pasta ausente, com o caminho livre de
+// link e arquivo (checkout esparso, por exemplo), é não inicializado: o revisor só vê o ponteiro (Q-3).
 function lerSubmodulo(repo, caminho, git) {
+  const livre = ancestrais(repo, caminho);
+  if (livre === "blocked") return { kind: "unreadable" };
+  if (livre === "absent") return { kind: "uninitialized" };
   const pasta = lstatSync(path.join(repo, caminho), { throwIfNoEntry: false });
-  if (!ancestraisSaoDiretorios(repo, caminho) || pasta === undefined || !pasta.isDirectory()) return { kind: "unreadable" };
+  if (pasta === undefined) return { kind: "uninitialized" };
+  if (!pasta.isDirectory()) return { kind: "unreadable" };
   const lido = git.submoduleHead(repo, caminho);
   if (!lido.ok) return { kind: "unreadable" };
   const raiz = realpathSync(lido.toplevel);

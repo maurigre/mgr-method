@@ -7,7 +7,6 @@ import path from "node:path";
 import { Buffer } from "node:buffer";
 import { specArchive, specStatus } from "../../src/commands/spec.js";
 import { PROOF_FILE } from "../../src/sdd/external-review.js";
-import { inspectSdd } from "../../src/sdd/sdd-check.js";
 import { getMessages } from "../../src/core/messages.js";
 import { createReviewIo } from "../../bin/review-io.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
@@ -89,6 +88,8 @@ const arquivar = ({ root, idioma, reviewIo }) => {
   return { codigo, out, err, mensagens, io };
 };
 
+const AVISOS_SEM_GUIA = 11;
+
 const recusa = (mensagens, ...linhas) => [mensagens.errorPrefix(mensagens.specArchiveRefused("x")), ...linhas];
 
 function arquivadaComDispensa(idioma) {
@@ -102,7 +103,6 @@ for (const idioma of IDIOMAS) {
   for (const [variante, configuracao] of [["sem config", null], ["com enabled false", CONFIG_DESLIGADA]]) {
     test(`should archive without calling git when the external review is off (${variante}) [${idioma}]`, () => {
       const root = montarFatia({ configuracao });
-      const avisos = inspectSdd(root).warnings.length;
       const { codigo, out, err, mensagens } = arquivar({ root, idioma, reviewIo: { git: gitQueLanca() } });
 
       assert.equal(codigo, 0);
@@ -110,7 +110,7 @@ for (const idioma of IDIOMAS) {
       assert.deepEqual(out, [
         mensagens.specArchiveMoving(ORIGEM, DESTINO),
         mensagens.specArchiveDone(ORIGEM, DESTINO),
-        mensagens.specArchiveSddWarnings(avisos),
+        mensagens.specArchiveSddWarnings(AVISOS_SEM_GUIA),
       ]);
       assert.equal(existsSync(path.join(root, "specs", "archive", `${DATA}-x`)), true);
     });
@@ -429,3 +429,16 @@ test("should refuse a 0.7.0 proof whose present path lost its bytes even when th
   assert.equal(codigo, 1);
   assert.deepEqual(err, recusa(mensagens, mensagens.specArchiveReviewStale(["caf�.txt"])));
 });
+
+for (const [descricao, guia, avisos] of [
+  ["a guide whose rule IDs each start one item", "1. (SEC-4) a.\n\n2. (SEC-2) b.\n", 10],
+  ["a guide with a repeated rule ID", "1. (SEC-4) a.\n\n2. (SEC-4) b.\n", 11],
+]) {
+  test(`should count the guide warnings in the archive with the external review off and ${descricao}`, () => {
+    const root = montarFatia({ configuracao: null });
+    writeFileSync(path.join(root, "docs", "sdd", "09-review-rules.md"), guia);
+    const { codigo, out, mensagens } = arquivar({ root, idioma: "en", reviewIo: { git: gitQueLanca() } });
+    assert.equal(codigo, 0);
+    assert.equal(out.at(-1), mensagens.specArchiveSddWarnings(avisos));
+  });
+}

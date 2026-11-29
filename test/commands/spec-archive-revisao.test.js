@@ -416,3 +416,16 @@ test("should refuse a reviewed submodule whose pointer changed or that was remov
     assert.deepEqual(err, recusa(mensagens, mensagens.specArchiveReviewStale(["m"])));
   }
 });
+
+test("should refuse a 0.7.0 proof whose present path lost its bytes even when the other name has the same content", () => {
+  const conteudo = "igual\n";
+  const hash = createHash("sha256").update(conteudo).digest("hex");
+  const root = montarFatia({ prova: provaCom({ ...REVISAO, files: [{ path: "caf�.txt", state: "present", sha256: hash }] }) });
+  writeFileSync(Buffer.concat([Buffer.from(`${root}${path.sep}`), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x2e, 0x74, 0x78, 0x74])]), conteudo);
+  git(root, "add", "-A");
+  git(root, "commit", "-qm", "outro nome, mesmo conteudo");
+  const mensagens = getMessages("en");
+  const { codigo, err } = arquivar({ root, idioma: "en", reviewIo: reviewIoReal() });
+  assert.equal(codigo, 1);
+  assert.deepEqual(err, recusa(mensagens, mensagens.specArchiveReviewStale(["caf�.txt"])));
+});

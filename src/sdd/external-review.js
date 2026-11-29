@@ -205,9 +205,9 @@ export function duplicateRuleIds(texto) {
 
 // A citação tem de estar no item da regra citada (§3.1): a de outra regra, ou de fora de qualquer item,
 // não bloqueia. A normalização de espaços (DT-8) continua valendo dentro do item.
-function citacaoDoGuia(achado, guide) {
+function citacaoDoGuia(achado, guide, itens) {
   if (!guide.present) return rebaixar("no-guide");
-  const textos = ruleItems(guide.text).get(ruleId(achado.rule));
+  const textos = itens.get(ruleId(achado.rule));
   if (textos === undefined) return rebaixar("rule-not-in-guide");
   // Dois itens com o mesmo ID quebram a citação (como a `SPEC-2` para a spec): não bloqueia (E-2).
   if (textos.length > 1) return rebaixar("rule-ambiguous");
@@ -227,8 +227,10 @@ function citacaoDaSpec(achado, specSources) {
 export function checkCitations(response, { guide, specSources, round }) {
   const rebaixadas = [];
   const standards = [];
+  // Os itens do guia são lidos uma vez por resposta, não a cada achado.
+  const itens = guide.present ? ruleItems(guide.text) : new Map();
   for (const achado of response.standards) {
-    const citacao = citacaoDoGuia(achado, guide);
+    const citacao = citacaoDoGuia(achado, guide, itens);
     if (citacao.confirmed) standards.push({ id: `R${round}-S${standards.length + 1}`, ...achado, rule: ruleId(achado.rule) });
     else rebaixadas.push({ text: `${achado.file}:${achado.line} ${achado.violation}`, demotedFrom: "standards", reason: citacao.reason, rule: achado.rule, quote: achado.quote });
   }
@@ -284,24 +286,22 @@ export function decodePaths(nomes) {
 // A espécie de cada caminho no commit (R4-P1), pela árvore da borda. Só dois pares existem (DT-2):
 // `blob` com modo de arquivo, executável ou link é arquivo; `commit` com `160000` é submódulo (gitlink).
 // Entrada ausente é removido; qualquer outro par é `{ ok: false }`, nunca "removido" (RN-3).
-// O nome casa pelos bytes exatos. `lossy` só serve ao archive (resposta 10): a prova da 0.7.0 que perdeu
-// bytes acha o arquivo de agora pela decodificação tolerante, que era a que a 0.7.0 aplicava, e nunca
-// no lugar de um nome válido que decodifique igual. A revisão nova não usa: seus nomes são UTF-8.
+// O nome casa pelos bytes exatos. `lossy` só serve ao archive (resposta 10; DT-4): um caminho da prova
+// da 0.7.0 sem entrada exata, mas com uma entrada que decodificada com perda dá o mesmo texto, é
+// `lossy-match`: a prova dizia algo de um nome que perdeu bytes, e ela vence. O hash ou o commit da
+// entrada de outro nome nunca confirma a identidade. A revisão nova não usa: seus nomes são UTF-8.
 const MODOS_DE_ARQUIVO = new Set(["100644", "100755", "120000"]);
+const LOSSY_MATCH = "lossy-match";
 const MODO_DE_SUBMODULO = "160000";
 
 export function classifyPaths(paths, entries, { lossy = false } = {}) {
   const porCaminho = new Map(entries.filter((entrada) => ehUtf8(entrada.path)).map((entrada) => [entrada.path.toString("utf8"), entrada]));
-  if (lossy) {
-    for (const entrada of entries) {
-      const nome = entrada.path.toString("utf8");
-      if (!porCaminho.has(nome)) porCaminho.set(nome, entrada);
-    }
-  }
+  const comPerda = new Set(lossy ? entries.filter((entrada) => !ehUtf8(entrada.path)).map((entrada) => entrada.path.toString("utf8")) : []);
   const classified = [];
   for (const caminho of paths) {
     const entrada = porCaminho.get(caminho);
-    if (entrada === undefined) classified.push({ path: caminho, state: "deleted" });
+    if (entrada === undefined && comPerda.has(caminho)) classified.push({ path: caminho, state: LOSSY_MATCH });
+    else if (entrada === undefined) classified.push({ path: caminho, state: "deleted" });
     else if (entrada.type === "blob" && MODOS_DE_ARQUIVO.has(entrada.mode)) classified.push({ path: caminho, state: "present", oid: entrada.oid, mode: entrada.mode });
     else if (entrada.type === "commit" && entrada.mode === MODO_DE_SUBMODULO) classified.push({ path: caminho, state: "submodule", commit: entrada.oid });
     else return { ok: false };
@@ -320,6 +320,7 @@ export function fileHashes(classificados, objetos) {
   return classificados.map((item) => {
     if (item.state === "present") return { path: item.path, state: "present", sha256: sha256(conteudos.get(item.oid)) };
     if (item.state === "submodule") return { path: item.path, state: "submodule", commit: item.commit };
+    if (item.state === LOSSY_MATCH) return { path: item.path, state: LOSSY_MATCH };
     return { path: item.path, state: "deleted" };
   });
 }
@@ -327,14 +328,14 @@ export function fileHashes(classificados, objetos) {
 // A cópia local de cada arquivo revisado tem de ser a do commit (R4-P3): compara bytes do disco com o
 // conteúdo do commit, sem passar pelo `git status`, que `assume-unchanged`/`skip-worktree` enganam.
 // Submódulo: o checkout local tem de apontar para o commit gravado; o não inicializado conta como igual
-// (resposta Q-3: sem checkout o revisor só vê o ponteiro); o ilegível diverge. Caminho removido no commit só diverge se voltou
-// como arquivo ou link na cópia local.
+// (resposta Q-3: sem checkout o revisor só vê o ponteiro); o ilegível diverge. Caminho removido no commit
+// aceita só ausência ou diretório na cópia local (DT-5); arquivo, link ou entrada especial divergem.
 export function worktreeDivergence(classificados, objetos, leituras) {
   const conteudos = conteudoPorOid(objetos);
   return classificados.filter((item) => {
     const local = leituras.get(item.path);
     if (item.state === "submodule") return local.kind !== "uninitialized" && local.commit !== item.commit;
-    if (item.state === "deleted") return local.kind === "file" || local.kind === "link";
+    if (item.state === "deleted") return local.kind !== "absent" && local.kind !== "directory";
     const esperado = conteudos.get(item.oid);
     const tipoCerto = item.mode === "120000" ? local.kind === "link" : local.kind === "file";
     return !tipoCerto || !local.content.equals(esperado);

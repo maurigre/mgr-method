@@ -1163,3 +1163,46 @@ test("should refuse a submodule whose checkout root git reports as another direc
   assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["m"]))]);
   assert.deepEqual(falso.chamadas(), []);
 });
+
+test("should fail loud on a cat-file output with another oid, an extra field, a size that is not decimal or no line break after the content", () => {
+  const oid = "a".repeat(40);
+  assert.equal(lerBatch(Buffer.from(`${oid} blob 3\nabc\n`), [oid]).ok, true);
+  assert.deepEqual(lerBatch(Buffer.from(`${oid} missing\n`), [oid]), { ok: true, objects: [{ oid, found: false }] });
+  for (const saida of [`${"b".repeat(40)} blob 3\nabc\n`, `${oid} blob 3 x\nabc\n`, `${oid} blob 3\nabcX`, `${oid} blob 0x3\nabc\n`,
+    `${oid} blob -3\nabc\n`, `${oid} missing extra\n`, `${"b".repeat(40)} missing\n`]) {
+    assert.deepEqual(lerBatch(Buffer.from(saida), [oid]), { ok: false }, JSON.stringify(saida));
+  }
+});
+
+test("should refuse a submodule folder replaced by a link to a checkout outside the repository, even at the same commit", async () => {
+  const { root, reviewIo, falso } = cenario();
+  comSubmodulo(root);
+  const fora = tempDir("mgr-review-checkout-fora-");
+  git(fora, "-c", "protocol.file.allow=always", "clone", "-q", path.join(root, "m"), "copia");
+  git(root, "update-index", "--skip-worktree", "m");
+  rmSync(path.join(root, "m"), { recursive: true, force: true });
+  symlinkSync(path.join(fora, "copia"), path.join(root, "m"));
+  const pastasDoGit = [];
+  const submoduleHead = (cwd, caminho) => {
+    pastasDoGit.push(caminho);
+    return reviewIo.git.submoduleHead(cwd, caminho);
+  };
+  const amb = ambienteDe({ root, reviewIo: { ...reviewIo, git: { ...reviewIo.git, submoduleHead } } });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 1);
+  assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["m"]))]);
+  assert.deepEqual(pastasDoGit, []);
+  assert.deepEqual(falso.chamadas(), []);
+});
+
+test("should refuse a path the feature removed that came back as an ignored special entry", async () => {
+  const { root, reviewIo, falso } = cenario();
+  git(root, "rm", "-q", "b.js");
+  writeFileSync(path.join(root, ".gitignore"), "specs/\n.mgr-core/\nb.js\n");
+  git(root, "add", ".gitignore");
+  git(root, "commit", "-qm", "remove b");
+  execFileSync("mkfifo", [path.join(root, "b.js")]);
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 1);
+  assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["b.js"]))]);
+  assert.deepEqual(falso.chamadas(), []);
+});

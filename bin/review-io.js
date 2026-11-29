@@ -72,16 +72,18 @@ export function lerBatch(saida, pedidos) {
   for (const oid of pedidos) {
     const fimDoCabecalho = saida.indexOf(0x0a, posicao);
     if (fimDoCabecalho < 0) return { ok: false };
-    const cabecalho = saida.subarray(posicao, fimDoCabecalho).toString("utf8");
+    const campos = saida.subarray(posicao, fimDoCabecalho).toString("utf8").split(" ");
     posicao = fimDoCabecalho + 1;
-    if (cabecalho.endsWith(" missing")) {
+    // O cabeçalho tem de ser o do oid pedido, em ordem: outro oid desalinharia o conteúdo (QUAL-2).
+    if (campos[0] !== oid) return { ok: false };
+    if (campos.length === 2 && campos[1] === "missing") {
       objetos.push({ oid, found: false });
       continue;
     }
-    const [, tipo, campoDoTamanho] = cabecalho.split(" ");
-    const tamanho = Number(campoDoTamanho);
-    if (!Number.isInteger(tamanho) || posicao + tamanho + 1 > saida.length) return { ok: false };
-    objetos.push({ oid, found: true, type: tipo, content: saida.subarray(posicao, posicao + tamanho) });
+    if (campos.length !== 3 || !/^[a-z]+$/.test(campos[1]) || !/^\d+$/.test(campos[2])) return { ok: false };
+    const tamanho = Number(campos[2]);
+    if (posicao + tamanho + 1 > saida.length || saida[posicao + tamanho] !== 0x0a) return { ok: false };
+    objetos.push({ oid, found: true, type: campos[1], content: saida.subarray(posicao, posicao + tamanho) });
     posicao += tamanho + 1;
   }
   return posicao === saida.length ? { ok: true, objects: objetos } : { ok: false };

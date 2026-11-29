@@ -536,11 +536,27 @@ for (const fonte of FONTES_DE_REGRAS) {
   });
 }
 
-test("checkCitations should demote as rule-not-in-guide an ID that the shipped quality source cites only in prose", () => {
-  const texto = readFileSync("shared/quality/quality-rules.md", "utf8");
-  assert.ok(texto.includes("CWE-22"));
-  const resultado = revisar({ standards: [{ ...ACHADO_NORMA, rule: "CWE-22", quote: "CWE-22" }] }, { present: true, text: texto });
-  assert.deepEqual(resultado.suggestions.map((sugestao) => sugestao.reason), ["rule-not-in-guide"]);
+const idsSoEmProsa = (texto) => {
+  const itens = new Set(texto.split("\n").map((linha) => INICIO.exec(linha)?.[1]).filter(Boolean));
+  return [...new Set(texto.match(/\b[A-Z]{2,5}-\d+\b/g) ?? [])].filter((id) => !itens.has(id));
+};
+
+test("checkCitations should demote as rule-not-in-guide every ID that a shipped source cites only in prose", () => {
+  let conferidos = 0;
+  for (const fonte of FONTES_DE_REGRAS) {
+    const texto = readFileSync(fonte, "utf8");
+    for (const id of idsSoEmProsa(texto)) {
+      const resultado = revisar({ standards: [{ ...ACHADO_NORMA, rule: id, quote: id }] }, { present: true, text: texto });
+      assert.deepEqual(resultado.suggestions.map((sugestao) => sugestao.reason), ["rule-not-in-guide"], `${fonte} ${id}`);
+      conferidos += 1;
+    }
+  }
+  assert.ok(conferidos > 0);
+});
+
+test("classifyPaths should mark a path found only by the lossy decoding as a lossy match, never as the other file", () => {
+  const entrada = { mode: "100644", type: "blob", oid: "o1", path: Buffer.from([0x63, 0x61, 0x66, 0xe9]) };
+  assert.deepEqual(classifyPaths(["caf\ufffd"], [entrada], { lossy: true }), { ok: true, classified: [{ path: "caf\ufffd", state: "lossy-match" }] });
 });
 
 test("checkCitations should demote as rule-ambiguous a citation of an ID that starts two items, even with the quote inside one", () => {
@@ -630,7 +646,7 @@ test("classifyPaths should prefer the exact name over a name that is not UTF-8 a
     { mode: "100644", type: "blob", oid: "exato", path: exato },
   ];
   assert.equal(classifyPaths(["caf�"], entries, { lossy: true }).classified[0].oid, "exato");
-  assert.equal(classifyPaths(["caf�"], [entries[0]], { lossy: true }).classified[0].oid, "perdido");
+  assert.equal(classifyPaths(["caf�"], [entries[0]], { lossy: true }).classified[0].state, "lossy-match");
   assert.equal(classifyPaths(["caf�"], [entries[0]]).classified[0].state, "deleted");
 });
 

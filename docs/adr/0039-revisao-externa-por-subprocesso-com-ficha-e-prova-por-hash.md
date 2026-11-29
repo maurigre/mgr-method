@@ -121,7 +121,12 @@ contra o código da 0.7.0 (fatia `robustez-revisao-externa`, 2026-11-27).
    e a leitura da cópia local não segue link em nenhum componente: um ancestral que é link ou arquivo
    faz o caminho contar como ausente, e nada fora do repositório é lido. Só os pares `blob` com modo de
    arquivo, executável ou link e `commit` com `160000` existem; outro par, cabeçalho incompleto da
-   árvore ou objeto que não é `blob` falham alto (`not-a-git-repo`), nunca viram "removido".
+   árvore ou do `cat-file` (oid diferente do pedido, campo a mais, tamanho que não é decimal, sem quebra
+   depois do conteúdo) ou objeto que não é `blob` falham alto (`not-a-git-repo`), nunca viram
+   "removido". Um caminho removido aceita só ausência ou diretório na cópia local; arquivo, link ou
+   entrada especial (FIFO) divergem. A pasta de um submódulo e seus ancestrais têm de ser diretórios de
+   verdade antes de o git rodar nela. No archive, um caminho de prova da 0.7.0 achado só pela
+   decodificação com perda vence a prova: o conteúdo do outro nome nunca confirma a identidade.
 8. **A citação é conferida no item da regra citada** (o "Citação obrigatória" da Decision): do
    `N. (ID)` ao item seguinte, a uma linha em branco, a um cabeçalho ou a uma citação em bloco. O
    limite "a citação é conferida em qualquer ponto do guia, não só no item da regra", das Consequences,

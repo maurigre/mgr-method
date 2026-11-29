@@ -58,7 +58,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
   - uma falha do revisor era gravada mesmo com a árvore mudada durante a chamada, ao contrário do que a
     documentação dizia; agora nada é gravado, nem a falha;
   - um achado que citava a regra X com o texto da regra Y bloqueava; agora a citação precisa estar
-    dentro do item da regra citada (do `N. (ID)` ao item seguinte), e a de outro ponto do guia vira
+    dentro do item da regra citada (do `N. (ID)` até o próximo item, uma linha em branco, um cabeçalho ou
+    uma citação em bloco), e a de outro ponto do guia vira
     sugestão (`quote-not-in-rule`); a citação de uma regra cujo ID começa mais de um item do guia é
     ambígua e também vira sugestão (`rule-ambiguous`).
   - um submódulo marcado com `submodule.<nome>.ignore = all` ficava fora dos caminhos revisados e da

@@ -207,28 +207,36 @@ function lerNoCommit(repo, commit, paths, git, opcoes = {}) {
 // A cópia local de um caminho, sem seguir link em nenhum componente (DT-5; SEC-2): se um ancestral não
 // existe ou não é diretório de verdade (arquivo, link), o caminho não existe na cópia local e nada é lido
 // fora do repositório. Arquivo pelos bytes, link pelo alvo em bytes; qualquer outro erro de leitura sobe.
-function lerCopiaLocal(repo, caminho) {
+function ancestraisSaoDiretorios(repo, caminho) {
   const partes = caminho.split("/");
   for (let fim = 1; fim < partes.length; fim += 1) {
     const ancestral = lstatSync(path.join(repo, ...partes.slice(0, fim)), { throwIfNoEntry: false });
-    if (ancestral === undefined || !ancestral.isDirectory()) return { kind: "absent" };
+    if (ancestral === undefined || !ancestral.isDirectory()) return false;
   }
+  return true;
+}
+
+function lerCopiaLocal(repo, caminho) {
+  if (!ancestraisSaoDiretorios(repo, caminho)) return { kind: "absent" };
   const absoluto = path.join(repo, caminho);
   const estado = lstatSync(absoluto, { throwIfNoEntry: false });
   if (estado === undefined) return { kind: "absent" };
   if (estado.isSymbolicLink()) return { kind: "link", content: readlinkSync(absoluto, { encoding: "buffer" }) };
   if (estado.isFile()) return { kind: "file", content: readFileSync(absoluto) };
-  return { kind: "other" };
+  return estado.isDirectory() ? { kind: "directory" } : { kind: "other" };
 }
 
 // O checkout de um submódulo (DT-5): o git, rodado na pasta, diz a raiz e o commit. Raiz na própria
 // pasta = checkout; raiz no repositório pai = não inicializado (Q-3; medido: ali o `rev-parse` sobe até o
-// pai); outra raiz ou falha do git = ilegível, que diverge.
+// pai); outra raiz ou falha do git = ilegível, que diverge. Antes do git (SEC-2), a pasta e cada ancestral
+// têm de ser diretórios de verdade: um link levaria o git, e a comparação da raiz, para fora do repositório.
 function lerSubmodulo(repo, caminho, git) {
+  const pasta = lstatSync(path.join(repo, caminho), { throwIfNoEntry: false });
+  if (!ancestraisSaoDiretorios(repo, caminho) || pasta === undefined || !pasta.isDirectory()) return { kind: "unreadable" };
   const lido = git.submoduleHead(repo, caminho);
   if (!lido.ok) return { kind: "unreadable" };
   const raiz = realpathSync(lido.toplevel);
-  if (raiz === realpathSync(path.join(repo, caminho))) return { kind: "checkout", commit: lido.commit };
+  if (raiz === path.join(realpathSync(repo), caminho)) return { kind: "checkout", commit: lido.commit };
   return raiz === realpathSync(repo) ? { kind: "uninitialized" } : { kind: "unreadable" };
 }
 

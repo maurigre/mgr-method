@@ -6,7 +6,7 @@
 // Os hashes saem ANTES da chamada ao revisor e fixados no commit do HEAD daquele momento (R1-P1): um
 // commit feito durante a revisão não pode entrar na prova como conteúdo revisado. Depois da chamada,
 // `unchangedSince` confere que o HEAD e a árvore são os mesmos; se não forem, nada é gravado.
-import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readExternalReview, readInitials, readReviewConsent } from "../plugins/registry.js";
 import { get as reviewerOf } from "../reviewers/index.js";
@@ -225,9 +225,42 @@ function lerCopiaLocal(repo, caminho) {
   const estado = lstatSync(absoluto, { throwIfNoEntry: false });
   if (estado === undefined) return { kind: "absent" };
   if (estado.isSymbolicLink()) return { kind: "link", content: readlinkSync(absoluto, { encoding: "buffer" }) };
-  if (estado.isFile()) return { kind: "file", content: readFileSync(absoluto) };
+  if (estado.isFile()) return lerArquivoSemSeguir(repo, caminho, absoluto, estado);
   return estado.isDirectory() ? { kind: "directory" } : { kind: "other" };
 }
+
+// Lê o arquivo pelo descritor aberto com `O_NOFOLLOW` e confere que é o mesmo do `lstat` (dispositivo e
+// inode) e que os ancestrais continuam diretórios depois da leitura (SEC-2): um componente trocado no
+// intervalo vira `other`, que diverge. Limite declarado: a API `fs` do Node 22 não tem abertura ancorada
+// no diretório (`openat`, medido: `typeof fs.openat` é `undefined`), então um ancestral trocado e
+// destrocado entre as duas conferências não é detectado.
+export function lerArquivoSemSeguir(repo, caminho, absoluto, estado) {
+  let descritor;
+  try {
+    descritor = openSync(absoluto, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch (error) {
+    if (error.code === "ELOOP" || error.code === "ENOENT" || error.code === "ENOTDIR") return { kind: "other" };
+    throw error;
+  }
+  try {
+    const aberto = fstatSync(descritor);
+    if (!aberto.isFile() || aberto.dev !== estado.dev || aberto.ino !== estado.ino) return { kind: "other" };
+    const content = readFileSync(descritor);
+    return ancestrais(repo, caminho) === "clear" ? { kind: "file", content } : { kind: "other" };
+  } finally {
+    closeSync(descritor);
+  }
+}
+
+// O `realpath` de um caminho que pode ter sumido entre a resposta do git e esta leitura (R4-P1).
+const realOuNada = (caminho) => {
+  try {
+    return realpathSync(caminho);
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+    throw error;
+  }
+};
 
 // O checkout de um submódulo (DT-5): o git, rodado na pasta, diz a raiz e o commit. Raiz na própria
 // pasta = checkout; raiz no repositório pai = não inicializado (Q-3; medido: ali o `rev-parse` sobe até o
@@ -244,7 +277,8 @@ function lerSubmodulo(repo, caminho, git) {
   if (!pasta.isDirectory()) return { kind: "unreadable" };
   const lido = git.submoduleHead(repo, caminho);
   if (!lido.ok) return { kind: "unreadable" };
-  const raiz = realpathSync(lido.toplevel);
+  const raiz = realOuNada(lido.toplevel);
+  if (raiz === null) return { kind: "unreadable" };
   if (raiz === path.join(realpathSync(repo), caminho)) return { kind: "checkout", commit: lido.commit };
   return raiz === realpathSync(repo) ? { kind: "uninitialized" } : { kind: "unreadable" };
 }

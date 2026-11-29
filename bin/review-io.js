@@ -126,14 +126,16 @@ export function lerArvore(saida) {
   return { ok: true, entries: entradas };
 }
 
-const separarPorNulo = (saida) => {
+// Os registros de uma saída `-z`. Saída não vazia que não termina em NUL foi truncada: `null`, nunca uma
+// lista que pareça completa (QUAL-2).
+export const separarPorNulo = (saida) => {
+  if (saida.length > 0 && saida[saida.length - 1] !== 0x00) return null;
   const partes = [];
   let posicao = 0;
   while (posicao < saida.length) {
     const fim = saida.indexOf(0x00, posicao);
-    const corte = fim < 0 ? saida.length : fim;
-    if (corte > posicao) partes.push(Buffer.from(saida.subarray(posicao, corte)));
-    posicao = corte + 1;
+    if (fim > posicao) partes.push(Buffer.from(saida.subarray(posicao, fim)));
+    posicao = fim + 1;
   }
   return partes;
 };
@@ -187,7 +189,8 @@ export function createReviewIo({ env = process.env, tmpRoot = os.tmpdir() } = {}
       changedFiles(cwd, baseCommit) {
         const resultado = git(cwd, ["diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", `${baseCommit}...HEAD`]);
         if (!gitOk(resultado)) return { ok: false };
-        return { ok: true, files: separarPorNulo(resultado.stdout) };
+        const files = separarPorNulo(resultado.stdout);
+        return files === null ? { ok: false } : { ok: true, files };
       },
       dirty(cwd) {
         const resultado = git(cwd, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none"]);
@@ -208,7 +211,6 @@ export function createReviewIo({ env = process.env, tmpRoot = os.tmpdir() } = {}
         if (!gitOk(resultado)) return { ok: false };
         return lerBatch(resultado.stdout, oids);
       },
-      // A cópia local de um caminho, sem seguir link simbólico (o git guarda o alvo do link como conteúdo).
       // A raiz do checkout e o commit dele, na pasta do submódulo (quem decide é o núcleo, DT-5).
       submoduleHead(cwd, caminho) {
         const resultado = git(path.join(cwd, caminho), ["rev-parse", "--show-toplevel", "HEAD"]);

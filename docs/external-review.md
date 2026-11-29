@@ -109,8 +109,8 @@ rounds, what is still in disagreement goes to the person running the feature.
 With it on, `spec archive` adds a **fourth condition**: the last `review` of the proof must cover
 the current files, that is, every reviewed path must be the same in HEAD now: the same content for
 a file, the same commit for a submodule, and still absent for a removed path (a removed path that
-came back, as a file or as a submodule, makes the proof stale; a 0.7.0 proof whose path lost bytes
-of a name that is not UTF-8 is stale too, whatever the other name holds). This also holds after the merge. Each failure has its own reason, and nothing is moved:
+came back, as a file or as a submodule, makes the proof stale; a 0.7.0 proof path with no exact match is stale too
+when HEAD holds a name that is not UTF-8 and decodes to the same text, whatever that name holds). This also holds after the merge. Each failure has its own reason, and nothing is moved:
 
 - no review yet (with a hint to consent first when your consent is missing);
 - the proof cannot be read;
@@ -148,6 +148,11 @@ mgr review waive <slug> --reason "quota exhausted until tomorrow"
   `clean`/`smudge` filter on the reviewed files has the review refused, because the bytes on disk
   differ from the commit even when git calls them equal.
 - **A file name that is not valid UTF-8 cannot be reviewed**; rename it.
+- **The working copy is read without following links, with one residual race.** Each file is opened
+  with `O_NOFOLLOW` and checked against what `lstat` saw, and its parent directories are checked again
+  after the read. Node has no directory-anchored open (`openat`), so a parent directory swapped and
+  swapped back between the two checks is not caught. What is read is only compared locally; it is never
+  sent.
 - **A submodule is identified by the commit it points to**; its content is not hashed.
 - **Only the `N. (ID)` item format of the guide is citable.** A guide written in another format has
   no citable rule.

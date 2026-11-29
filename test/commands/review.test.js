@@ -2,11 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Buffer } from "node:buffer";
 import { review } from "../../src/commands/review.js";
-import { createReviewIo, lerArvore, lerBatch, lerRaizECommit } from "../../bin/review-io.js";
+import { createReviewIo, lerArvore, lerBatch, lerRaizECommit, separarPorNulo } from "../../bin/review-io.js";
+import { lerArquivoSemSeguir } from "../../src/sdd/review-run.js";
 import { getMessages } from "../../src/core/messages.js";
 import { GUIDE_PATH, PROOF_FILE, buildPrompt } from "../../src/sdd/external-review.js";
 import { readExternalReview, readReviewConsent } from "../../src/plugins/registry.js";
@@ -1249,4 +1250,46 @@ test("should refuse a submodule below an ancestor that is a link, without runnin
   assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["d/m"]))]);
   assert.deepEqual(pastasDoGit, []);
   assert.deepEqual(falso.chamadas(), []);
+});
+
+test("should read a file by a descriptor that is the one lstat saw, and treat a swapped component as changed", () => {
+  const repo = tempDir("mgr-review-descritor-");
+  mkdirSync(path.join(repo, "d"));
+  writeFileSync(path.join(repo, "d", "a.js"), "a\n");
+  writeFileSync(path.join(repo, "outro.js"), "b\n");
+  const absoluto = path.join(repo, "d", "a.js");
+  assert.deepEqual(lerArquivoSemSeguir(repo, "d/a.js", absoluto, lstatSync(absoluto)), { kind: "file", content: Buffer.from("a\n") });
+  assert.deepEqual(lerArquivoSemSeguir(repo, "d/a.js", absoluto, lstatSync(path.join(repo, "outro.js"))), { kind: "other" });
+  symlinkSync(path.join(repo, "outro.js"), path.join(repo, "lnk"));
+  assert.deepEqual(lerArquivoSemSeguir(repo, "lnk", path.join(repo, "lnk"), lstatSync(path.join(repo, "outro.js"))), { kind: "other" });
+  symlinkSync(path.join(repo, "d"), path.join(repo, "e"));
+  assert.deepEqual(lerArquivoSemSeguir(repo, "e/a.js", absoluto, lstatSync(absoluto)), { kind: "other" });
+  assert.deepEqual(lerArquivoSemSeguir(repo, "x.js", path.join(repo, "x.js"), lstatSync(absoluto)), { kind: "other" });
+});
+
+test("should split a -z output into records and refuse one truncated without the final NUL", () => {
+  assert.deepEqual(separarPorNulo(Buffer.from("a\0b\0")), [Buffer.from("a"), Buffer.from("b")]);
+  assert.deepEqual(separarPorNulo(Buffer.alloc(0)), []);
+  assert.equal(separarPorNulo(Buffer.from("a\0b")), null);
+});
+
+test("should treat a submodule checkout root that disappeared before realpath as unreadable, not as an error", async () => {
+  const { root, reviewIo, falso } = cenario();
+  comSubmodulo(root);
+  const sumiu = path.join(tempDir("mgr-review-sumiu-"), "nao-existe");
+  const submoduleHead = (cwd, caminho) => ({ ...reviewIo.git.submoduleHead(cwd, caminho), toplevel: sumiu });
+  const amb = ambienteDe({ root, reviewIo: { ...reviewIo, git: { ...reviewIo.git, submoduleHead } } });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 1);
+  assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["m"]))]);
+  assert.deepEqual(falso.chamadas(), []);
+});
+
+test("should not announce a cat-file call when the review has no file content to read", async () => {
+  const { root, reviewIo } = cenario();
+  git(root, "rm", "-q", "b.js");
+  git(root, "commit", "-qm", "remove b");
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 0, amb.err.join("\n"));
+  assert.equal(amb.out.includes(amb.mensagens.reviewGitCalling("cat-file --batch")), false);
+  assert.equal(amb.out.includes(amb.mensagens.reviewGitCalling("ls-tree -r")), true);
 });

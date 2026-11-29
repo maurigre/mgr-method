@@ -75,7 +75,8 @@ The file hashes are read **before** the reviewer is called, pinned to that HEAD 
 call, the working copy of each reviewed file must be **byte for byte** the one in that commit: the
 reviewer reads the disk, and the proof may only attest what it read. This is checked on the bytes,
 not through `git status`, so a file hidden by `git update-index --assume-unchanged` or
-`--skip-worktree` is caught too. If HEAD or the working tree changes while the reviewer runs,
+`--skip-worktree` is caught too. A path below a directory that is a link or a file in your working
+copy counts as absent: nothing outside the repository is read. If HEAD or the working tree changes while the reviewer runs,
 **nothing is recorded, not even a reviewer failure**, and the command asks you to run it again.
 
 The review is refused before calling the reviewer when:

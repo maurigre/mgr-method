@@ -381,8 +381,11 @@ test("should refuse a 0.7.0 proof whose deleted path lost the bytes of a name th
   writeFileSync(Buffer.concat([Buffer.from(`${root}${path.sep}`), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x2e, 0x74, 0x78, 0x74])]), "mudou\n");
   git(root, "add", "-A");
   git(root, "commit", "-qm", "nome fora do utf-8 alterado");
-  const { codigo } = arquivar({ root, idioma: "en", reviewIo: reviewIoReal() });
+  const mensagens = getMessages("en");
+  const { codigo, err } = arquivar({ root, idioma: "en", reviewIo: reviewIoReal() });
   assert.equal(codigo, 1);
+  assert.deepEqual(err, recusa(mensagens, mensagens.specArchiveReviewStale(["caf\ufffd.txt"])));
+  assert.equal(existsSync(path.join(root, "specs", "x")), true);
 });
 
 function comSubmoduloRevisado() {

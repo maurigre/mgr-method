@@ -6,7 +6,7 @@
 // Os hashes saem ANTES da chamada ao revisor e fixados no commit do HEAD daquele momento (R1-P1): um
 // commit feito durante a revisão não pode entrar na prova como conteúdo revisado. Depois da chamada,
 // `unchangedSince` confere que o HEAD e a árvore são os mesmos; se não forem, nada é gravado.
-import { existsSync, lstatSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readExternalReview, readInitials, readReviewConsent } from "../plugins/registry.js";
 import { get as reviewerOf } from "../reviewers/index.js";
@@ -191,19 +191,29 @@ export function unchangedSince(repo, plano, git) {
 }
 
 // A espécie e o conteúdo de cada caminho no commit dado, pela árvore e pelos oids (R4-P1).
-function lerNoCommit(repo, commit, paths, git) {
+function lerNoCommit(repo, commit, paths, git, opcoes = {}) {
   const arvore = git.treeAt(repo, commit);
   if (!arvore.ok) return { ok: false };
-  const classified = classifyPaths(paths, arvore.entries);
+  const especies = classifyPaths(paths, arvore.entries, opcoes);
+  if (!especies.ok) return { ok: false };
+  const { classified } = especies;
   const objetos = git.objects(repo, blobOids(classified));
-  // Um blob da árvore que o git não devolve é falha alta: nunca hash de conteúdo vazio no lugar dele.
-  if (!objetos.ok || objetos.objects.some((objeto) => !objeto.found)) return { ok: false };
+  // Um blob da árvore que o git não devolve, ou devolve com outro tipo, é falha alta (DT-2): nunca hash
+  // de conteúdo vazio ou de outro objeto no lugar dele.
+  if (!objetos.ok || objetos.objects.some((objeto) => !objeto.found || objeto.type !== "blob")) return { ok: false };
   return { ok: true, classified, objects: objetos.objects };
 }
 
-// A cópia local de um caminho, sem seguir link (DT-5): arquivo pelos bytes, link pelo alvo em bytes.
-// Só a ausência vira `absent`; qualquer outro erro de leitura sobe.
-function lerCopiaLocal(absoluto) {
+// A cópia local de um caminho, sem seguir link em nenhum componente (DT-5; SEC-2): se um ancestral não
+// existe ou não é diretório de verdade (arquivo, link), o caminho não existe na cópia local e nada é lido
+// fora do repositório. Arquivo pelos bytes, link pelo alvo em bytes; qualquer outro erro de leitura sobe.
+function lerCopiaLocal(repo, caminho) {
+  const partes = caminho.split("/");
+  for (let fim = 1; fim < partes.length; fim += 1) {
+    const ancestral = lstatSync(path.join(repo, ...partes.slice(0, fim)), { throwIfNoEntry: false });
+    if (ancestral === undefined || !ancestral.isDirectory()) return { kind: "absent" };
+  }
+  const absoluto = path.join(repo, caminho);
   const estado = lstatSync(absoluto, { throwIfNoEntry: false });
   if (estado === undefined) return { kind: "absent" };
   if (estado.isSymbolicLink()) return { kind: "link", content: readlinkSync(absoluto, { encoding: "buffer" }) };
@@ -211,16 +221,19 @@ function lerCopiaLocal(absoluto) {
   return { kind: "other" };
 }
 
-// O checkout de um submódulo. Sem `.git` dentro dele, não está inicializado (Q-3): o `rev-parse` ali
-// subiria até o repositório pai e devolveria o HEAD dele (medido). Falha do git conta como ilegível.
+// O checkout de um submódulo (DT-5): o git, rodado na pasta, diz a raiz e o commit. Raiz na própria
+// pasta = checkout; raiz no repositório pai = não inicializado (Q-3; medido: ali o `rev-parse` sobe até o
+// pai); outra raiz ou falha do git = ilegível, que diverge.
 function lerSubmodulo(repo, caminho, git) {
-  if (!existsSync(path.join(repo, caminho, ".git"))) return { kind: "uninitialized" };
   const lido = git.submoduleHead(repo, caminho);
-  return lido.ok ? { kind: "checkout", commit: lido.commit } : { kind: "unreadable" };
+  if (!lido.ok) return { kind: "unreadable" };
+  const raiz = realpathSync(lido.toplevel);
+  if (raiz === realpathSync(path.join(repo, caminho))) return { kind: "checkout", commit: lido.commit };
+  return raiz === realpathSync(repo) ? { kind: "uninitialized" } : { kind: "unreadable" };
 }
 
 const leiturasLocais = (repo, classificados, git) => new Map(classificados.map((item) => [item.path,
-  item.state === "submodule" ? lerSubmodulo(repo, item.path, git) : lerCopiaLocal(path.join(repo, item.path))]));
+  item.state === "submodule" ? lerSubmodulo(repo, item.path, git) : lerCopiaLocal(repo, item.path)]));
 
 export const failureEntry = (plano, code, at) => ({ kind: "failure", round: plano.round, reviewer: plano.reviewer.id, at, code });
 
@@ -272,7 +285,7 @@ export function archiveReviewFact(repo, slug, { coreDir, git }) {
   if (git === undefined || !git.isRepo(repo)) return { state: "unverifiable" };
   const head = git.head(repo);
   if (!head.found) return { state: "unverifiable" };
-  const atuais = lerNoCommit(repo, head.commit, entrada.files.map((arquivo) => arquivo.path), git);
+  const atuais = lerNoCommit(repo, head.commit, entrada.files.map((arquivo) => arquivo.path), git, { lossy: true });
   if (!atuais.ok) return { state: "unverifiable" };
   const mudados = staleFiles(entrada.files, fileHashes(atuais.classified, atuais.objects));
   return mudados.length ? { state: "stale", paths: mudados } : { state: "ok" };

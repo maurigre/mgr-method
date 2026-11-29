@@ -88,6 +88,8 @@ export function lerBatch(saida, pedidos) {
 }
 
 // `git ls-tree -r -z`: cada entrada é `<modo> <tipo> <oid>\t<caminho>\0`, com o caminho em bytes crus.
+const CABECALHO_DA_ARVORE = [/^[0-7]{6}$/, /^[a-z]+$/, /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/];
+
 export function lerArvore(saida) {
   const entradas = [];
   let posicao = 0;
@@ -97,8 +99,14 @@ export function lerArvore(saida) {
     const registro = saida.subarray(posicao, fim);
     const tab = registro.indexOf(0x09);
     if (tab < 0) return { ok: false };
-    const [mode, type, oid] = registro.subarray(0, tab).toString("utf8").split(" ");
-    entradas.push({ mode, type, oid, path: Buffer.from(registro.subarray(tab + 1)) });
+    const campos = registro.subarray(0, tab).toString("utf8").split(" ");
+    const caminho = registro.subarray(tab + 1);
+    // Cabeçalho `<modo> <tipo> <oid>` completo e caminho não vazio; o resto é saída que não fecha.
+    if (campos.length !== 3 || !CABECALHO_DA_ARVORE.every((forma, indice) => forma.test(campos[indice])) || caminho.length === 0) {
+      return { ok: false };
+    }
+    const [mode, type, oid] = campos;
+    entradas.push({ mode, type, oid, path: Buffer.from(caminho) });
     posicao = fim + 1;
   }
   return { ok: true, entries: entradas };
@@ -187,10 +195,12 @@ export function createReviewIo({ env = process.env, tmpRoot = os.tmpdir() } = {}
         return lerBatch(resultado.stdout, oids);
       },
       // A cópia local de um caminho, sem seguir link simbólico (o git guarda o alvo do link como conteúdo).
-      // O commit do checkout de um submódulo (quem decide se ele está inicializado é o núcleo).
+      // A raiz do checkout e o commit dele, na pasta do submódulo (quem decide é o núcleo, DT-5).
       submoduleHead(cwd, caminho) {
-        const resultado = git(path.join(cwd, caminho), ["rev-parse", "HEAD"]);
-        return gitOk(resultado) ? { ok: true, commit: resultado.stdout.toString("utf8").trim() } : { ok: false };
+        const resultado = git(path.join(cwd, caminho), ["rev-parse", "--show-toplevel", "HEAD"]);
+        if (!gitOk(resultado)) return { ok: false };
+        const [toplevel, commit] = resultado.stdout.toString("utf8").split("\n");
+        return { ok: true, toplevel, commit };
       },
     },
   };

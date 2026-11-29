@@ -114,9 +114,14 @@ contra o código da 0.7.0 (fatia `robustez-revisao-externa`, 2026-11-27).
    `--ignore-submodules=none`: medido em 2026-11-29, com `submodule.<nome>.ignore = all` o `diff`
    padrão não lista o submódulo e o `status` padrão esconde o checkout em outro commit. O núcleo
    confere o commit do checkout contra o gravado, porque `skip-worktree` no submódulo o esconde até com
-   a opção (medido); o submódulo não inicializado conta como igual, e o `rev-parse` só roda quando há
-   `.git` dentro dele, porque num não inicializado devolve o HEAD do repositório pai (medido).
-7. **Caminho revisado que não é relativo e seguro é recusado** antes de compor o caminho local (SEC-2).
+   a opção (medido). O `rev-parse --show-toplevel HEAD` roda na pasta do submódulo, e o núcleo compara
+   a raiz devolvida: na própria pasta é checkout; no repositório pai é não inicializado, que conta como
+   igual (num não inicializado o git sobe até o pai, medido); outra raiz ou falha diverge.
+7. **Caminho revisado que não é relativo e seguro é recusado** antes de compor o caminho local (SEC-2),
+   e a leitura da cópia local não segue link em nenhum componente: um ancestral que é link ou arquivo
+   faz o caminho contar como ausente, e nada fora do repositório é lido. Só os pares `blob` com modo de
+   arquivo, executável ou link e `commit` com `160000` existem; outro par, cabeçalho incompleto da
+   árvore ou objeto que não é `blob` falham alto (`not-a-git-repo`), nunca viram "removido".
 8. **A citação é conferida no item da regra citada** (o "Citação obrigatória" da Decision): do
    `N. (ID)` ao item seguinte, a uma linha em branco, a um cabeçalho ou a uma citação em bloco. O
    limite "a citação é conferida em qualquer ponto do guia, não só no item da regra", das Consequences,

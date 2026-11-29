@@ -605,14 +605,22 @@ test("decodePaths should keep UTF-8 names as text and quote the others the way g
 test("classifyPaths should read a blob as a file, a commit as a submodule and an absent path as deleted", () => {
   const entries = [
     { mode: "100755", type: "blob", oid: "o1", path: Buffer.from("a.sh") },
+    { mode: "120000", type: "blob", oid: "o2", path: Buffer.from("lnk") },
     { mode: "160000", type: "commit", oid: "c".repeat(40), path: Buffer.from("m") },
   ];
-  assert.deepEqual(classifyPaths(["a.sh", "m", "x.js"], entries), [
+  assert.deepEqual(classifyPaths(["a.sh", "lnk", "m", "x.js"], entries), { ok: true, classified: [
     { path: "a.sh", state: "present", oid: "o1", mode: "100755" },
+    { path: "lnk", state: "present", oid: "o2", mode: "120000" },
     { path: "m", state: "submodule", commit: "c".repeat(40) },
     { path: "x.js", state: "deleted" },
-  ]);
+  ] });
 });
+
+for (const [mode, type] of [["040000", "tree"], ["160000", "blob"], ["100644", "commit"], ["100644", "tag"]]) {
+  test(`classifyPaths should refuse the pair ${mode}/${type} instead of reading it as deleted`, () => {
+    assert.deepEqual(classifyPaths(["x"], [{ mode, type, oid: "o1", path: Buffer.from("x") }]), { ok: false });
+  });
+}
 
 test("classifyPaths should prefer the exact name over a name that is not UTF-8 and decodes to the same text", () => {
   const perdido = Buffer.from([0x63, 0x61, 0x66, 0xe9]);
@@ -621,8 +629,9 @@ test("classifyPaths should prefer the exact name over a name that is not UTF-8 a
     { mode: "100644", type: "blob", oid: "perdido", path: perdido },
     { mode: "100644", type: "blob", oid: "exato", path: exato },
   ];
-  assert.equal(classifyPaths(["caf�"], entries)[0].oid, "exato");
-  assert.equal(classifyPaths(["caf�"], [entries[0]])[0].oid, "perdido");
+  assert.equal(classifyPaths(["caf�"], entries, { lossy: true }).classified[0].oid, "exato");
+  assert.equal(classifyPaths(["caf�"], [entries[0]], { lossy: true }).classified[0].oid, "perdido");
+  assert.equal(classifyPaths(["caf�"], [entries[0]]).classified[0].state, "deleted");
 });
 
 for (const commit of ["x".repeat(40), "c".repeat(39), 7]) {

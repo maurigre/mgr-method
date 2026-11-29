@@ -281,24 +281,32 @@ export function decodePaths(nomes) {
   return { paths, notUtf8 };
 }
 
-// A espécie de cada caminho no commit (R4-P1), pela árvore da borda: `blob` é arquivo, `commit` é
-// submódulo (gitlink), ausente é removido. O nome da árvore é lido como string pela decodificação
-// tolerante, que é a mesma que a 0.7.0 aplicava: o caminho da prova antiga que perdeu bytes ainda acha
-// o arquivo de agora (resposta 10).
-export function classifyPaths(paths, entries) {
-  // O nome exato vence (DT-4): só um nome que não é UTF-8 é achado pela forma com perda, e nunca no
-  // lugar de um nome válido que decodifique igual.
+// A espécie de cada caminho no commit (R4-P1), pela árvore da borda. Só dois pares existem (DT-2):
+// `blob` com modo de arquivo, executável ou link é arquivo; `commit` com `160000` é submódulo (gitlink).
+// Entrada ausente é removido; qualquer outro par é `{ ok: false }`, nunca "removido" (RN-3).
+// O nome casa pelos bytes exatos. `lossy` só serve ao archive (resposta 10): a prova da 0.7.0 que perdeu
+// bytes acha o arquivo de agora pela decodificação tolerante, que era a que a 0.7.0 aplicava, e nunca
+// no lugar de um nome válido que decodifique igual. A revisão nova não usa: seus nomes são UTF-8.
+const MODOS_DE_ARQUIVO = new Set(["100644", "100755", "120000"]);
+const MODO_DE_SUBMODULO = "160000";
+
+export function classifyPaths(paths, entries, { lossy = false } = {}) {
   const porCaminho = new Map(entries.filter((entrada) => ehUtf8(entrada.path)).map((entrada) => [entrada.path.toString("utf8"), entrada]));
-  for (const entrada of entries) {
-    const nome = entrada.path.toString("utf8");
-    if (!porCaminho.has(nome)) porCaminho.set(nome, entrada);
+  if (lossy) {
+    for (const entrada of entries) {
+      const nome = entrada.path.toString("utf8");
+      if (!porCaminho.has(nome)) porCaminho.set(nome, entrada);
+    }
   }
-  return paths.map((caminho) => {
+  const classified = [];
+  for (const caminho of paths) {
     const entrada = porCaminho.get(caminho);
-    if (entrada?.type === "blob") return { path: caminho, state: "present", oid: entrada.oid, mode: entrada.mode };
-    if (entrada?.type === "commit") return { path: caminho, state: "submodule", commit: entrada.oid };
-    return { path: caminho, state: "deleted" };
-  });
+    if (entrada === undefined) classified.push({ path: caminho, state: "deleted" });
+    else if (entrada.type === "blob" && MODOS_DE_ARQUIVO.has(entrada.mode)) classified.push({ path: caminho, state: "present", oid: entrada.oid, mode: entrada.mode });
+    else if (entrada.type === "commit" && entrada.mode === MODO_DE_SUBMODULO) classified.push({ path: caminho, state: "submodule", commit: entrada.oid });
+    else return { ok: false };
+  }
+  return { ok: true, classified };
 }
 
 // Os oids cujo conteúdo a prova precisa (só arquivo tem conteúdo).

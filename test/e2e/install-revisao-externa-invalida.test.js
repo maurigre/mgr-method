@@ -68,6 +68,8 @@ test("should finish the install with exit 0 and warn when reviewers is not an ar
     ["reviewers", JSON.stringify({ externalReview: { enabled: true, reviewers: "x" } }),
       M.externalReviewReviewersInvalid("externalReview", '"x"', reviewerIds())],
     ["externalReview", JSON.stringify({ externalReview: "texto" }), M.configValueNotObject("externalReview", '"texto"')],
+    ["options", JSON.stringify({ externalReview: { enabled: true, reviewers: ["codex"], options: "x" } }),
+      M.configValueNotObject("externalReview.options", '"x"')],
   ];
   for (const [rotulo, configuracao, esperado] of casos) {
     const alvo = preparar(tempDir("install-revisao-"), configuracao);

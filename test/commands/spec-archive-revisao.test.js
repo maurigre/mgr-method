@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { Buffer } from "node:buffer";
 import { specArchive, specStatus } from "../../src/commands/spec.js";
 import { PROOF_FILE } from "../../src/sdd/external-review.js";
 import { inspectSdd } from "../../src/sdd/sdd-check.js";
@@ -20,7 +21,7 @@ const CONFIG_DESLIGADA = { externalReview: { enabled: false, reviewers: ["codex"
 const CONSENTIMENTO = { externalReviewConsent: { codex: { at: DATA_DO_CONSENTIMENTO } } };
 const ORIGEM = path.join("specs", "x");
 const DESTINO = path.join("specs", "archive", `${DATA}-x`);
-const FUNCOES_DO_GIT = ["isRepo", "resolve", "head", "dirty", "changedFiles", "contentsAt"];
+const FUNCOES_DO_GIT = ["isRepo", "resolve", "head", "dirty", "changedFiles", "treeAt", "objects", "submoduleHead"];
 
 const sha256 = (conteudo) => createHash("sha256").update(conteudo).digest("hex");
 const git = (cwd, ...argumentos) => execFileSync("git", argumentos, { cwd, encoding: "utf8" });
@@ -362,3 +363,53 @@ for (const idioma of IDIOMAS) {
     assert.deepEqual(err, recusa(mensagens, mensagens.specArchiveReviewInvalid("EISDIR")));
   });
 }
+
+test("should refuse a path deleted in the review that exists again at HEAD as a submodule", () => {
+  const mensagens = getMessages("en");
+  const root = montarFatia({ prova: provaCom({ ...REVISAO, files: [{ path: "m", state: "deleted" }] }) });
+  const commit = git(root, "rev-parse", "HEAD").trim();
+  mkdirSync(path.join(root, "m"));
+  git(root, "update-index", "--add", "--cacheinfo", `160000,${commit},m`);
+  git(root, "commit", "-qm", "recria m como submodulo");
+  const { codigo, err } = arquivar({ root, idioma: "en", reviewIo: reviewIoReal() });
+  assert.equal(codigo, 1);
+  assert.deepEqual(err, recusa(mensagens, mensagens.specArchiveReviewStale(["m"])));
+});
+
+test("should refuse a 0.7.0 proof whose deleted path lost the bytes of a name that is not UTF-8", () => {
+  const root = montarFatia({ prova: provaCom({ ...REVISAO, files: [{ path: "caf�.txt", state: "deleted" }] }) });
+  writeFileSync(Buffer.concat([Buffer.from(`${root}${path.sep}`), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x2e, 0x74, 0x78, 0x74])]), "mudou\n");
+  git(root, "add", "-A");
+  git(root, "commit", "-qm", "nome fora do utf-8 alterado");
+  const { codigo } = arquivar({ root, idioma: "en", reviewIo: reviewIoReal() });
+  assert.equal(codigo, 1);
+});
+
+function comSubmoduloRevisado() {
+  const commit = "c".repeat(40);
+  const root = montarFatia({ prova: provaCom({ ...REVISAO, files: [{ path: "m", state: "submodule", commit }] }) });
+  mkdirSync(path.join(root, "m"));
+  git(root, "update-index", "--add", "--cacheinfo", `160000,${commit},m`);
+  git(root, "commit", "-qm", "submodulo revisado");
+  return { root, commit };
+}
+
+test("should accept a reviewed submodule that still points to the same commit", () => {
+  const { root } = comSubmoduloRevisado();
+  assert.equal(arquivar({ root, idioma: "en", reviewIo: reviewIoReal() }).codigo, 0);
+});
+
+test("should refuse a reviewed submodule whose pointer changed or that was removed as stale", () => {
+  for (const mexer of [
+    (root) => git(root, "update-index", "--cacheinfo", `160000,${"d".repeat(40)},m`),
+    (root) => git(root, "rm", "-q", "--cached", "m"),
+  ]) {
+    const mensagens = getMessages("en");
+    const { root } = comSubmoduloRevisado();
+    mexer(root);
+    git(root, "commit", "-qm", "mexe no submodulo");
+    const { codigo, err } = arquivar({ root, idioma: "en", reviewIo: reviewIoReal() });
+    assert.equal(codigo, 1);
+    assert.deepEqual(err, recusa(mensagens, mensagens.specArchiveReviewStale(["m"])));
+  }
+});

@@ -39,7 +39,10 @@ Read this before turning it on.
 `review external` and `review status` also run in the project runtime. The others change the
 project policy or need a person at a terminal, so they run only through the lifecycle CLI.
 
-`mgr install` and `mgr update` **never** turn it on. The install prints one line with its state.
+`mgr install` and `mgr update` **never** turn it on. The install prints one line with its state;
+when the `externalReview` configuration is invalid, it finishes the installation, keeps its exit
+code and prints a prominent warning with the field, the value found and the expected one, while
+`review status`, `review external` and `spec archive` keep refusing that configuration.
 
 ## Turning it on: team and person
 
@@ -61,19 +64,40 @@ A successful review writes `specs/<slug>/external-review.json`. The file accumul
 moves with the feature when it is archived:
 
 - `review`: reviewer, version it reports, session id, base and HEAD commits, model and effort
-  when set, and **every reviewed file with the sha256 of its content in that HEAD**, plus the
-  findings and suggestions;
+  when set, and **every reviewed path in that HEAD**: a file with the sha256 of its content, a
+  submodule with the commit it points to, or a path the feature removed, plus the findings and
+  suggestions;
 - `failure`: the reviewer failed (not installed, not logged in, failed, answered outside the
   format, no session id). It is not a review; it exists so a waiver can cite it;
 - `waiver`: who waived, when, why, and the failure it follows.
 
-The file hashes are read **before** the reviewer is called, pinned to that HEAD commit. If HEAD or
-the working tree changes while the reviewer runs, nothing is recorded and the command asks you to
-run it again.
+The file hashes are read **before** the reviewer is called, pinned to that HEAD commit. Before the
+call, the working copy of each reviewed file must be **byte for byte** the one in that commit: the
+reviewer reads the disk, and the proof may only attest what it read. This is checked on the bytes,
+not through `git status`, so a file hidden by `git update-index --assume-unchanged` or
+`--skip-worktree` is caught too. If HEAD or the working tree changes while the reviewer runs,
+**nothing is recorded, not even a reviewer failure**, and the command asks you to run it again.
+
+The review is refused before calling the reviewer when:
+- a reviewed file name is not valid UTF-8: the proof stores names as text and could not record it
+  faithfully (rename the file to review it);
+- the working copy of a reviewed file differs from the commit (see above), or a submodule is checked
+  out at another commit than the one recorded;
+- a reviewed path is not a safe relative path.
+
+Submodules are always part of the reviewed paths and of the dirty-tree check, even when the project
+sets `submodule.<name>.ignore`.
+
+When the feature has neither a PRD nor a spec, the reviewer is asked to abstain on the Spec axis; an
+answer that claims it reviewed that axis is treated as outside the format (a `failure`, no proof).
 
 A finding blocks only with a verbatim citation of a rule of `docs/sdd/09-review-rules.md` or a line
-of the feature spec. A finding whose citation MGR cannot find in the source becomes a suggestion,
-recorded with the rule or source and the quote the reviewer sent.
+of the feature spec. For a rule, the quote must be inside **the item of that rule**: from its
+`N. (ID)` line to the next item, a blank line, a heading or a block quote; a rule ID that only
+appears in prose is not citable, and a rule ID that starts more than one item is ambiguous and
+cannot block (`sdd-check` warns about it with `guide-rule-duplicate` and the lines). A finding whose citation MGR cannot find there becomes a
+suggestion, recorded with the reason (`quote-not-in-rule`, `rule-not-in-guide`, `rule-ambiguous`,
+`quote-not-in-guide`), the rule or source and the quote the reviewer sent.
 
 A review exits 0 with or without findings: the exit code says the review happened, not that the
 code conforms. Each finding is then fixed, decided by `mgr-review`, or taken to a person; after two
@@ -82,12 +106,13 @@ rounds, what is still in disagreement goes to the person running the feature.
 ## `spec archive` with external review on
 
 With it on, `spec archive` adds a **fourth condition**: the last `review` of the proof must cover
-the current files, that is, every reviewed file must be identical in HEAD now. This also holds
-after the merge. Each failure has its own reason, and nothing is moved:
+the current files, that is, every reviewed path must be the same in HEAD now: the same content for
+a file, the same commit for a submodule, and still absent for a removed path (a removed path that
+came back, as a file or as a submodule, makes the proof stale). This also holds after the merge. Each failure has its own reason, and nothing is moved:
 
 - no review yet (with a hint to consent first when your consent is missing);
 - the proof cannot be read;
-- some reviewed file changed since the review: run it again;
+- some reviewed file or submodule changed, appeared or disappeared since the review: run it again;
 - no git repository to check against.
 
 It applies to **every** feature archived while it is on, including one that was ready before it
@@ -117,8 +142,13 @@ mgr review waive <slug> --reason "quota exhausted until tomorrow"
 - **Two writes to the same proof at the same time are not supported** (two reviews, or a review and a
   `review waive` whose confirmation is open): one may overwrite the entry of the other. Run them one
   after the other.
-- **A citation is checked anywhere in the guide**, not only inside the item of the cited rule.
-  Narrowing it is planned for 0.8.0.
+- **Byte-for-byte working copy.** A project with `core.autocrlf`, an `eol` attribute or a
+  `clean`/`smudge` filter on the reviewed files has the review refused, because the bytes on disk
+  differ from the commit even when git calls them equal.
+- **A file name that is not valid UTF-8 cannot be reviewed**; rename it.
+- **A submodule is identified by the commit it points to**; its content is not hashed.
+- **Only the `N. (ID)` item format of the guide is citable.** A guide written in another format has
+  no citable rule.
 - **Plugging another reviewer** means adding a reviewer sheet to the package; a sheet of your own in
   the project is not supported yet.
 - **`spec-execute` does not call the review by itself yet.** In this version you run

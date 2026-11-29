@@ -547,3 +547,29 @@ for (const idioma of ["en", "pt-BR"]) {
     assert.ok(err.includes(tabela.sddCheckGuideSourceUnavailable(".mgr-core/manifest.json", "architecture")), err.join("\n"));
   });
 }
+
+const GUIA_COM_ID_REPETIDO = "# Regras\n\n1. (SEC-4) Nunca logar segredos.\n\n2. (SEC-4) Argumentos separados.\n";
+
+test("should warn guide-rule-duplicate with each repeated ID and the lines where its items start", () => {
+  const raiz = comDocs(["CONSTITUTION.md"]);
+  writeFileSync(path.join(raiz, "docs", "sdd", "09-review-rules.md"), GUIA_COM_ID_REPETIDO);
+  assert.deepEqual(inspectSdd(raiz).warnings.filter(({ code }) => code === "guide-rule-duplicate"),
+    [{ code: "guide-rule-duplicate", file: "09-review-rules.md", rules: [{ id: "SEC-4", lines: [3, 5] }] }]);
+});
+
+test("should not warn guide-rule-duplicate when every rule ID starts a single item", () => {
+  const raiz = comDocs(["CONSTITUTION.md"]);
+  writeFileSync(path.join(raiz, "docs", "sdd", "09-review-rules.md"), "1. (SEC-4) Nunca logar segredos.\n2. (SEC-2) Caminhos.\n");
+  assert.deepEqual(inspectSdd(raiz).warnings.filter(({ code }) => code === "guide-rule-duplicate"), []);
+});
+
+for (const idioma of ["en", "pt-BR"]) {
+  test(`should print the guide-rule-duplicate warning to stderr in ${idioma} and keep exit 0`, () => {
+    const raiz = comDocs(["CONSTITUTION.md"]);
+    writeFileSync(path.join(raiz, "docs", "sdd", "09-review-rules.md"), GUIA_COM_ID_REPETIDO);
+    const tabela = getMessages(idioma);
+    const { io, err } = coletor();
+    assert.equal(sddCheck({ root: raiz, io, M: tabela, flags: {} }), 0);
+    assert.ok(err.includes(tabela.sddCheckGuideRuleDuplicate("09-review-rules.md", [{ id: "SEC-4", lines: [3, 5] }])), err.join("\n"));
+  });
+}

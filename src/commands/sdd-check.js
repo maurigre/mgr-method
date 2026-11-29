@@ -12,6 +12,7 @@ const linhaDoAviso = (M, aviso) => {
   if (code === "missing-canonical") return M.sddCheckMissingCanonical(file);
   if (code === "guide-behind-source") return M.sddCheckGuideBehindSource(file, aviso.missing);
   if (code === "guide-source-unavailable") return M.sddCheckGuideSourceUnavailable(file, aviso.field);
+  if (code === "guide-rule-duplicate") return M.sddCheckGuideRuleDuplicate(file, aviso.rules);
   return M.sddCheckOutOfList(file);
 };
 

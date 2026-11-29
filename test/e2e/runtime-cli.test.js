@@ -156,6 +156,8 @@ const projetoComRevisaoLigada = (dir) => {
   mkdirSync(path.join(dir, ".mgr-core"), { recursive: true });
   writeFileSync(path.join(dir, ".mgr-core", "config.json"), JSON.stringify({ externalReview: { enabled: true, reviewers: ["codex"] } }));
   writeFileSync(path.join(dir, ".mgr-core", "config.local.json"), JSON.stringify({ externalReviewConsent: { codex: { at: "2026-11-26T10:00:00.000Z" } } }));
+  mkdirSync(path.join(dir, "specs", "demo"), { recursive: true });
+  writeFileSync(path.join(dir, "specs", "demo", "03-spec.md"), "CA-1: feito.js exporta feito\n");
 };
 
 for (const sub of ["enable", "disable", "consent", "revoke", "set", "waive"]) {

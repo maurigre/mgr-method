@@ -3,6 +3,7 @@ import path from "node:path";
 import * as catalog from "../core/catalog.js";
 import { RUNTIME_DIR_NAME } from "../core/bundle.js";
 import { MANIFEST_NAME } from "../install/manifest.js";
+import { duplicateRuleIds } from "./external-review.js";
 
 const listarMarkdown = (dir) => readdirSync(dir).filter((nome) => nome.endsWith(".md") && !nome.startsWith("."));
 
@@ -210,6 +211,18 @@ const avisoDoGuia = (resultado) => {
   return [];
 };
 
+// Um ID que começa dois itens do guia torna a regra ambígua, e a revisão não a deixa bloquear (E-2 da
+// fatia robustez-revisao-externa; como a `SPEC-2` para a spec). O aviso aponta as linhas para corrigir
+// na origem. Guia ausente já tem o aviso `no-review-rules`; ilegível, o `guide-source-unavailable`.
+function guideDuplicates(root, { exists = existsSync, readFile = (arquivo) => readFileSync(arquivo, "utf8") } = {}) {
+  const guia = path.join(root, "docs", "sdd", GUIA);
+  if (!exists(guia)) return [];
+  const lido = lerTexto(guia, readFile);
+  if (!lido.lida) return [];
+  const repetidos = duplicateRuleIds(lido.texto);
+  return repetidos.length ? [{ code: "guide-rule-duplicate", file: GUIA, rules: repetidos }] : [];
+}
+
 // Os avisos da checagem nascem aqui, e não na borda (INV-5). O `09-review-rules.md` ausente já tem o
 // aviso próprio, `no-review-rules`, e não se repete como `missing-canonical`. Com a checagem em
 // falha, só o `out-of-list` continua: é ele que mostra à spec-init, numa re-execução sem
@@ -224,6 +237,7 @@ export function inspectSdd(root, deps = {}) {
       ...missing.filter((file) => file !== "09-review-rules.md").map((file) => ({ code: "missing-canonical", file })),
       ...foraDaLista,
       ...avisoDoGuia(guideAgainstSource(root, deps)),
+      ...guideDuplicates(root, deps),
     ]
     : foraDaLista;
   return { ok: checagem.ok, reason: checagem.reason, dir: checagem.dir, roles, warnings };

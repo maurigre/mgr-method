@@ -498,6 +498,19 @@ export function readExternalReview(coreDir) {
   return externalReviewState(readConfig(coreDir).externalReview);
 }
 
+// Leitura que não lança pela FORMA da chave: devolve `{ state: "invalid", error }` para o install anunciar
+// sem derrubar uma instalação concluída (R4-P6). O arquivo que não é JSON continua lançando (readConfig), e
+// os comandos que usam a config seguem com a leitura estrita acima.
+export function inspectExternalReview(coreDir) {
+  const config = readConfig(coreDir);
+  try {
+    return externalReviewState(config.externalReview);
+  } catch (error) {
+    if (error instanceof UsageError) return { state: "invalid", error };
+    throw error;
+  }
+}
+
 // Grava ativação e revisores, preservando as opções já gravadas. Valida ANTES de gravar.
 export function writeExternalReview(coreDir, { enabled, reviewers }) {
   const config = readConfig(coreDir);

@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { lerArvore, lerBatch, lerRaizECommit, parseStatusPaths, separarPorNulo } from "../../bin/review-io.js";
+import { execFileSync } from "node:child_process";
+import { lerArvore, lerBatch, lerRaizECommit, parseStatusPaths, separarPorNulo, withoutRepositoryLocalVariables } from "../../bin/review-io.js";
 
 const OID_A = "a".repeat(40);
 const OID_B = "b".repeat(40);
@@ -59,7 +60,8 @@ const PARSERS = [
     parse: parseStatusPaths,
     valid: " M a.js\x00?? b.js\x00",
     acceptedPrefixes: [0, 8, 16],
-    malformed: [" M a.js\x00\x00?? b.js\x00", "M a.js\x00", " M \x00", " Ma.js\x00", "XY a.js\x00"],
+    malformed: [" M a.js\x00\x00?? b.js\x00", "M a.js\x00", " M \x00", " Ma.js\x00", "XY a.js\x00",
+      "?M a.js\x00", "   a.js\x00", "!! a.js\x00", "R  a.js\x00", " R a.js\x00", "C  a.js\x00", "UM a.js\x00", "DM a.js\x00"],
   },
 ];
 
@@ -86,3 +88,16 @@ for (const parser of PARSERS) {
 test("should return the paths of a complete status output", () => {
   assert.deepEqual(parseStatusPaths(Buffer.from(" M a.js\x00?? dir/b c.js\x00")), ["a.js", "dir/b c.js"]);
 });
+
+test("should accept every XY pair git-status documents for porcelain v1 without renames nor ignored files", () => {
+  const pairs = [" A", " M", " D", " T", "M ", "MM", "MT", "MD", "T ", "TM", "TT", "TD", "A ", "AM", "AT", "AD", "D ",
+    "DD", "AU", "UD", "UA", "DU", "AA", "UU", "??"];
+  for (const pair of pairs) assert.deepEqual(parseStatusPaths(Buffer.from(`${pair} a.js\x00`)), ["a.js"], pair);
+});
+
+test("should drop exactly the variables the installed git lists as local to a repository", () => {
+  const local = execFileSync("git", ["rev-parse", "--local-env-vars"], { encoding: "utf8" }).trim().split("\n");
+  const env = Object.fromEntries([...local, "PATH", "HOME"].map((name) => [name, "x"]));
+  assert.deepEqual(Object.keys(withoutRepositoryLocalVariables(env)), ["PATH", "HOME"]);
+});
+

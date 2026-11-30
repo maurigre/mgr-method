@@ -109,7 +109,7 @@ rounds, what is still in disagreement goes to the person running the feature.
 
 With it on, `spec archive` adds a **fourth condition**: the last `review` of the proof must cover
 the current files, that is, every reviewed path must be the same in HEAD now: the same content for
-a file, the same commit for a submodule, and still absent for a removed path (a removed path that
+a file, the same commit for a submodule, and still absent or a directory for a removed path (a removed path that
 came back, as a file or as a submodule, makes the proof stale; a 0.7.0 proof path with no exact match is stale too
 when HEAD holds a name that is not UTF-8 and decodes to the same text, whatever that name holds). This also holds after the merge. Each failure has its own reason, and nothing is moved:
 

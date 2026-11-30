@@ -7,13 +7,13 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const GUARDED_FILES = ["test/commands/review.test.js", "test/commands/spec-archive-revisao.test.js"];
 const TEST_START = /^\s*test\(/gm;
-const EXIT_ONE = /assert\.equal\((?:await\s+)?[^;]*?(?:executar|arquivar)\([^;]*?,\s*1\)|assert\.equal\(codigo,\s*1\)/;
-const READS_STDERR = /\berr\b/;
+const EXIT_ONE = /assert\.equal\((?:await\s+)?[^;]*?(?:executar|arquivar)\([^;]*?,\s*1\s*[,)]|assert\.equal\(codigo,\s*1\s*[,)]/;
+const ASSERTS_ON_STDERR = /assert\.\w+\(\s*[\w.$[\]()"'-]*\berr\b/;
 
 function testsAssertingExitWithoutMessage(source) {
   const starts = [...source.matchAll(TEST_START)].map((match) => match.index);
   return starts.map((start, index) => source.slice(start, starts[index + 1] ?? source.length))
-    .filter((block) => EXIT_ONE.test(block) && !READS_STDERR.test(block))
+    .filter((block) => EXIT_ONE.test(block) && !ASSERTS_ON_STDERR.test(block))
     .map((block) => /test\((["`])(.*?)\1/.exec(block)?.[2] ?? block.slice(0, 80));
 }
 
@@ -32,6 +32,13 @@ test("should flag a test that asserts exit 1 and never reads the error output", 
     "  assert.equal(await amb.executar([\"external\"], {}), 1);",
     "  assert.deepEqual(amb.err, [\"x\"]);",
     "});",
+    "test(\"refuses with err only as a diagnostic\", async () => {",
+    "  assert.equal(await amb.executar([\"external\"], {}), 1, amb.err.join(\"\\n\"));",
+    "});",
+    "test(\"refuses with the last line\", async () => {",
+    "  assert.equal(await amb.executar([\"external\"], {}), 1);",
+    "  assert.equal(amb.err.at(-1), \"x\");",
+    "});",
   ].join("\n");
-  assert.deepEqual(testsAssertingExitWithoutMessage(source), ["refuses"]);
+  assert.deepEqual(testsAssertingExitWithoutMessage(source), ["refuses", "refuses with err only as a diagnostic"]);
 });

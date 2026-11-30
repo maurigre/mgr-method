@@ -33,12 +33,38 @@ test("should answer the fake codex version when run through the test environment
   assert.equal(resultado.stdout?.trim(), VERSAO_FALSA, `codex --version no ambiente de teste nao devolveu a marca do falso (outcome: ${resultado.outcome})`);
 });
 
+const PURE_PARSERS = new Set(["lerArvore", "lerBatch", "lerRaizECommit", "parseStatusPaths", "separarPorNulo", "withoutRepositoryLocalVariables"]);
+const STATIC_IMPORTS = /import\s+([^;]+?)\s+from\s+["'][^"']*review-io\.js["']/g;
+const DYNAMIC_IMPORT = /import\(\s*["'][^"']*review-io\.js["']\s*\)/;
+const CLI_REVIEW = /"review",\s*"external"/;
+
+function canRunTheReviewer(source) {
+  if (CLI_REVIEW.test(source) || DYNAMIC_IMPORT.test(source)) return true;
+  return [...source.matchAll(STATIC_IMPORTS)].some(([, clause]) => {
+    const specifiers = clause.trim();
+    if (!specifiers.startsWith("{")) return true;
+    return specifiers.slice(1, -1).split(",").map((name) => name.trim().split(/\s+as\s+/)[0]).filter(Boolean)
+      .some((name) => !PURE_PARSERS.has(name));
+  });
+}
+
+test("should flag the imports that can run the reviewer and leave the pure parsers alone", () => {
+  const casos = [
+    ['import { lerBatch, separarPorNulo } from "../../bin/review-io.js";', false],
+    ['import { createReviewIo } from "../../bin/review-io.js";', true],
+    ['import { createReviewIo as criar } from "../../bin/review-io.js";', true],
+    ['import * as io from "../../bin/review-io.js";', true],
+    ['const io = await import("../../bin/review-io.js");', true],
+    ['cli(["review", "external", "demo"]);', true],
+  ];
+  for (const [fonte, esperado] of casos) assert.equal(canRunTheReviewer(fonte), esperado, fonte);
+});
+
 test("should import codex-falso.js in every test file that runs the external review", () => {
   const semFalso = testesDe(path.join(RAIZ, "test"))
     .filter((arquivo) => {
       const conteudo = readFileSync(arquivo, "utf8");
-      const rodaRevisao = conteudo.includes("createReviewIo") || /"review",\s*"external"/.test(conteudo);
-      return rodaRevisao && !conteudo.includes("codex-falso.js");
+      return canRunTheReviewer(conteudo) && !conteudo.includes("codex-falso.js");
     })
     .map(relativo);
   assert.deepEqual(semFalso, [], `arquivos que rodam a revisao externa sem o codex falso: ${semFalso.join(", ")}`);

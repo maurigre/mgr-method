@@ -167,10 +167,10 @@ const lerManifesto = (arquivo, readFile) => {
  * problema é um campo do manifesto, `field` diz qual (L2.6).
  * `checked`: `missing` traz os IDs das fontes que o guia não contém, em ordem estável.
  */
-function guideAgainstSource(root, { exists = existsSync, readFile = (arquivo) => readFileSync(arquivo, "utf8") } = {}) {
+function guideAgainstSource(root, guide, { exists = existsSync, readFile = (arquivo) => readFileSync(arquivo, "utf8") } = {}) {
   const guia = path.join(root, "docs", "sdd", GUIA);
   const manifestoPath = path.join(root, MANIFESTO);
-  if (!exists(manifestoPath) || !exists(guia)) return { status: "not-applicable" };
+  if (!exists(manifestoPath) || !guide.present) return { status: "not-applicable" };
   const indisponivel = (file, field) => ({ status: "unavailable", file, ...(field ? { field } : {}) });
   const leitura = lerManifesto(manifestoPath, readFile);
   if (leitura.estado !== "lido") return indisponivel(MANIFESTO);
@@ -194,9 +194,8 @@ function guideAgainstSource(root, { exists = existsSync, readFile = (arquivo) =>
     if (!secao.encontrada) return indisponivel(relativo);
     for (const id of idsDe(secao.texto, fonte.familias)) esperados.add(id);
   }
-  const guiaLido = lerTexto(guia, readFile);
-  if (!guiaLido.lida) return indisponivel(path.relative(root, guia));
-  const noGuia = idsDe(guiaLido.texto, ORDEM_DAS_FAMILIAS);
+  if (!guide.lida) return indisponivel(path.relative(root, guia));
+  const noGuia = idsDe(guide.texto, ORDEM_DAS_FAMILIAS);
   return { status: "checked", missing: [...esperados].filter((id) => !noGuia.has(id)).sort(porFamiliaENumero) };
 }
 
@@ -214,12 +213,9 @@ const avisoDoGuia = (resultado) => {
 // Um ID que começa dois itens do guia torna a regra ambígua, e a revisão não a deixa bloquear (E-2 da
 // fatia robustez-revisao-externa; como a `SPEC-2` para a spec). O aviso aponta as linhas para corrigir
 // na origem. Guia ausente já tem o aviso `no-review-rules`; ilegível, o `guide-source-unavailable`.
-function guideDuplicates(root, { exists = existsSync, readFile = (arquivo) => readFileSync(arquivo, "utf8") } = {}) {
-  const guia = path.join(root, "docs", "sdd", GUIA);
-  if (!exists(guia)) return [];
-  const lido = lerTexto(guia, readFile);
-  if (!lido.lida) return [];
-  const repetidos = duplicateRuleIds(lido.texto);
+function guideDuplicates(guide) {
+  if (!guide.present || !guide.lida) return [];
+  const repetidos = duplicateRuleIds(guide.texto);
   return repetidos.length ? [{ code: "guide-rule-duplicate", file: GUIA, rules: repetidos }] : [];
 }
 
@@ -227,17 +223,25 @@ function guideDuplicates(root, { exists = existsSync, readFile = (arquivo) => re
 // aviso próprio, `no-review-rules`, e não se repete como `missing-canonical`. Com a checagem em
 // falha, só o `out-of-list` continua: é ele que mostra à spec-init, numa re-execução sem
 // constituição, o arquivo antigo que nenhum radical reconhece.
+// The review guide is read once and the same text feeds both guide checks (R8-S2): two reads could
+// describe two versions of the file.
+function readGuide(root, { exists = existsSync, readFile = (arquivo) => readFileSync(arquivo, "utf8") } = {}) {
+  const guia = path.join(root, "docs", "sdd", GUIA);
+  return exists(guia) ? { present: true, ...lerTexto(guia, readFile) } : { present: false };
+}
+
 export function inspectSdd(root, deps = {}) {
   const checagem = checkSdd(root, deps);
   const { roles, missing, outOfList } = describeSdd(root, deps);
   const foraDaLista = outOfList.map((file) => ({ code: "out-of-list", file }));
+  const guide = checagem.ok ? readGuide(root, deps) : null;
   const warnings = checagem.ok
     ? [
       ...checagem.warnings.map((code) => ({ code })),
       ...missing.filter((file) => file !== "09-review-rules.md").map((file) => ({ code: "missing-canonical", file })),
       ...foraDaLista,
-      ...avisoDoGuia(guideAgainstSource(root, deps)),
-      ...guideDuplicates(root, deps),
+      ...avisoDoGuia(guideAgainstSource(root, guide, deps)),
+      ...guideDuplicates(guide),
     ]
     : foraDaLista;
   return { ok: checagem.ok, reason: checagem.reason, dir: checagem.dir, roles, warnings };

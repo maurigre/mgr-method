@@ -147,7 +147,18 @@ export const separarPorNulo = (saida) => {
 // `git status --porcelain=v1 -z --no-renames`: each entry is `XY <path>\0`, with two status characters,
 // one space and a non-empty path. Output that does not close in this format is `null`, never a list
 // that looks complete (QUAL-2).
-const STATUS_ENTRY = /^[ MTADRCU?!]{2} (?<path>.+)$/s;
+const STATUS_ENTRY = /^(?<xy>..) (?<path>.+)$/s;
+
+// The XY pairs `git status --porcelain=v1` emits, from the table in git-status(1) (git 2.43,
+// /usr/share/man/man1/git-status.1.gz, lines 434-459). Renames and copies (R, C) are left out because the
+// call passes --no-renames, and `!!` because it does not pass --ignored.
+const STATUS_PAIRS = new Set([
+  ...["A", "M", "D", "T"].map((y) => ` ${y}`),
+  ...["M", "T", "A"].flatMap((x) => [" ", "M", "T", "D"].map((y) => `${x}${y}`)),
+  "D ",
+  "DD", "AU", "UD", "UA", "DU", "AA", "UU",
+  "??",
+]);
 
 export function parseStatusPaths(output) {
   const records = separarPorNulo(output);
@@ -155,14 +166,26 @@ export function parseStatusPaths(output) {
   const paths = [];
   for (const record of records) {
     const entry = STATUS_ENTRY.exec(record.toString("utf8"));
-    if (entry === null) return null;
+    if (entry === null || !STATUS_PAIRS.has(entry.groups.xy)) return null;
     paths.push(entry.groups.path);
   }
   return paths;
 }
 
+// The variables git itself lists as local to a repository (`git rev-parse --local-env-vars`, git 2.43).
+// Inherited from the environment they would point every call, the submodule one included, at another
+// repository than the folder git runs in (R8-P1); the review always reads the repository at its cwd.
+const REPOSITORY_LOCAL_VARIABLES = [
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY",
+  "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS",
+  "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR",
+];
+
+export const withoutRepositoryLocalVariables = (env) =>
+  Object.fromEntries(Object.entries(env).filter(([name]) => !REPOSITORY_LOCAL_VARIABLES.includes(name)));
+
 export function createReviewIo({ env = process.env, tmpRoot = os.tmpdir() } = {}) {
-  const envDoGit = { ...env, GIT_OPTIONAL_LOCKS: "0" };
+  const envDoGit = { ...withoutRepositoryLocalVariables(env), GIT_OPTIONAL_LOCKS: "0" };
   const git = (cwd, argv, input) =>
     comPasta(tmpRoot, (pasta) => executar("git", argv, { cwd, env: envDoGit, input, pasta }));
   const gitOk = (resultado) => resultado.outcome === "exited" && resultado.status === 0;

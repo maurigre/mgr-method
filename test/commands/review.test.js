@@ -597,10 +597,9 @@ test("should show the error events of the reviewer stream when exec fails with o
   const { root, reviewIo } = cenario({ modo: "falha-no-fluxo" });
   const amb = ambienteDe({ root, reviewIo });
   assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 1);
-  const saida = amb.err.join("\n");
-  assert.ok(saida.includes("Reading additional input from stdin..."));
-  assert.ok(saida.includes("{\"type\":\"error\",\"message\":\"modelo desconhecido\"}"));
-  assert.ok(saida.includes("\"type\":\"turn.failed\""));
+  assert.ok(amb.err.join("\n").includes("Reading additional input from stdin..."));
+  assert.ok(amb.err.join("\n").includes("{\"type\":\"error\",\"message\":\"modelo desconhecido\"}"));
+  assert.ok(amb.err.join("\n").includes("\"type\":\"turn.failed\""));
   assert.deepEqual(lerProva(root).entries.map(({ kind, code }) => [kind, code]), [["failure", "reviewer-failed"]]);
 });
 
@@ -720,6 +719,7 @@ for (const idioma of IDIOMAS) {
     const { root, reviewIo } = comFalhaRegistrada();
     const revisao = ambienteDe({ root, idioma, reviewIo });
     assert.equal(await revisao.executar(["external", FATIA], { base: "HEAD~1" }), 1);
+    assert.equal(revisao.err.at(-1), revisao.mensagens.reviewFailureRecorded(RELATIVA_DA_PROVA));
     const amb = ambienteDe({ root, idioma, confirm: async () => ({ state: "yes" }) });
     assert.equal(await amb.executar(["waive", FATIA], { reason: "  cota esgotada  " }), 0, amb.err.join("\n"));
     assert.deepEqual(lerProva(root).entries.at(-1), { kind: "waiver", by: "mr", at: new Date(AGORA).toISOString(), reason: "cota esgotada", failure: "reviewer-failed" });
@@ -1386,3 +1386,29 @@ test("should refuse a reviewed file hidden by --assume-unchanged that the proces
     chmodSync(path.join(root, "b.js"), 0o644);
   }
 });
+
+test("should review the repository at its folder even when GIT_DIR and GIT_WORK_TREE point at another one", async () => {
+  const { root, falso } = cenario();
+  const outro = tempDir("mgr-review-outro-repo-");
+  git(outro, "init", "-q");
+  writeFileSync(path.join(outro, "c.js"), "z\n");
+  git(outro, "add", ".");
+  git(outro, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-qm", "outro");
+  const env = { ...falso.env, GIT_DIR: path.join(outro, ".git"), GIT_WORK_TREE: outro };
+  const amb = ambienteDe({ root, reviewIo: createReviewIo({ env, tmpRoot: tempDir("mgr-review-tmp-") }) });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 0, amb.err.join("\n"));
+  assert.deepEqual(lerProva(root).entries[0].files, [{ path: "b.js", state: "present", sha256: sha256("y\n") }]);
+});
+
+test("should refuse a submodule checked out at another commit even when the inherited GIT_DIR points at the parent", async () => {
+  const { root, falso } = cenario();
+  comSubmodulo(root);
+  git(root, "update-index", "--skip-worktree", "m");
+  git(path.join(root, "m"), "checkout", "-q", "HEAD~1");
+  const env = { ...falso.env, GIT_DIR: path.join(root, ".git"), GIT_WORK_TREE: root };
+  const amb = ambienteDe({ root, reviewIo: createReviewIo({ env, tmpRoot: tempDir("mgr-review-tmp-") }) });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 1);
+  assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["m"]))]);
+  assert.deepEqual(falso.chamadas(), []);
+});
+

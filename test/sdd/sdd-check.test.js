@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { checkSdd, describeSdd, inspectSdd, ROLE_STEMS, SDD_FILES } from "../../src/sdd/sdd-check.js";
 import { sddCheck } from "../../src/commands/sdd-check.js";
@@ -573,3 +573,27 @@ for (const idioma of ["en", "pt-BR"]) {
     assert.ok(err.includes(tabela.sddCheckGuideRuleDuplicate("09-review-rules.md", [{ id: "SEC-4", lines: [3, 5] }])), err.join("\n"));
   });
 }
+
+test("should read the review guide once and report both guide warnings from that one read", () => {
+  const raiz = instalacaoComGuia("1. (SEC-4) a.\n\n2. (SEC-4) b.\n");
+  const guia = path.join(raiz, "docs", "sdd", "09-review-rules.md");
+  const leituras = [];
+  const readFile = (arquivo) => {
+    leituras.push(arquivo);
+    return readFileSync(arquivo, "utf8");
+  };
+  const codigos = inspectSdd(raiz, { readFile }).warnings.map(({ code }) => code).filter((code) => code.startsWith("guide-"));
+  assert.deepEqual(codigos, ["guide-behind-source", "guide-rule-duplicate"]);
+  assert.equal(leituras.filter((arquivo) => arquivo === guia).length, 1);
+});
+
+test("should not read an existing review guide when the SDD check fails", () => {
+  const raiz = comDocs(["09-review-rules.md"]);
+  const leituras = [];
+  const readFile = (arquivo) => {
+    leituras.push(arquivo);
+    return readFileSync(arquivo, "utf8");
+  };
+  assert.equal(inspectSdd(raiz, { readFile }).ok, false);
+  assert.deepEqual(leituras, []);
+});

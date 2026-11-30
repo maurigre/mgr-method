@@ -609,8 +609,8 @@ test("worktreeDivergence should ignore submodules and deleted paths that are sti
 });
 
 
-test("quoteGitPath should escape the quote and the backslash and write non-printable bytes in octal", () => {
-  assert.equal(quoteGitPath(Buffer.from([0x61, 0x22, 0x5c, 0x09, 0xe9])), '"a\\"\\\\\\011\\351"');
+test("quoteGitPath should escape the quote, the backslash and the tab, and write other non-printable bytes in octal", () => {
+  assert.equal(quoteGitPath(Buffer.from([0x61, 0x22, 0x5c, 0x09, 0xe9])), '"a\\"\\\\\\t\\351"');
 });
 
 test("decodePaths should keep UTF-8 names as text and quote the others the way git shows them", () => {

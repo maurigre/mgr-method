@@ -207,11 +207,16 @@ function lerNoCommit(repo, commit, paths, git, opcoes = {}) {
 // Uma consulta ao disco que pode perder a corrida com a troca de um componente do caminho: ENOENT,
 // ENOTDIR, ELOOP e EINVAL viram `null` (o caminho mudou, o que diverge); qualquer outro erro sobe.
 const MUDOU = new Set(["ENOENT", "ENOTDIR", "ELOOP", "EINVAL"]);
+// A lookup the process has no permission for (R7-P1): the equality cannot be confirmed, so it diverges
+// as `unreadable` instead of ending the review with an exception.
+export const ACCESS_DENIED = Symbol("access-denied");
+const DENIED = new Set(["EACCES", "EPERM"]);
 export function seNaoMudou(consulta) {
   try {
     return consulta();
   } catch (error) {
     if (MUDOU.has(error.code)) return null;
+    if (DENIED.has(error.code)) return ACCESS_DENIED;
     throw error;
   }
 }
@@ -224,6 +229,7 @@ export function ancestrais(repo, caminho) {
   const ids = [];
   for (let fim = 1; fim < partes.length; fim += 1) {
     const ancestral = seNaoMudou(() => lstatSync(path.join(repo, ...partes.slice(0, fim)), { throwIfNoEntry: false }));
+    if (ancestral === ACCESS_DENIED) return { state: "denied" };
     if (ancestral === undefined) return { state: "absent" };
     if (ancestral === null || !ancestral.isDirectory()) return { state: "blocked" };
     ids.push(`${ancestral.dev}:${ancestral.ino}`);
@@ -240,15 +246,18 @@ const mesmosAncestrais = (antes, repo, caminho) => {
 // A cópia local de um caminho, sem seguir link em nenhum componente (DT-5; SEC-2): se um ancestral não
 // existe ou não é diretório de verdade, o caminho não existe na cópia local e nada é lido fora do
 // repositório. Arquivo pelos bytes, link pelo alvo em bytes; um componente que muda no meio diverge.
-function lerCopiaLocal(repo, caminho) {
+export function lerCopiaLocal(repo, caminho) {
   const antes = ancestrais(repo, caminho);
+  if (antes.state === "denied") return { kind: "unreadable" };
   if (antes.state !== "clear") return { kind: "absent" };
   const absoluto = path.join(repo, caminho);
   const estado = seNaoMudou(() => lstatSync(absoluto, { throwIfNoEntry: false }));
+  if (estado === ACCESS_DENIED) return { kind: "unreadable" };
   if (estado === null) return { kind: "other" };
   if (estado === undefined) return { kind: "absent" };
   if (estado.isSymbolicLink()) {
     const alvo = seNaoMudou(() => readlinkSync(absoluto, { encoding: "buffer" }));
+    if (alvo === ACCESS_DENIED) return { kind: "unreadable" };
     return alvo !== null && mesmosAncestrais(antes, repo, caminho) ? { kind: "link", content: alvo } : { kind: "other" };
   }
   if (estado.isFile()) return lerArquivoSemSeguir(repo, caminho, absoluto, estado, antes);
@@ -263,6 +272,7 @@ function lerCopiaLocal(repo, caminho) {
 // ancestral trocado e destrocado entre as duas conferências não é detectado.
 export function lerArquivoSemSeguir(repo, caminho, absoluto, estado, antes) {
   const descritor = seNaoMudou(() => openSync(absoluto, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK));
+  if (descritor === ACCESS_DENIED) return { kind: "unreadable" };
   if (descritor === null) return { kind: "other" };
   try {
     const aberto = fstatSync(descritor);
@@ -285,11 +295,11 @@ export function lerArquivoSemSeguir(repo, caminho, absoluto, estado, antes) {
 // ponteiro (Q-3).
 function lerSubmodulo(repo, caminho, git) {
   const livre = ancestrais(repo, caminho);
-  if (livre.state === "blocked") return { kind: "unreadable" };
+  if (livre.state === "blocked" || livre.state === "denied") return { kind: "unreadable" };
   if (livre.state === "absent") return { kind: "uninitialized" };
   const pasta = seNaoMudou(() => lstatSync(path.join(repo, caminho), { throwIfNoEntry: false }));
   if (pasta === undefined) return { kind: "uninitialized" };
-  if (pasta === null || !pasta.isDirectory()) return { kind: "unreadable" };
+  if (pasta === null || pasta === ACCESS_DENIED || !pasta.isDirectory()) return { kind: "unreadable" };
   const lido = git.submoduleHead(repo, caminho);
   if (!lido.ok) return { kind: "unreadable" };
   const raizDoRepo = realpathSync(repo);

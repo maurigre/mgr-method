@@ -94,7 +94,9 @@ export function lerBatch(saida, pedidos) {
 // absoluta pode conter quebra de linha (QUAL-2). Saída fora desse formato é `{ ok: false }`.
 export function lerRaizECommit(saida) {
   const texto = saida.toString("utf8");
-  const corpo = texto.endsWith("\n") ? texto.slice(0, -1) : texto;
+  // The output ends with a line break; without it, it was cut (R7-P2).
+  if (!texto.endsWith("\n")) return { ok: false };
+  const corpo = texto.slice(0, -1);
   const quebra = corpo.lastIndexOf("\n");
   const toplevel = corpo.slice(0, quebra);
   const commit = corpo.slice(quebra + 1);
@@ -134,14 +136,30 @@ export const separarPorNulo = (saida) => {
   let posicao = 0;
   while (posicao < saida.length) {
     const fim = saida.indexOf(0x00, posicao);
-    if (fim > posicao) partes.push(Buffer.from(saida.subarray(posicao, fim)));
+    // Git never prints an empty path: an empty record means malformed output (R7-S1).
+    if (fim === posicao) return null;
+    partes.push(Buffer.from(saida.subarray(posicao, fim)));
     posicao = fim + 1;
   }
   return partes;
 };
 
-// `git status --porcelain=v1 -z`: cada entrada é `XY <caminho>\0`.
-const caminhosDoStatus = (saida) => saida.split("\0").filter((entrada) => entrada !== "").map((entrada) => entrada.slice(3));
+// `git status --porcelain=v1 -z --no-renames`: each entry is `XY <path>\0`, with two status characters,
+// one space and a non-empty path. Output that does not close in this format is `null`, never a list
+// that looks complete (QUAL-2).
+const STATUS_ENTRY = /^[ MTADRCU?!]{2} (?<path>.+)$/s;
+
+export function parseStatusPaths(output) {
+  const records = separarPorNulo(output);
+  if (records === null) return null;
+  const paths = [];
+  for (const record of records) {
+    const entry = STATUS_ENTRY.exec(record.toString("utf8"));
+    if (entry === null) return null;
+    paths.push(entry.groups.path);
+  }
+  return paths;
+}
 
 export function createReviewIo({ env = process.env, tmpRoot = os.tmpdir() } = {}) {
   const envDoGit = { ...env, GIT_OPTIONAL_LOCKS: "0" };
@@ -195,7 +213,8 @@ export function createReviewIo({ env = process.env, tmpRoot = os.tmpdir() } = {}
       dirty(cwd) {
         const resultado = git(cwd, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none"]);
         if (!gitOk(resultado)) return { ok: false };
-        return { ok: true, files: caminhosDoStatus(resultado.stdout.toString("utf8")) };
+        const files = parseStatusPaths(resultado.stdout);
+        return files === null ? { ok: false } : { ok: true, files };
       },
       // A árvore inteira do commit dado, com o tipo de cada entrada (R4-P1): um processo só, e nenhum
       // caminho no argv (SEC-4). O commit é fixado antes da chamada ao revisor (R1-P1).

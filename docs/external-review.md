@@ -90,7 +90,8 @@ Submodules are always part of the reviewed paths and of the dirty-tree check, ev
 sets `submodule.<name>.ignore`.
 
 When the feature has neither a PRD nor a spec, the reviewer is asked to abstain on the Spec axis; an
-answer that claims it reviewed that axis is treated as outside the format (a `failure`, no proof).
+answer that claims it reviewed that axis is treated as outside the format: a `failure` entry is
+written to the proof file (when the tree did not change), and it does not count as a review.
 
 A finding blocks only with a verbatim citation of a rule of `docs/sdd/09-review-rules.md` or a line
 of the feature spec. For a rule, the quote must be inside **the item of that rule**: from its

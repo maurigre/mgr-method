@@ -2,15 +2,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { Buffer } from "node:buffer";
 import { review } from "../../src/commands/review.js";
-import { createReviewIo } from "../../bin/review-io.js";
+import { createReviewIo, lerArvore, lerBatch, lerRaizECommit, separarPorNulo } from "../../bin/review-io.js";
+import { ancestrais, lerArquivoSemSeguir, seNaoMudou } from "../../src/sdd/review-run.js";
 import { getMessages } from "../../src/core/messages.js";
 import { GUIDE_PATH, PROOF_FILE, buildPrompt } from "../../src/sdd/external-review.js";
 import { readExternalReview, readReviewConsent } from "../../src/plugins/registry.js";
 import { get as reviewerOf } from "../../src/reviewers/index.js";
-import { criarCodexFalso, envSemCodex, SESSAO_FALSA, VERSAO_FALSA } from "../helpers/codex-falso.js";
+import { RESPOSTA_VAZIA, criarCodexFalso, envSemCodex, SESSAO_FALSA, VERSAO_FALSA } from "../helpers/codex-falso.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
 
 const IDIOMAS = ["en", "pt-BR"];
@@ -19,7 +21,7 @@ const FATIA = "x";
 const SUBCOMANDOS = ["external", "status", "enable", "disable", "consent", "revoke", "set", "waive"];
 const AGORA = "2026-11-26T10:00:00Z";
 const DATA_DO_CONSENTIMENTO = "2026-11-26T10:00:00.000Z";
-const GUIA = "**(SEC-4)** Never build a shell\ncommand line as text.\n";
+const GUIA = "1. (SEC-4) Never build a shell\n   command line as text.\n";
 const SPEC = "CA-1: must do it\n";
 const RELATIVA_DA_PROVA = `specs/${FATIA}/${PROOF_FILE}`;
 const OPCOES_CODEX = { codex: { model: "m1", effort: "e1" } };
@@ -823,3 +825,508 @@ for (const idioma of IDIOMAS) {
     assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWaiveNeedsFailure(FATIA))]);
   });
 }
+
+test("should record a submodule as a submodule identified by its commit and never as deleted", async () => {
+  const { root, reviewIo } = cenario();
+  const externo = tempDir("mgr-review-submodulo-");
+  git(externo, "init", "-q");
+  git(externo, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "s");
+  const fora = git(externo, "rev-parse", "HEAD").trim();
+  const dentro = git(root, "rev-parse", "HEAD").trim();
+  mkdirSync(path.join(root, "mod-fora"));
+  mkdirSync(path.join(root, "mod-dentro"));
+  git(root, "update-index", "--add", "--cacheinfo", `160000,${fora},mod-fora`, "--cacheinfo", `160000,${dentro},mod-dentro`);
+  git(root, "commit", "-qm", "gitlinks");
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 0, amb.err.join("\n"));
+  assert.deepEqual(lerProva(root).entries[0].files, [
+    { path: "b.js", state: "present", sha256: sha256("y\n") },
+    { path: "mod-dentro", state: "submodule", commit: dentro },
+    { path: "mod-fora", state: "submodule", commit: fora },
+  ]);
+});
+
+test("should refuse a reviewed file whose name is not UTF-8 and call no reviewer", async () => {
+  const { root, reviewIo, falso } = cenario();
+  const nome = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x2e, 0x74, 0x78, 0x74]);
+  writeFileSync(Buffer.concat([Buffer.from(`${root}${path.sep}`), nome]), "z\n");
+  git(root, "add", "-A");
+  git(root, "commit", "-qm", "nome fora do utf-8");
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 1);
+  assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewPathNotUtf8(['"caf\\351.txt"']))]);
+  assert.deepEqual(falso.chamadas(), []);
+  assert.equal(existsSync(caminhoDaProva(root)), false);
+});
+
+for (const [marca, mexer] of [
+  ["assume-unchanged", (root) => writeFileSync(path.join(root, "b.js"), "editado\n")],
+  ["skip-worktree", (root) => writeFileSync(path.join(root, "b.js"), "editado\n")],
+  ["skip-worktree", (root) => rmSync(path.join(root, "b.js"))],
+]) {
+  test(`should refuse a reviewed file hidden by --${marca} that differs from the commit (${mexer.toString().includes("rmSync") ? "deleted" : "edited"})`, async () => {
+    const { root, reviewIo, falso } = cenario();
+    git(root, "update-index", `--${marca}`, "b.js");
+    mexer(root);
+    const amb = ambienteDe({ root, reviewIo });
+    assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 1);
+    assert.deepEqual(falso.chamadas(), []);
+    assert.equal(existsSync(caminhoDaProva(root)), false);
+  });
+}
+
+test("should record nothing when a reviewed file hidden by --assume-unchanged changes during the review", async () => {
+  const { root, reviewIo } = cenario({ modo: "edita-revisado" });
+  git(root, "update-index", "--assume-unchanged", "b.js");
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 1);
+  assert.equal(existsSync(caminhoDaProva(root)), false);
+});
+
+test("should treat a reviewed spec axis as out of format when the feature has no PRD nor spec", async () => {
+  const { root, reviewIo } = cenario();
+  rmSync(path.join(pastaDaFatia(root), "03-spec.md"));
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 1);
+  assert.deepEqual(lerProva(root).entries.map(({ kind, code }) => [kind, code]), [["failure", "response-invalid"]]);
+});
+
+test("should record not even the reviewer failure when the working tree changes while it fails", async () => {
+  const { root, reviewIo } = cenario({ modo: "suja-e-falha" });
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 1);
+  assert.equal(existsSync(caminhoDaProva(root)), false);
+});
+
+for (const [nome, quebrar] of [
+  ["tree", (git) => ({ ...git, treeAt: () => ({ ok: false }) })],
+  ["objects", (git) => ({ ...git, objects: () => ({ ok: false }) })],
+  ["missing blob", (git) => ({ ...git, objects: (cwd, oids) => ({ ok: true, objects: oids.map((oid) => ({ oid, found: false })) }) })],
+]) {
+  test(`should refuse as not a git repository when git cannot read the ${nome} of the commit`, async () => {
+    const { root, reviewIo, falso } = cenario();
+    const amb = ambienteDe({ root, reviewIo: { ...reviewIo, git: quebrar(reviewIo.git) } });
+    assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 1);
+    assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewNotGitRepo)]);
+    assert.deepEqual(falso.chamadas(), []);
+  });
+}
+
+test("should read a missing object as not found through the real git border", () => {
+  const { root, reviewIo } = cenario();
+  assert.deepEqual(reviewIo.git.objects(root, ["0".repeat(40)]), { ok: true, objects: [{ oid: "0".repeat(40), found: false }] });
+});
+
+
+test("should fail loud on a cat-file output that does not close exactly with the requests", () => {
+  const conteudo = Buffer.from("o1 blob 3\nabc\n");
+  assert.deepEqual(lerBatch(conteudo, ["o1"]).ok, true);
+  assert.deepEqual(lerBatch(Buffer.from("o1 blob 3"), ["o1"]), { ok: false });
+  assert.deepEqual(lerBatch(Buffer.from("o1 blob x\nabc\n"), ["o1"]), { ok: false });
+  assert.deepEqual(lerBatch(Buffer.from("o1 blob 9\nabc\n"), ["o1"]), { ok: false });
+  assert.deepEqual(lerBatch(Buffer.concat([conteudo, Buffer.from("sobra")]), ["o1"]), { ok: false });
+});
+
+test("should fail loud on an ls-tree output without the NUL or the TAB of an entry", () => {
+  const nome = Buffer.from([0x63, 0x61, 0x66, 0xe9]);
+  const oid = "a".repeat(40);
+  const entrada = Buffer.concat([Buffer.from(`100644 blob ${oid}\t`), nome, Buffer.from([0])]);
+  assert.deepEqual(lerArvore(entrada), { ok: true, entries: [{ mode: "100644", type: "blob", oid, path: nome }] });
+  assert.deepEqual(lerArvore(Buffer.from(`100644 blob ${oid}\tsem-nulo`)), { ok: false });
+  assert.deepEqual(lerArvore(Buffer.from(`100644 blob ${oid} sem-tab\0`)), { ok: false });
+});
+
+const comIniciais = (core) => {
+  const local = JSON.parse(readFileSync(path.join(core, "config.local.json"), "utf8"));
+  writeFileSync(path.join(core, "config.local.json"), JSON.stringify({ ...local, initials: "mr" }));
+};
+
+function comSubmodulo(root) {
+  const biblioteca = tempDir("mgr-review-biblioteca-");
+  git(biblioteca, "init", "-q");
+  for (const mensagem of ["um", "dois"]) {
+    git(biblioteca, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", mensagem);
+  }
+  git(root, "-c", "protocol.file.allow=always", "submodule", "add", "-q", biblioteca, "m");
+  git(root, "config", "-f", ".gitmodules", "submodule.m.ignore", "all");
+  git(root, "add", ".gitmodules");
+  git(root, "commit", "-qm", "submodulo");
+}
+
+for (const idioma of IDIOMAS) {
+  test(`should refuse with the worktree phrase a reviewed file hidden by --assume-unchanged and edited (${idioma})`, async () => {
+    await recusada({
+      idioma,
+      preparar: (root) => {
+        git(root, "update-index", "--assume-unchanged", "b.js");
+        writeFileSync(path.join(root, "b.js"), "editado\n");
+      },
+      flags: { base: "HEAD~1" },
+      linha: (mensagens) => mensagens.reviewWorktreeDiffers(["b.js"]),
+    });
+  });
+
+  test(`should print the failure line and then the changed-during-review phrase, recording nothing (${idioma})`, async () => {
+    const { root, core, reviewIo } = cenario({ modo: "suja-e-falha" });
+    const amb = ambienteDe({ root, idioma, reviewIo });
+    assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 1);
+    assert.equal(amb.err.length, 2);
+    assert.equal(amb.err[1], amb.mensagens.errorPrefix(amb.mensagens.reviewChangedDuringReview));
+    assert.equal(existsSync(caminhoDaProva(root)), false);
+    comIniciais(core);
+    const dispensa = ambienteDe({ root, idioma, confirm: async () => ({ state: "yes" }) });
+    assert.equal(await dispensa.executar(["waive", FATIA], { reason: "cota" }), 1);
+    assert.deepEqual(dispensa.err, [dispensa.mensagens.errorPrefix(dispensa.mensagens.reviewWaiveNeedsFailure(FATIA))]);
+    assert.equal(existsSync(caminhoDaProva(root)), false);
+  });
+
+  test(`should record a review where the reviewer abstained on the Spec axis of a feature with no PRD nor spec (${idioma})`, async () => {
+    const { root, reviewIo } = cenario({ resposta: { ...RESPOSTA_VAZIA, specAxis: "abstained" } });
+    rmSync(path.join(pastaDaFatia(root), "03-spec.md"));
+    const amb = ambienteDe({ root, idioma, reviewIo });
+    assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 0, amb.err.join("\n"));
+    assert.equal(lerProva(root).entries[0].kind, "review");
+    assert.ok(amb.out.includes(amb.mensagens.reviewSpecAbstained));
+  });
+}
+
+test("should review a file marked --assume-unchanged that was not edited", async () => {
+  const { root, reviewIo } = cenario();
+  git(root, "update-index", "--assume-unchanged", "b.js");
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 0, amb.err.join("\n"));
+});
+
+test("should review an intact symbolic link whose target is not UTF-8 and record the sha256 of the target bytes", async () => {
+  const { root, reviewIo } = cenario();
+  const alvo = Buffer.from([0x63, 0x61, 0x66, 0xe9]);
+  symlinkSync(alvo, path.join(root, "lnk"));
+  git(root, "add", "lnk");
+  git(root, "commit", "-qm", "link");
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 0, amb.err.join("\n"));
+  assert.deepEqual(lerProva(root).entries[0].files.find((arquivo) => arquivo.path === "lnk"),
+    { path: "lnk", state: "present", sha256: sha256(alvo) });
+});
+
+test("should refuse a path the feature removed that came back as an ignored local file", async () => {
+  const { root, reviewIo, falso } = cenario();
+  git(root, "rm", "-q", "b.js");
+  writeFileSync(path.join(root, ".gitignore"), "specs/\n.mgr-core/\nb.js\n");
+  git(root, "add", ".gitignore");
+  git(root, "commit", "-qm", "remove b");
+  writeFileSync(path.join(root, "b.js"), "voltou\n");
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 1);
+  assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["b.js"]))]);
+  assert.deepEqual(falso.chamadas(), []);
+});
+
+test("should refuse as a dirty tree a submodule checked out at another commit even with ignore all", async () => {
+  const { root, reviewIo, falso } = cenario();
+  comSubmodulo(root);
+  git(path.join(root, "m"), "checkout", "-q", "HEAD~1");
+  assert.equal(git(root, "status", "--porcelain"), "");
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 1);
+  assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewDirty(["m"]))]);
+  assert.deepEqual(falso.chamadas(), []);
+});
+
+test("should refuse a submodule whose checkout points to another commit hidden by --skip-worktree", async () => {
+  const { root, reviewIo, falso } = cenario();
+  comSubmodulo(root);
+  git(root, "update-index", "--skip-worktree", "m");
+  git(path.join(root, "m"), "checkout", "-q", "HEAD~1");
+  assert.equal(git(root, "status", "--porcelain"), "");
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 1);
+  assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["m"]))]);
+  assert.deepEqual(falso.chamadas(), []);
+});
+
+test("should review a submodule whose checkout points to the recorded commit, even with ignore all", async () => {
+  const { root, reviewIo } = cenario();
+  comSubmodulo(root);
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 0, amb.err.join("\n"));
+  assert.equal(lerProva(root).entries[0].files.find((arquivo) => arquivo.path === "m").state, "submodule");
+});
+
+test("should refuse a submodule whose checkout git cannot read", async () => {
+  const { root, reviewIo, falso } = cenario();
+  comSubmodulo(root);
+  const amb = ambienteDe({ root, reviewIo: { ...reviewIo, git: { ...reviewIo.git, submoduleHead: () => ({ ok: false }) } } });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 1);
+  assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["m"]))]);
+  assert.deepEqual(falso.chamadas(), []);
+});
+
+test("should refuse a reviewed path that is not a safe relative path before reading anything", async () => {
+  const { root, reviewIo, falso } = cenario();
+  const git2 = { ...reviewIo.git, changedFiles: () => ({ ok: true, files: [Buffer.from("../fora.js")] }) };
+  const amb = ambienteDe({ root, reviewIo: { ...reviewIo, git: git2 } });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 1);
+  assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewPathUnsafe(['"../fora.js"']))]);
+  assert.deepEqual(falso.chamadas(), []);
+});
+
+test("should not refuse a name that is not UTF-8 inside specs, which is never reviewed", async () => {
+  const { root, reviewIo } = cenario();
+  const nome = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x2e, 0x6d, 0x64]);
+  writeFileSync(Buffer.concat([Buffer.from(`${pastaDaFatia(root)}${path.sep}`), nome]), "z\n");
+  git(root, "add", "-f", "specs");
+  git(root, "commit", "-qm", "nome em specs");
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 0, amb.err.join("\n"));
+});
+
+test("should record response-invalid before session-missing when a feature with no PRD nor spec gets a reviewed Spec axis and no session", async () => {
+  const { root, reviewIo } = cenario({ modo: "sem-sessao" });
+  rmSync(path.join(pastaDaFatia(root), "03-spec.md"));
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 1);
+  assert.deepEqual(lerProva(root).entries.map(({ kind, code }) => [kind, code]), [["failure", "response-invalid"]]);
+});
+
+test("should fail loud on an ls-tree entry whose header is incomplete even with the TAB and the NUL", () => {
+  for (const cabecalho of ["100644 blob", "100644", "blob abc", "100644 blob xyz", "100644 Blob " + "a".repeat(40), "10064 blob " + "a".repeat(40)]) {
+    assert.deepEqual(lerArvore(Buffer.from(`${cabecalho}\tx.js\0`)), { ok: false }, cabecalho);
+  }
+  assert.deepEqual(lerArvore(Buffer.from(`100644 blob ${"a".repeat(40)}\t\0`)), { ok: false });
+});
+
+test("should refuse as not a git repository when git returns a reviewed object that is not a blob", async () => {
+  const { root, reviewIo, falso } = cenario();
+  const objetos = (cwd, oids) => ({ ok: true, objects: reviewIo.git.objects(cwd, oids).objects.map((objeto) => ({ ...objeto, type: "tree" })) });
+  const amb = ambienteDe({ root, reviewIo: { ...reviewIo, git: { ...reviewIo.git, objects: objetos } } });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 1);
+  assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewNotGitRepo)]);
+  assert.deepEqual(falso.chamadas(), []);
+});
+
+test("should review a feature that replaced a directory with a regular file", async () => {
+  const { root, reviewIo } = cenario();
+  mkdirSync(path.join(root, "d"));
+  writeFileSync(path.join(root, "d", "x.js"), "x\n");
+  git(root, "add", "d");
+  git(root, "commit", "-qm", "dir");
+  git(root, "rm", "-rq", "d");
+  writeFileSync(path.join(root, "d"), "agora arquivo\n");
+  git(root, "add", "d");
+  git(root, "commit", "-qm", "dir vira arquivo");
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 0, amb.err.join("\n"));
+  assert.deepEqual(lerProva(root).entries[0].files, [
+    { path: "d", state: "present", sha256: sha256("agora arquivo\n") },
+    { path: "d/x.js", state: "deleted" },
+  ]);
+});
+
+test("should not read through a directory the feature replaced with a link to outside the repository", async () => {
+  const { root, reviewIo } = cenario();
+  const fora = tempDir("mgr-review-fora-");
+  writeFileSync(path.join(fora, "x.js"), "de fora\n");
+  mkdirSync(path.join(root, "d"));
+  writeFileSync(path.join(root, "d", "x.js"), "x\n");
+  git(root, "add", "d");
+  git(root, "commit", "-qm", "dir");
+  git(root, "rm", "-rq", "d");
+  symlinkSync(fora, path.join(root, "d"));
+  git(root, "add", "d");
+  git(root, "commit", "-qm", "dir vira link");
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 0, amb.err.join("\n"));
+  assert.deepEqual(lerProva(root).entries[0].files.find((arquivo) => arquivo.path === "d/x.js"), { path: "d/x.js", state: "deleted" });
+});
+
+test("should match a new review by the exact name and never by a name that is not UTF-8 decoding to the same text", async () => {
+  const { root, reviewIo } = cenario();
+  const perdido = Buffer.from([0x63, 0x61, 0x66, 0xe9]);
+  writeFileSync(Buffer.concat([Buffer.from(`${root}${path.sep}`), perdido]), "fica\n");
+  writeFileSync(path.join(root, "caf�"), "sai\n");
+  git(root, "add", "-A");
+  git(root, "commit", "-qm", "dois nomes");
+  git(root, "rm", "-q", "caf�");
+  git(root, "commit", "-qm", "remove o valido");
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 0, amb.err.join("\n"));
+  assert.deepEqual(lerProva(root).entries[0].files, [{ path: "caf�", state: "deleted" }]);
+});
+
+test("should refuse a submodule whose checkout root git reports as another directory", async () => {
+  const { root, reviewIo, falso } = cenario();
+  comSubmodulo(root);
+  const outra = tempDir("mgr-review-outra-raiz-");
+  const submoduleHead = (cwd, caminho) => ({ ...reviewIo.git.submoduleHead(cwd, caminho), toplevel: outra });
+  const amb = ambienteDe({ root, reviewIo: { ...reviewIo, git: { ...reviewIo.git, submoduleHead } } });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 1);
+  assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["m"]))]);
+  assert.deepEqual(falso.chamadas(), []);
+});
+
+test("should fail loud on a cat-file output with another oid, an extra field, a size that is not decimal or no line break after the content", () => {
+  const oid = "a".repeat(40);
+  assert.equal(lerBatch(Buffer.from(`${oid} blob 3\nabc\n`), [oid]).ok, true);
+  assert.deepEqual(lerBatch(Buffer.from(`${oid} missing\n`), [oid]), { ok: true, objects: [{ oid, found: false }] });
+  for (const saida of [`${"b".repeat(40)} blob 3\nabc\n`, `${oid} blob 3 x\nabc\n`, `${oid} blob 3\nabcX`, `${oid} blob 0x3\nabc\n`,
+    `${oid} blob -3\nabc\n`, `${oid} missing extra\n`, `${"b".repeat(40)} missing\n`]) {
+    assert.deepEqual(lerBatch(Buffer.from(saida), [oid]), { ok: false }, JSON.stringify(saida));
+  }
+});
+
+test("should refuse a submodule folder replaced by a link to a checkout outside the repository, even at the same commit", async () => {
+  const { root, reviewIo, falso } = cenario();
+  comSubmodulo(root);
+  const fora = tempDir("mgr-review-checkout-fora-");
+  git(fora, "-c", "protocol.file.allow=always", "clone", "-q", path.join(root, "m"), "copia");
+  git(root, "update-index", "--skip-worktree", "m");
+  rmSync(path.join(root, "m"), { recursive: true, force: true });
+  symlinkSync(path.join(fora, "copia"), path.join(root, "m"));
+  const pastasDoGit = [];
+  const submoduleHead = (cwd, caminho) => {
+    pastasDoGit.push(caminho);
+    return reviewIo.git.submoduleHead(cwd, caminho);
+  };
+  const amb = ambienteDe({ root, reviewIo: { ...reviewIo, git: { ...reviewIo.git, submoduleHead } } });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 1);
+  assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["m"]))]);
+  assert.deepEqual(pastasDoGit, []);
+  assert.deepEqual(falso.chamadas(), []);
+});
+
+test("should refuse a path the feature removed that came back as an ignored special entry", async () => {
+  const { root, reviewIo, falso } = cenario();
+  git(root, "rm", "-q", "b.js");
+  writeFileSync(path.join(root, ".gitignore"), "specs/\n.mgr-core/\nb.js\n");
+  git(root, "add", ".gitignore");
+  git(root, "commit", "-qm", "remove b");
+  execFileSync("mkfifo", [path.join(root, "b.js")]);
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 1);
+  assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["b.js"]))]);
+  assert.deepEqual(falso.chamadas(), []);
+});
+
+test("should read the checkout root and commit of rev-parse with the commit as the last line, even when the root has a line break", () => {
+  const commit = "c".repeat(40);
+  assert.deepEqual(lerRaizECommit(Buffer.from(`/repo/m\n${commit}\n`)), { ok: true, toplevel: "/repo/m", commit });
+  assert.deepEqual(lerRaizECommit(Buffer.from(`/re\npo/m\n${commit}\n`)), { ok: true, toplevel: "/re\npo/m", commit });
+  for (const saida of [`${commit}\n`, `relativa/m\n${commit}\n`, `/repo/m\nnao-e-commit\n`, `/repo/m\n${"c".repeat(39)}\n`, ""]) {
+    assert.deepEqual(lerRaizECommit(Buffer.from(saida)), { ok: false }, JSON.stringify(saida));
+  }
+});
+
+test("should review a submodule whose folder is absent, as in a sparse checkout, as not initialized", async () => {
+  const { root, reviewIo } = cenario();
+  const commit = git(root, "rev-parse", "HEAD").trim();
+  git(root, "update-index", "--add", "--cacheinfo", `160000,${commit},m`);
+  git(root, "commit", "-qm", "gitlink sem pasta");
+  git(root, "update-index", "--skip-worktree", "m");
+  assert.equal(existsSync(path.join(root, "m")), false);
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 0, amb.err.join("\n"));
+  assert.deepEqual(lerProva(root).entries[0].files.find((arquivo) => arquivo.path === "m"), { path: "m", state: "submodule", commit });
+});
+
+test("should refuse a submodule below an ancestor that is a link, without running git in it", async () => {
+  const { root, reviewIo, falso } = cenario();
+  const commit = git(root, "rev-parse", "HEAD").trim();
+  git(root, "update-index", "--add", "--cacheinfo", `160000,${commit},d/m`);
+  writeFileSync(path.join(root, ".gitignore"), "specs/\n.mgr-core/\n/d\n");
+  git(root, "add", ".gitignore");
+  git(root, "commit", "-qm", "gitlink aninhado");
+  git(root, "update-index", "--skip-worktree", "d/m");
+  const fora = tempDir("mgr-review-ancestral-");
+  mkdirSync(path.join(fora, "m"));
+  symlinkSync(fora, path.join(root, "d"));
+  const pastasDoGit = [];
+  const submoduleHead = (cwd, caminho) => {
+    pastasDoGit.push(caminho);
+    return reviewIo.git.submoduleHead(cwd, caminho);
+  };
+  const amb = ambienteDe({ root, reviewIo: { ...reviewIo, git: { ...reviewIo.git, submoduleHead } } });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 1);
+  assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["d/m"]))]);
+  assert.deepEqual(pastasDoGit, []);
+  assert.deepEqual(falso.chamadas(), []);
+});
+
+test("should read a file by a descriptor that is the one lstat saw, and treat a swapped component as changed", () => {
+  const repo = tempDir("mgr-review-descritor-");
+  mkdirSync(path.join(repo, "d"));
+  writeFileSync(path.join(repo, "d", "a.js"), "a\n");
+  writeFileSync(path.join(repo, "outro.js"), "b\n");
+  const absoluto = path.join(repo, "d", "a.js");
+  const antes = ancestrais(repo, "d/a.js");
+  assert.deepEqual(lerArquivoSemSeguir(repo, "d/a.js", absoluto, lstatSync(absoluto), antes), { kind: "file", content: Buffer.from("a\n") });
+  assert.deepEqual(lerArquivoSemSeguir(repo, "d/a.js", absoluto, lstatSync(path.join(repo, "outro.js")), antes), { kind: "other" });
+  symlinkSync(path.join(repo, "outro.js"), path.join(repo, "lnk"));
+  assert.deepEqual(lerArquivoSemSeguir(repo, "lnk", path.join(repo, "lnk"), lstatSync(path.join(repo, "outro.js")), ancestrais(repo, "lnk")), { kind: "other" });
+  assert.deepEqual(lerArquivoSemSeguir(repo, "x.js", path.join(repo, "x.js"), lstatSync(absoluto), ancestrais(repo, "x.js")), { kind: "other" });
+});
+
+test("should treat a parent directory replaced by another directory after the first check as changed", () => {
+  const repo = tempDir("mgr-review-ancestral-trocado-");
+  mkdirSync(path.join(repo, "d"));
+  writeFileSync(path.join(repo, "d", "a.js"), "a\n");
+  const antes = ancestrais(repo, "d/a.js");
+  renameSync(path.join(repo, "d"), path.join(repo, "d-velho"));
+  mkdirSync(path.join(repo, "d"));
+  writeFileSync(path.join(repo, "d", "a.js"), "a\n");
+  const absoluto = path.join(repo, "d", "a.js");
+  assert.equal(ancestrais(repo, "d/a.js").state, "clear");
+  assert.deepEqual(lerArquivoSemSeguir(repo, "d/a.js", absoluto, lstatSync(absoluto), antes), { kind: "other" });
+});
+
+test("should map a lookup that lost the race with a path change to null and let any other error through", () => {
+  for (const code of ["ENOENT", "ENOTDIR", "ELOOP", "EINVAL"]) {
+    assert.equal(seNaoMudou(() => { throw Object.assign(new Error(code), { code }); }), null, code);
+  }
+  assert.equal(seNaoMudou(() => "lido"), "lido");
+  assert.throws(() => seNaoMudou(() => { throw Object.assign(new Error("EACCES"), { code: "EACCES" }); }), /EACCES/);
+});
+
+test("should split a -z output into records and refuse one truncated without the final NUL", () => {
+  assert.deepEqual(separarPorNulo(Buffer.from("a\0b\0")), [Buffer.from("a"), Buffer.from("b")]);
+  assert.deepEqual(separarPorNulo(Buffer.alloc(0)), []);
+  assert.equal(separarPorNulo(Buffer.from("a\0b")), null);
+});
+
+test("should treat a submodule checkout root that disappeared before realpath as unreadable, not as an error", async () => {
+  const { root, reviewIo, falso } = cenario();
+  comSubmodulo(root);
+  const sumiu = path.join(tempDir("mgr-review-sumiu-"), "nao-existe");
+  const submoduleHead = (cwd, caminho) => ({ ...reviewIo.git.submoduleHead(cwd, caminho), toplevel: sumiu });
+  const amb = ambienteDe({ root, reviewIo: { ...reviewIo, git: { ...reviewIo.git, submoduleHead } } });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 1);
+  assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["m"]))]);
+  assert.deepEqual(falso.chamadas(), []);
+});
+
+test("should not announce a cat-file call when the review has no file content to read", async () => {
+  const { root, reviewIo } = cenario();
+  git(root, "rm", "-q", "b.js");
+  git(root, "commit", "-qm", "remove b");
+  const amb = ambienteDe({ root, reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 0, amb.err.join("\n"));
+  assert.equal(amb.out.includes(amb.mensagens.reviewGitCalling("cat-file --batch")), false);
+  assert.equal(amb.out.includes(amb.mensagens.reviewGitCalling("ls-tree -r")), true);
+});
+
+test("should compare the checkout root git reports as text, without looking it up on disk", async () => {
+  const { root, reviewIo, falso } = cenario();
+  comSubmodulo(root);
+  const fechada = tempDir("mgr-review-raiz-fechada-");
+  mkdirSync(path.join(fechada, "dentro"));
+  chmodSync(fechada, 0o000);
+  try {
+    const submoduleHead = (cwd, caminho) => ({ ...reviewIo.git.submoduleHead(cwd, caminho), toplevel: path.join(fechada, "dentro") });
+    const amb = ambienteDe({ root, reviewIo: { ...reviewIo, git: { ...reviewIo.git, submoduleHead } } });
+    assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 1);
+    assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["m"]))]);
+    assert.deepEqual(falso.chamadas(), []);
+  } finally {
+    chmodSync(fechada, 0o700);
+  }
+});

@@ -6,6 +6,7 @@
 // O MGR nunca confia na conformidade declarada pelo revisor: a resposta é revalidada aqui contra a mesma
 // forma do schema, e cada citação é conferida no texto da fonte. Apontamento sem citação conferida não
 // bloqueia: vira sugestão registrada (RN-14, resposta 6 do CHECKPOINT 1).
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { SPECS_DIR } from "./artifacts.js";
 
@@ -34,6 +35,9 @@ export const REVIEW_REASONS = Object.freeze({
   responseInvalid: "response-invalid",
   sessionMissing: "session-missing",
   pathWithNewline: "path-with-newline",
+  pathNotUtf8: "path-not-utf8",
+  pathUnsafe: "path-unsafe",
+  worktreeDiffers: "worktree-differs",
   changedDuringReview: "changed-during-review",
   waiveNeedsSlug: "waive-needs-slug",
   waiveNeedsReason: "waive-needs-reason",
@@ -100,7 +104,7 @@ export function buildPrompt({ slug, base, files, specSources, language }) {
 const isPlainObject = (valor) => typeof valor === "object" && valor !== null && !Array.isArray(valor);
 
 // Caminho que veio de fora (SEC-2): relativo ao repositório e sem subir de diretório.
-const caminhoSeguro = (valor) =>
+export const caminhoSeguro = (valor) =>
   typeof valor === "string" && valor !== "" && !valor.startsWith("/") && !/^[A-Za-z]:/.test(valor)
   && !valor.split(/[\\/]/).includes("..");
 
@@ -163,10 +167,54 @@ const ruleId = (valor) => valor.trim().replace(/^[(`\s]+|[)`\s]+$/g, "");
 const confirmada = { confirmed: true };
 const rebaixar = (reason) => ({ confirmed: false, reason });
 
-function citacaoDoGuia(achado, guide) {
+// Padrões da DT-8. O fim admite até 3 espaços antes do `#` e do `>`: é o recuo que o CommonMark
+// aceita para cabeçalho e citação em bloco; com 4 ou mais, a linha é continuação do item.
+const INICIO_DO_ITEM = /^\s*\d+\.\s+\((?<id>[^)\s]+)\)/;
+const FIM_DO_ITEM = /^\s*$|^\s{0,3}#|^\s{0,3}>/;
+
+// Os itens do guia (R2-P3; resposta Q-7), lidos numa análise só e agrupados por ID: cada ocorrência com
+// a linha (base 1) em que começa e o texto. O item começa na linha `N. (ID)` e vai até uma linha em
+// branco, um cabeçalho, uma citação em bloco ou o próximo item. Só esse formato é reconhecido; um ID que
+// aparece só em prosa não é regra citável. A citação (`citacaoDoGuia`) e o aviso do `sdd-check`
+// (`duplicateRuleIds`) leem o mesmo resultado (QUAL-6).
+function itensPorId(texto) {
+  const porId = new Map();
+  let atual = null;
+  texto.split("\n").forEach((linha, indice) => {
+    const inicio = INICIO_DO_ITEM.exec(linha);
+    if (inicio) {
+      atual = { line: indice + 1, linhas: [linha] };
+      porId.set(inicio.groups.id, [...(porId.get(inicio.groups.id) ?? []), atual]);
+    } else if (atual && !FIM_DO_ITEM.test(linha)) {
+      atual.linhas.push(linha);
+    } else {
+      atual = null;
+    }
+  });
+  return porId;
+}
+
+// O texto de cada regra, por ID; o mesmo ID em dois itens guarda os dois textos, e quem cita decide o que
+// fazer com a ambiguidade (`citacaoDoGuia`).
+export function ruleItems(texto) {
+  return new Map([...itensPorId(texto)].map(([id, itens]) => [id, itens.map((item) => item.linhas.join("\n"))]));
+}
+
+// Os IDs que começam mais de um item do guia, com as linhas de cada início, na ordem do texto.
+export function duplicateRuleIds(texto) {
+  return [...itensPorId(texto)].filter(([, itens]) => itens.length > 1).map(([id, itens]) => ({ id, lines: itens.map((item) => item.line) }));
+}
+
+// A citação tem de estar no item da regra citada (§3.1): a de outra regra, ou de fora de qualquer item,
+// não bloqueia. A normalização de espaços (DT-8) continua valendo dentro do item.
+function citacaoDoGuia(achado, guide, itens) {
   if (!guide.present) return rebaixar("no-guide");
-  if (!guide.text.includes(`(${ruleId(achado.rule)})`)) return rebaixar("rule-not-in-guide");
-  return contem(guide.text, achado.quote) ? confirmada : rebaixar("quote-not-in-guide");
+  const textos = itens.get(ruleId(achado.rule));
+  if (textos === undefined) return rebaixar("rule-not-in-guide");
+  // Dois itens com o mesmo ID quebram a citação (como a `SPEC-2` para a spec): não bloqueia (E-2).
+  if (textos.length > 1) return rebaixar("rule-ambiguous");
+  if (textos.some((texto) => contem(texto, achado.quote))) return confirmada;
+  return contem(guide.text, achado.quote) ? rebaixar("quote-not-in-rule") : rebaixar("quote-not-in-guide");
 }
 
 function citacaoDaSpec(achado, specSources) {
@@ -181,8 +229,10 @@ function citacaoDaSpec(achado, specSources) {
 export function checkCitations(response, { guide, specSources, round }) {
   const rebaixadas = [];
   const standards = [];
+  // Os itens do guia são lidos uma vez por resposta, não a cada achado.
+  const itens = guide.present ? ruleItems(guide.text) : new Map();
   for (const achado of response.standards) {
-    const citacao = citacaoDoGuia(achado, guide);
+    const citacao = citacaoDoGuia(achado, guide, itens);
     if (citacao.confirmed) standards.push({ id: `R${round}-S${standards.length + 1}`, ...achado, rule: ruleId(achado.rule) });
     else rebaixadas.push({ text: `${achado.file}:${achado.line} ${achado.violation}`, demotedFrom: "standards", reason: citacao.reason, rule: achado.rule, quote: achado.quote });
   }
@@ -209,31 +259,114 @@ export function reviewedPaths(changed) {
 
 const sha256 = (conteudo) => createHash("sha256").update(conteudo).digest("hex");
 
-// `contents` vem da borda: `{ path, state: "present", content: Buffer }` ou `{ path, state: "deleted" }`.
-export function fileHashes(contents) {
-  return contents.map((arquivo) => (arquivo.state === "present"
-    ? { path: arquivo.path, state: "present", sha256: sha256(arquivo.content) }
-    : { path: arquivo.path, state: "deleted" }));
+const ehUtf8 = (bytes) => Buffer.from(bytes.toString("utf8"), "utf8").equals(bytes);
+
+// O nome como o git o mostra com `core.quotePath`: entre aspas, com `\ooo` para o byte fora do ASCII
+// imprimível. É a forma legível de um nome que não cabe numa string UTF-8 (R4-P2).
+const escaparByte = (byte) => {
+  if (byte === 0x22 || byte === 0x5c) return `\\${String.fromCharCode(byte)}`;
+  if (byte >= 0x20 && byte < 0x7f) return String.fromCharCode(byte);
+  return `\\${byte.toString(8).padStart(3, "0")}`;
+};
+
+export function quoteGitPath(bytes) {
+  return `"${Array.from(bytes, escaparByte).join("")}"`;
+}
+
+// Separa os nomes da borda (bytes) entre os que são UTF-8 e os que não são (R4-P2): o segundo grupo
+// não sobrevive à prova, que guarda o caminho como string.
+export function decodePaths(nomes) {
+  const paths = [];
+  const notUtf8 = [];
+  for (const nome of nomes) {
+    if (ehUtf8(nome)) paths.push(nome.toString("utf8"));
+    else notUtf8.push(quoteGitPath(nome));
+  }
+  return { paths, notUtf8 };
+}
+
+// A espécie de cada caminho no commit (R4-P1), pela árvore da borda. Só dois pares existem (DT-2):
+// `blob` com modo de arquivo, executável ou link é arquivo; `commit` com `160000` é submódulo (gitlink).
+// Entrada ausente é removido; qualquer outro par é `{ ok: false }`, nunca "removido" (RN-3).
+// O nome casa pelos bytes exatos. `lossy` só serve ao archive (resposta 10; DT-4): um caminho da prova
+// da 0.7.0 sem entrada exata, mas com uma entrada que decodificada com perda dá o mesmo texto, é
+// `lossy-match`: a prova dizia algo de um nome que perdeu bytes, e ela vence. O hash ou o commit da
+// entrada de outro nome nunca confirma a identidade. A revisão nova não usa: seus nomes são UTF-8.
+const MODOS_DE_ARQUIVO = new Set(["100644", "100755", "120000"]);
+const LOSSY_MATCH = "lossy-match";
+const MODO_DE_SUBMODULO = "160000";
+
+export function classifyPaths(paths, entries, { lossy = false } = {}) {
+  const porCaminho = new Map(entries.filter((entrada) => ehUtf8(entrada.path)).map((entrada) => [entrada.path.toString("utf8"), entrada]));
+  const comPerda = new Set(lossy ? entries.filter((entrada) => !ehUtf8(entrada.path)).map((entrada) => entrada.path.toString("utf8")) : []);
+  const classified = [];
+  for (const caminho of paths) {
+    const entrada = porCaminho.get(caminho);
+    if (entrada === undefined && comPerda.has(caminho)) classified.push({ path: caminho, state: LOSSY_MATCH });
+    else if (entrada === undefined) classified.push({ path: caminho, state: "deleted" });
+    else if (entrada.type === "blob" && MODOS_DE_ARQUIVO.has(entrada.mode)) classified.push({ path: caminho, state: "present", oid: entrada.oid, mode: entrada.mode });
+    else if (entrada.type === "commit" && entrada.mode === MODO_DE_SUBMODULO) classified.push({ path: caminho, state: "submodule", commit: entrada.oid });
+    else return { ok: false };
+  }
+  return { ok: true, classified };
+}
+
+// Os oids cujo conteúdo a prova precisa (só arquivo tem conteúdo).
+export const blobOids = (classificados) => classificados.filter((item) => item.state === "present").map((item) => item.oid);
+
+const conteudoPorOid = (objetos) => new Map(objetos.filter((objeto) => objeto.found).map((objeto) => [objeto.oid, objeto.content]));
+
+// O registro da prova para cada caminho: arquivo pelo sha256 do conteúdo, submódulo pelo commit apontado.
+export function fileHashes(classificados, objetos) {
+  const conteudos = conteudoPorOid(objetos);
+  return classificados.map((item) => {
+    if (item.state === "present") return { path: item.path, state: "present", sha256: sha256(conteudos.get(item.oid)) };
+    if (item.state === "submodule") return { path: item.path, state: "submodule", commit: item.commit };
+    if (item.state === LOSSY_MATCH) return { path: item.path, state: LOSSY_MATCH };
+    return { path: item.path, state: "deleted" };
+  });
+}
+
+// A cópia local de cada arquivo revisado tem de ser a do commit (R4-P3): compara bytes do disco com o
+// conteúdo do commit, sem passar pelo `git status`, que `assume-unchanged`/`skip-worktree` enganam.
+// Submódulo: o checkout local tem de apontar para o commit gravado; o não inicializado conta como igual
+// (resposta Q-3: sem checkout o revisor só vê o ponteiro); o ilegível diverge. Caminho removido no commit
+// aceita só ausência ou diretório na cópia local (DT-5); arquivo, link ou entrada especial divergem.
+export function worktreeDivergence(classificados, objetos, leituras) {
+  const conteudos = conteudoPorOid(objetos);
+  return classificados.filter((item) => {
+    const local = leituras.get(item.path);
+    if (item.state === "submodule") return local.kind !== "uninitialized" && local.commit !== item.commit;
+    if (item.state === "deleted") return local.kind !== "absent" && local.kind !== "directory";
+    const esperado = conteudos.get(item.oid);
+    const tipoCerto = item.mode === "120000" ? local.kind === "link" : local.kind === "file";
+    return !tipoCerto || !local.content.equals(esperado);
+  }).map((item) => item.path);
 }
 
 // Compara os arquivos de uma revisão com os mesmos caminhos no HEAD de agora. Vale também depois do
-// merge (resposta 2). Devolve os caminhos que mudaram; lista vazia = a revisão cobre o HEAD.
+// merge (resposta 2). Devolve os caminhos que mudaram; lista vazia = a revisão cobre o HEAD. A espécie
+// conta: um "removido" que voltou, como arquivo ou submódulo, vence a prova (R4-P1).
 export function staleFiles(revisados, atuais) {
   const porCaminho = new Map(atuais.map((arquivo) => [arquivo.path, arquivo]));
   return revisados.filter((revisado) => {
     const atual = porCaminho.get(revisado.path);
     if (!atual || atual.state !== revisado.state) return true;
-    return revisado.state === "present" && atual.sha256 !== revisado.sha256;
+    if (revisado.state === "present") return atual.sha256 !== revisado.sha256;
+    if (revisado.state === "submodule") return atual.commit !== revisado.commit;
+    return false;
   }).map((revisado) => revisado.path);
 }
 
 const ENTRY_KINDS = ["review", "failure", "waiver"];
 const HEX64 = /^[0-9a-f]{64}$/;
+const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const textoNaoVazio = (valor) => typeof valor === "string" && valor !== "";
 
 function arquivoValido(arquivo) {
   if (!isPlainObject(arquivo) || !caminhoSeguro(arquivo.path)) return false;
   if (arquivo.state === "deleted") return true;
+  if (arquivo.state === "submodule") return typeof arquivo.commit === "string" && OID.test(arquivo.commit);
   return arquivo.state === "present" && typeof arquivo.sha256 === "string" && HEX64.test(arquivo.sha256);
 }
 

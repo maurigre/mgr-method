@@ -38,6 +38,42 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
 - O teste de atualização (`npm run check:update`) passa a partir também da `0.7.0` publicada, além da
   `0.5.0`.
 
+
+### Corrigido
+- **Revisão externa: a prova não afirma mais o que não aconteceu** (emenda do ADR-0039). Com a
+  funcionalidade ligada:
+  - um **submódulo** era gravado como removido, e o `spec archive` aceitava um caminho "removido" que
+    voltou como submódulo; agora o submódulo é gravado pelo commit para o qual aponta, e o archive
+    confere esse commit;
+  - um arquivo cujo **nome não é UTF-8** era gravado como removido, e o archive aceitava a prova
+    qualquer que fosse o conteúdo dele; agora a revisão é recusada nomeando o arquivo
+    (`"caf\351.txt"`), e uma prova da 0.7.0 com o nome perdido vence quando o arquivo existe;
+  - um arquivo **escondido do `git status`** por `assume-unchanged` ou `skip-worktree`, editado ou
+    apagado, deixava a revisão rodar e a prova atestar bytes que o revisor não leu; agora a cópia local
+    de cada arquivo revisado é comparada byte a byte com o commit, antes e depois da chamada. **Custo
+    declarado:** com `core.autocrlf`, `eol` ou filtro `clean`/`smudge` nos arquivos revisados, a revisão
+    é recusada;
+  - sem PRD nem spec, uma resposta que dizia ter revisado o eixo Spec era gravada como revisão; agora
+    é resposta fora do formato (`failure`, sem prova);
+  - uma falha do revisor era gravada mesmo com a árvore mudada durante a chamada, ao contrário do que a
+    documentação dizia; agora nada é gravado, nem a falha;
+  - um achado que citava a regra X com o texto da regra Y bloqueava; agora a citação precisa estar
+    dentro do item da regra citada (do `N. (ID)` até o próximo item, uma linha em branco, um cabeçalho ou
+    uma citação em bloco), e a de outro ponto do guia vira
+    sugestão (`quote-not-in-rule`); a citação de uma regra cujo ID começa mais de um item do guia é
+    ambígua e também vira sugestão (`rule-ambiguous`).
+  - um submódulo marcado com `submodule.<nome>.ignore = all` ficava fora dos caminhos revisados e da
+    checagem de árvore suja (medido: o `git diff` e o `git status` padrão o escondem); agora entra
+    nos dois, e o checkout de um submódulo em outro commit recusa a revisão;
+  - um caminho revisado que não é relativo e seguro é recusado antes de qualquer leitura.
+  - **Compatibilidade:** `schemaVersion` continua 1; uma prova com submódulo não é lida pela 0.7.0, que
+    a recusa.
+- **`sdd-check` avisa um guia de review com ID de regra repetido** (`guide-rule-duplicate`, com o ID e
+  as linhas), sem mudar o exit.
+- **`mgr install` com a configuração `externalReview` inválida** gravava tudo e saía 1 no fim; agora
+  conclui, sai 0 e avisa em destaque com o campo, o valor e o esperado. `review status`,
+  `review external` e `spec archive` continuam recusando essa configuração.
+
 ## [0.7.0] - 2026-11-27
 > Versão estável, com o mesmo conteúdo da `0.7.0-rc.1`. Quem vem da `0.5.0` encontra o que exige ação
 > ou pode quebrar em "Da 0.5.0 para a 0.7.0", na seção `[0.7.0-rc.1]` abaixo.

@@ -15,7 +15,7 @@ import { createReviewIo } from "./review-io.js";
 import { detectHook, precompactHook, suggestionsFor } from "../src/commands/hooks.js";
 import { escreverSync, lerPayload, modificados } from "./hook-io.js";
 import { projectRoot } from "../src/sdd/project-root.js";
-import { LOCAL_CONFIG_NAME, ORIGINS, configPath, misplacedTeamKeys, readAgents, readExternalReview, readOrigin, readPersonal, readRuntimeVersioning } from "../src/plugins/registry.js";
+import { LOCAL_CONFIG_NAME, ORIGINS, configPath, inspectExternalReview, misplacedTeamKeys, readAgents, readOrigin, readPersonal, readRuntimeVersioning } from "../src/plugins/registry.js";
 import { indexedFiles } from "./git-index.js";
 import * as engineRegistry from "../src/engines/index.js";
 import * as tokens from "../src/core/tokens.js";
@@ -424,10 +424,16 @@ async function cmdInstall(flags, positional) {
     reportGitIndex({ repo: plan.repo, relDir: relRuntime, gitIndex: indexedFiles, M, info: (t) => p.log.info(t), warn: (t) => p.log.warn(t) });
   }
   // Uma linha que só descreve a revisão externa, sem perguntar nem gravar (spec §11.3, CA-24): o install
-  // nunca liga a funcionalidade (RN-2), e o update não repete a linha.
+  // nunca liga a funcionalidade (RN-2), e o update não repete a linha. Config inválida é avisada em
+  // destaque e não muda o exit (R4-P6): a instalação já concluiu.
   if (plan.scope === "project") {
-    const revisaoLigada = isEnabled(readExternalReview(installer.coreDir(plan.scope, plan.repo)));
-    p.log.info(revisaoLigada ? M.installExternalReviewOn : M.installExternalReviewOff);
+    const revisao = inspectExternalReview(installer.coreDir(plan.scope, plan.repo));
+    if (revisao.state === "invalid") {
+      p.log.warn(pc.bold(pc.yellow(M.installExternalReviewInvalid)));
+      p.log.warn(pc.yellow(renderError(M, revisao.error)));
+    } else {
+      p.log.info(isEnabled(revisao) ? M.installExternalReviewOn : M.installExternalReviewOff);
+    }
   }
   p.outro(pc.green(M.done));
   return skip.length ? 1 : 0;

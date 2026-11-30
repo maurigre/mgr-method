@@ -86,3 +86,70 @@ Os fatos medidos sobre o primeiro revisor estão no brief e no log da fatia:
 - **Risk:** o archive aceitar uma revisão vencida. — **Mitigation:** a 4ª condição confere os arquivos
   no HEAD. — **proved by:** `test/commands/spec-archive-revisao.test.js` (prova vencida recusada) e a
   mutação "sem conferir HEAD" registrada no log.
+
+## Emenda de 2026-11-28 — robustez da prova
+
+Achados da rodada 4 do revisor externo sobre a própria fatia, mandados pelo autor para a 0.8.0, e o
+R2-P3, adiado na rodada 2. Cada um foi **reproduzido antes de ser corrigido**, com teste vermelho
+contra o código da 0.7.0 (fatia `robustez-revisao-externa`, 2026-11-27).
+
+1. **A prova registra a espécie de cada caminho, lida na árvore do commit.** O "A prova" da Decision
+   passa a dizer: o sha256 do conteúdo de cada **arquivo**, o commit apontado por cada **submódulo** e
+   os caminhos que a fatia **removeu**, tudo lido no commit do HEAD antes da chamada. Medido: a 0.7.0
+   gravava como removido até o submódulo cujo commit estava no próprio repositório, porque só `blob`
+   contava como presente. A 4ª condição confere a espécie: um "removido" que volta, como arquivo ou
+   submódulo, e um submódulo com outro ponteiro vencem a prova.
+2. **A cópia local de cada arquivo revisado é comparada byte a byte com o commit, antes e depois da
+   chamada.** O `git status` deixa de ser a referência: `assume-unchanged` e `skip-worktree` escondem a
+   edição dele (medido). Custo aceito pelo autor: `core.autocrlf`, `eol` ou filtro `clean`/`smudge`
+   nos arquivos revisados fazem a revisão ser recusada.
+3. **Nome de arquivo que não é UTF-8 é recusado**, nomeado na forma com escape do git: a prova guarda o
+   caminho como texto e não o grava fielmente (medido: a ida e volta do nome por UTF-8 não preserva os
+   bytes).
+4. **Com o HEAD ou a árvore mudados durante a chamada, nada é gravado, nem a falha do revisor.** A frase
+   "se mudaram, nada é gravado" da Decision valia para a revisão e não para a falha, que a 0.7.0
+   gravava antes de conferir a árvore.
+5. **Sem PRD nem spec, a resposta que diz ter revisado o eixo Spec é fora do formato.**
+6. **Submódulo entra sempre, e o checkout dele é conferido.** O `git diff` e o `git status` rodam com
+   `--ignore-submodules=none`: medido em 2026-11-29, com `submodule.<nome>.ignore = all` o `diff`
+   padrão não lista o submódulo e o `status` padrão esconde o checkout em outro commit. O núcleo
+   confere o commit do checkout contra o gravado, porque `skip-worktree` no submódulo o esconde até com
+   a opção (medido). O `rev-parse --show-toplevel HEAD` roda na pasta do submódulo, e o núcleo compara
+   a raiz devolvida: na própria pasta é checkout; no repositório pai é não inicializado, que conta como
+   igual (num não inicializado o git sobe até o pai, medido); outra raiz ou falha diverge.
+7. **Caminho revisado que não é relativo e seguro é recusado** antes de compor o caminho local (SEC-2),
+   e a leitura da cópia local não segue link em nenhum componente: um ancestral que é link ou arquivo
+   faz o caminho contar como ausente, e nada fora do repositório é lido. Só os pares `blob` com modo de
+   arquivo, executável ou link e `commit` com `160000` existem; outro par, cabeçalho incompleto da
+   árvore ou do `cat-file` (oid diferente do pedido, campo a mais, tamanho que não é decimal, sem quebra
+   depois do conteúdo) ou objeto que não é `blob` falham alto (`not-a-git-repo`), nunca viram
+   "removido". Um caminho removido aceita só ausência ou diretório na cópia local; arquivo, link ou
+   entrada especial (FIFO) divergem. A pasta de um submódulo e seus ancestrais têm de ser diretórios de
+   verdade antes de o git rodar nela. No archive, um caminho de prova da 0.7.0 achado só pela
+   decodificação com perda vence a prova: o conteúdo do outro nome nunca confirma a identidade.
+8. **A citação é conferida no item da regra citada** (o "Citação obrigatória" da Decision): do
+   `N. (ID)` ao item seguinte, a uma linha em branco, a um cabeçalho ou a uma citação em bloco. O
+   limite "a citação é conferida em qualquer ponto do guia, não só no item da regra", das Consequences,
+   deixa de valer.
+   Um ID que começa mais de um item torna a regra **ambígua**: a citação dela não bloqueia
+   (`rule-ambiguous`), pela mesma razão da `SPEC-2` ("Duas coisas diferentes com o mesmo nome quebram a
+   citação"), e o `sdd-check` aponta o ID e as linhas (`guide-rule-duplicate`) para a correção na
+   origem. Os padrões do item seguem o CommonMark: cabeçalho e citação em bloco encerram o item com até
+   3 espaços de recuo.
+
+`schemaVersion` continua 1: a mudança da prova só acrescenta a espécie `submodule`, e as provas da
+0.7.0 seguem legíveis. A 0.7.0 recusa uma prova nova que tenha submódulo.
+
+- **Risk:** a prova atestar bytes que o revisor não leu, por uma edição escondida do `git status`. —
+  **Mitigation:** comparação byte a byte antes e depois da chamada. — **proved by:**
+  `test/commands/review.test.js` (`assume-unchanged` e `skip-worktree`, editado e apagado, e o modo
+  `edita-revisado` do falso, o submódulo com `ignore = all` e com `skip-worktree`) e as mutações
+  "sem comparar a cópia local", "diff/status sem `--ignore-submodules=none`" e "submódulo nunca
+  diverge" registradas no log da fatia.
+- **Risk:** a prova afirmar "removido" para algo que existe. — **Mitigation:** espécie pela árvore e
+  recusa do nome que não é UTF-8. — **proved by:** `test/commands/review.test.js` e
+  `test/commands/spec-archive-revisao.test.js` (submódulo dentro e fora do repositório, ponteiro
+  alterado, submódulo removido, prova da 0.7.0 com o nome perdido), com as mutações do log.
+- **Risk:** um achado bloquear citando o texto de outra regra. — **Mitigation:** citação no item. —
+  **proved by:** `test/sdd/external-review.test.js` (sobre as fontes de regras que o pacote distribui,
+  `shared/` e `skills/arch-*`) e as mutações do log, inclusive "sem `rule-ambiguous`".

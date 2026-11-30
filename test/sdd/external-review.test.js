@@ -1,10 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
+import { readFileSync, readdirSync } from "node:fs";
 import {
   appendEntry,
   buildPrompt,
   checkCitations,
+  classifyPaths,
+  duplicateRuleIds,
+  decodePaths,
+  quoteGitPath,
+  ruleItems,
   fileHashes,
   lastDecisive,
   nextRound,
@@ -12,6 +18,7 @@ import {
   REVIEWER_FAILURES,
   reviewedPaths,
   staleFiles,
+  worktreeDivergence,
   validateResponse,
 } from "../../src/sdd/external-review.js";
 
@@ -40,7 +47,7 @@ const ACHADO_SPEC = {
   file: "src/b.js",
   line: 4,
 };
-const GUIA = { present: true, text: "# Regras\n\n(SEC-4) Nunca logar segredos\nem texto puro.\n" };
+const GUIA = { present: true, text: "# Regras\n\n1. (SEC-4) Nunca logar segredos\n   em texto puro.\n" };
 const FONTES = [{ path: "specs/x/02-spec.md", text: "O sistema deve validar a entrada.\nFim." }];
 
 const FALHA = { kind: "failure", round: 1, reviewer: "codex", at: "2026-11-26T10:00", code: "not-logged-in" };
@@ -282,13 +289,13 @@ test("reviewedPaths should keep paths that only start with specs, deduplicate an
 });
 
 test("fileHashes should hash the content of present files with sha256", () => {
-  assert.deepEqual(fileHashes([{ path: "src/a.js", state: "present", content: Buffer.from("abc") }]), [
+  assert.deepEqual(fileHashes([{ path: "src/a.js", state: "present", oid: "o1", mode: "100644" }], [{ oid: "o1", found: true, type: "blob", content: Buffer.from("abc") }]), [
     { path: "src/a.js", state: "present", sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" },
   ]);
 });
 
 test("fileHashes should keep only path and state for deleted files", () => {
-  assert.deepEqual(fileHashes([{ path: "src/gone.js", state: "deleted", content: Buffer.from("x") }]), [
+  assert.deepEqual(fileHashes([{ path: "src/gone.js", state: "deleted" }], []), [
     { path: "src/gone.js", state: "deleted" },
   ]);
 });
@@ -485,4 +492,174 @@ for (const [campo, valor, detalhe] of [
 
 test("parseProof should report entries[0].at when a failure has no time", () => {
   assert.deepEqual(parseProof(textoDaProva([semCampo(FALHA, "at")]), SLUG), { state: "invalid", detail: "entries[0].at" });
+});
+
+test("checkCitations should demote a finding that cites one rule with the text of another rule", () => {
+  const guia = { present: true, text: "1. (SEC-2) Validar a entrada na borda.\n2. (SEC-4) Nunca logar segredos em texto puro.\n" };
+  const resultado = revisar({ standards: [{ ...ACHADO_NORMA, rule: "SEC-4", quote: "Validar a entrada na borda." }] }, guia);
+  assert.deepEqual(resultado.findings.standards, []);
+  assert.equal(resultado.suggestions[0].reason, "quote-not-in-rule");
+});
+
+const FONTES_DE_REGRAS = [
+  "shared/arch/cross-cutting-rules.md",
+  "shared/quality/quality-rules.md",
+  ...readdirSync("skills").filter((pasta) => pasta.startsWith("arch-")).map((pasta) => `skills/${pasta}/SKILL.md`),
+];
+const INICIO = /^\s*\d+\.\s+\(([^)\s]+)\)\s*(.*)$/;
+
+for (const fonte of FONTES_DE_REGRAS) {
+  test(`ruleItems should read every rule of the shipped source ${fonte} as one item with its own text`, () => {
+    const texto = readFileSync(fonte, "utf8");
+    const inicios = texto.split("\n").map((linha) => INICIO.exec(linha)).filter(Boolean);
+    const itens = ruleItems(texto);
+    assert.ok(inicios.length > 0);
+    assert.equal(itens.size, inicios.length);
+    assert.deepEqual(duplicateRuleIds(texto), []);
+    for (const [, id, corpo] of inicios) {
+      assert.equal(itens.get(id).length, 1);
+      assert.ok(itens.get(id)[0].includes(corpo), id);
+    }
+  });
+
+  test(`checkCitations should block a citation inside its rule and demote one taken from another rule of ${fonte}`, () => {
+    const texto = readFileSync(fonte, "utf8");
+    const [primeira, segunda] = texto.split("\n").map((linha) => INICIO.exec(linha)).filter(Boolean);
+    const resultado = revisar({
+      standards: [
+        { ...ACHADO_NORMA, rule: primeira[1], quote: primeira[2] },
+        { ...ACHADO_NORMA, rule: primeira[1], quote: segunda[2] },
+      ],
+    }, { present: true, text: texto });
+    assert.deepEqual(resultado.findings.standards.map((achado) => achado.quote), [primeira[2]]);
+    assert.deepEqual(resultado.suggestions.map((sugestao) => sugestao.reason), ["quote-not-in-rule"]);
+  });
+}
+
+const idsSoEmProsa = (texto) => {
+  const itens = new Set(texto.split("\n").map((linha) => INICIO.exec(linha)?.[1]).filter(Boolean));
+  return [...new Set(texto.match(/\b[A-Z]{2,5}-\d+\b/g) ?? [])].filter((id) => !itens.has(id));
+};
+
+test("checkCitations should demote as rule-not-in-guide every ID that a shipped source cites only in prose", () => {
+  let conferidos = 0;
+  for (const fonte of FONTES_DE_REGRAS) {
+    const texto = readFileSync(fonte, "utf8");
+    for (const id of idsSoEmProsa(texto)) {
+      const resultado = revisar({ standards: [{ ...ACHADO_NORMA, rule: id, quote: id }] }, { present: true, text: texto });
+      assert.deepEqual(resultado.suggestions.map((sugestao) => sugestao.reason), ["rule-not-in-guide"], `${fonte} ${id}`);
+      conferidos += 1;
+    }
+  }
+  assert.ok(conferidos > 0);
+});
+
+test("classifyPaths should mark a path found only by the lossy decoding as a lossy match, never as the other file", () => {
+  const entrada = { mode: "100644", type: "blob", oid: "o1", path: Buffer.from([0x63, 0x61, 0x66, 0xe9]) };
+  assert.deepEqual(classifyPaths(["caf\ufffd"], [entrada], { lossy: true }), { ok: true, classified: [{ path: "caf\ufffd", state: "lossy-match" }] });
+});
+
+test("checkCitations should demote as rule-ambiguous a citation of an ID that starts two items, even with the quote inside one", () => {
+  const guia = { present: true, text: "1. (SEC-4) Nunca logar segredos.\n\n2. (SEC-4) Argumentos separados.\n" };
+  const resultado = revisar({ standards: [{ ...ACHADO_NORMA, rule: "SEC-4", quote: "Nunca logar segredos." }] }, guia);
+  assert.deepEqual(resultado.findings.standards, []);
+  assert.deepEqual(resultado.suggestions.map((sugestao) => sugestao.reason), ["rule-ambiguous"]);
+});
+
+test("duplicateRuleIds should name each repeated ID with the lines where its items start", () => {
+  const texto = "# Regras\n1. (A-1) um\n2. (B-1) dois\n3. (A-1) tres\n   continua\n4. (A-1) quatro\n";
+  assert.deepEqual(duplicateRuleIds(texto), [{ id: "A-1", lines: [2, 4, 6] }]);
+});
+
+test("ruleItems should keep a continuation indented four spaces that starts with # or > inside the item", () => {
+  const texto = "1. (L4.7) Regra com ID de lei.\n    # ainda o item\n    > ainda o item\n   # cabecalho encerra\nfora\n";
+  assert.deepEqual(ruleItems(texto).get("L4.7"), ["1. (L4.7) Regra com ID de lei.\n    # ainda o item\n    > ainda o item"]);
+});
+
+test("ruleItems should end an item at a blank line, a heading, a block quote or the next item", () => {
+  const itens = ruleItems("1. (A-1) um\n   dois\n\nfora\n2. (A-2) tres\n# titulo\n3. (A-3) quatro\n> citacao\n4. (A-4) cinco\n5. (A-5) seis\n");
+  assert.deepEqual([...itens], [
+    ["A-1", ["1. (A-1) um\n   dois"]],
+    ["A-2", ["2. (A-2) tres"]],
+    ["A-3", ["3. (A-3) quatro"]],
+    ["A-4", ["4. (A-4) cinco"]],
+    ["A-5", ["5. (A-5) seis"]],
+  ]);
+});
+
+test("ruleItems should keep both texts when the same rule ID starts two items", () => {
+  assert.deepEqual(ruleItems("1. (T-1) primeiro\n\n1. (T-1) segundo\n").get("T-1"), ["1. (T-1) primeiro", "1. (T-1) segundo"]);
+});
+
+test("staleFiles should keep a path that was deleted and is still deleted out of the stale list", () => {
+  assert.deepEqual(staleFiles([{ path: "x.js", state: "deleted" }], [{ path: "x.js", state: "deleted" }]), []);
+});
+
+test("worktreeDivergence should ignore submodules and deleted paths that are still absent, and compare links by target", () => {
+  const classificados = [
+    { path: "m", state: "submodule", commit: "c".repeat(40) },
+    { path: "gone.js", state: "deleted" },
+    { path: "lnk", state: "present", oid: "o1", mode: "120000" },
+  ];
+  const objetos = [{ oid: "o1", found: true, type: "blob", content: Buffer.from("alvo") }];
+  const leituras = new Map([["m", { kind: "uninitialized" }], ["gone.js", { kind: "absent" }], ["lnk", { kind: "link", content: Buffer.from("alvo") }]]);
+  assert.deepEqual(worktreeDivergence(classificados, objetos, leituras), []);
+  leituras.set("lnk", { kind: "file", content: Buffer.from("alvo") });
+  assert.deepEqual(worktreeDivergence(classificados, objetos, leituras), ["lnk"]);
+});
+
+
+test("quoteGitPath should escape the quote and the backslash and write non-printable bytes in octal", () => {
+  assert.equal(quoteGitPath(Buffer.from([0x61, 0x22, 0x5c, 0x09, 0xe9])), '"a\\"\\\\\\011\\351"');
+});
+
+test("decodePaths should keep UTF-8 names as text and quote the others the way git shows them", () => {
+  const nomes = [Buffer.from("café.txt"), Buffer.from([0x63, 0x61, 0x66, 0xe9])];
+  assert.deepEqual(decodePaths(nomes), { paths: ["café.txt"], notUtf8: ['"caf\\351"'] });
+});
+
+test("classifyPaths should read a blob as a file, a commit as a submodule and an absent path as deleted", () => {
+  const entries = [
+    { mode: "100755", type: "blob", oid: "o1", path: Buffer.from("a.sh") },
+    { mode: "120000", type: "blob", oid: "o2", path: Buffer.from("lnk") },
+    { mode: "160000", type: "commit", oid: "c".repeat(40), path: Buffer.from("m") },
+  ];
+  assert.deepEqual(classifyPaths(["a.sh", "lnk", "m", "x.js"], entries), { ok: true, classified: [
+    { path: "a.sh", state: "present", oid: "o1", mode: "100755" },
+    { path: "lnk", state: "present", oid: "o2", mode: "120000" },
+    { path: "m", state: "submodule", commit: "c".repeat(40) },
+    { path: "x.js", state: "deleted" },
+  ] });
+});
+
+for (const [mode, type] of [["040000", "tree"], ["160000", "blob"], ["100644", "commit"], ["100644", "tag"]]) {
+  test(`classifyPaths should refuse the pair ${mode}/${type} instead of reading it as deleted`, () => {
+    assert.deepEqual(classifyPaths(["x"], [{ mode, type, oid: "o1", path: Buffer.from("x") }]), { ok: false });
+  });
+}
+
+test("classifyPaths should prefer the exact name over a name that is not UTF-8 and decodes to the same text", () => {
+  const perdido = Buffer.from([0x63, 0x61, 0x66, 0xe9]);
+  const exato = Buffer.from("caf�");
+  const entries = [
+    { mode: "100644", type: "blob", oid: "perdido", path: perdido },
+    { mode: "100644", type: "blob", oid: "exato", path: exato },
+  ];
+  assert.equal(classifyPaths(["caf�"], entries, { lossy: true }).classified[0].oid, "exato");
+  assert.equal(classifyPaths(["caf�"], [entries[0]], { lossy: true }).classified[0].state, "lossy-match");
+  assert.equal(classifyPaths(["caf�"], [entries[0]]).classified[0].state, "deleted");
+});
+
+for (const commit of ["x".repeat(40), "c".repeat(39), 7]) {
+  test(`parseProof should refuse a submodule whose commit is not an object id (${JSON.stringify(commit)})`, () => {
+    const revisao = { ...REVISAO, files: [{ path: "m", state: "submodule", commit }] };
+    assert.equal(parseProof(textoDaProva([revisao]), SLUG).state, "invalid");
+  });
+}
+
+test("parseProof should accept a submodule recorded with a 40 or 64 hexadecimal commit", () => {
+  for (const commit of ["c".repeat(40), "c".repeat(64)]) {
+    const revisao = { ...REVISAO, files: [{ path: "m", state: "submodule", commit }] };
+    assert.equal(parseProof(textoDaProva([revisao]), SLUG).state, "valid");
+  }
 });

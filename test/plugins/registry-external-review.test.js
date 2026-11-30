@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
-  configPath, LOCAL_CONFIG_NAME, misplacedTeamKeys, readExternalReview, readPersonal, readReviewConsent,
+  configPath, inspectExternalReview, LOCAL_CONFIG_NAME, misplacedTeamKeys, readExternalReview, readPersonal, readReviewConsent,
   removeReviewConsent, writeConfig, writeExternalReview, writeInitials, writePersonal, writeReviewConsent,
   writeReviewerOptions,
 } from "../../src/plugins/registry.js";
@@ -253,4 +253,37 @@ test("should refuse to write a consent whose time is not an ISO time and write n
   assert.throws(() => writeReviewConsent(core, "codex", ""),
     (erro) => erro instanceof UsageError && erro.key === "externalReviewConsentAtInvalid");
   assert.equal(existsSync(path.join(core, "config.local.json")), false);
+});
+
+test("should inspect an absent externalReview when config.json does not exist", () => {
+  const core = diretorioTemporario();
+  assert.deepEqual(inspectExternalReview(core), { state: "absent" });
+});
+
+test("should inspect a valid externalReview as configured", () => {
+  const core = diretorioTemporario();
+  writeConfig(core, { registries: [], externalReview: ATIVO });
+  assert.deepEqual(inspectExternalReview(core), { state: "configured", enabled: true, reviewers: ["codex"], options: {} });
+});
+
+for (const [rotulo, config, chave] of [
+  ["enabled is not a boolean", { externalReview: { enabled: "sim", reviewers: ["codex"] } }, "configEnabledInvalid"],
+  ["reviewers is not an array", { externalReview: { enabled: true, reviewers: "x" } }, "externalReviewReviewersInvalid"],
+  ["options is not an object", { externalReview: { ...ATIVO, options: 5 } }, "configValueNotObject"],
+  ["externalReview is not an object", { externalReview: "texto" }, "configValueNotObject"],
+]) {
+  test(`should inspect an externalReview whose ${rotulo} as invalid with the ${chave} key`, () => {
+    const core = diretorioTemporario();
+    writeConfig(core, { registries: [], ...config });
+    const resultado = inspectExternalReview(core);
+    assert.equal(resultado.state, "invalid");
+    assert.ok(resultado.error instanceof UsageError, String(resultado.error));
+    assert.equal(resultado.error.key, chave);
+  });
+}
+
+test("should throw when inspecting a config.json that is not JSON", () => {
+  const core = diretorioTemporario();
+  writeFileSync(configPath(core), "{ nao e json");
+  assert.throws(() => inspectExternalReview(core), (erro) => erro instanceof UsageError && erro.key === "fileNotJson");
 });

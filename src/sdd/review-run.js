@@ -6,14 +6,14 @@
 // Os hashes saem ANTES da chamada ao revisor e fixados no commit do HEAD daquele momento (R1-P1): um
 // commit feito durante a revisão não pode entrar na prova como conteúdo revisado. Depois da chamada,
 // `unchangedSince` confere que o HEAD e a árvore são os mesmos; se não forem, nada é gravado.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readExternalReview, readInitials, readReviewConsent } from "../plugins/registry.js";
 import { get as reviewerOf } from "../reviewers/index.js";
 import { SPECS_DIR, artifactFiles, locate } from "./artifacts.js";
 import {
-  GUIDE_PATH, PROOF_FILE, REVIEW_REASONS, appendEntry, buildPrompt, checkCitations, fileHashes, lastDecisive,
-  nextRound, parseProof, reviewedPaths, staleFiles, validateResponse,
+  GUIDE_PATH, PROOF_FILE, REVIEW_REASONS, appendEntry, blobOids, buildPrompt, caminhoSeguro, checkCitations, classifyPaths, decodePaths,
+  fileHashes, lastDecisive, nextRound, parseProof, reviewedPaths, staleFiles, validateResponse, worktreeDivergence,
 } from "./external-review.js";
 
 // A lista PERMITIDA de fontes do eixo Spec (DT-8): os artefatos da fatia, por `artifactFiles`.
@@ -85,23 +85,35 @@ export function planReview(repo, { slug, flags, coreDir, git }) {
   if (sujosForaDaSpec.length) return recusa(REVIEW_REASONS.dirtyWorktree, { paths: sujosForaDaSpec });
   const mudados = git.changedFiles(repo, base.commit);
   if (!mudados.ok) return recusa(REVIEW_REASONS.baseUnknown, { ref: flags.base });
-  const paths = reviewedPaths(mudados.files);
+  // O nome que não é UTF-8 não cabe na prova (R4-P2; resposta Q-1): recusado, nomeado como o git o mostra.
+  // Só entre os caminhos revisados: um nome assim em `specs/`, que nunca é revisado, não recusa nada.
+  const revisaveis = mudados.files.filter((nome) => reviewedPaths([nome.toString("utf8")]).length > 0);
+  const nomes = decodePaths(revisaveis);
+  if (nomes.notUtf8.length) return recusa(REVIEW_REASONS.pathNotUtf8, { paths: nomes.notUtf8 });
+  const paths = reviewedPaths(nomes.paths);
+  // O caminho vem do git, que é de fora (SEC-2): validado antes de compor o caminho local da leitura.
+  const inseguros = paths.filter((caminho) => !caminhoSeguro(caminho));
+  if (inseguros.length) return recusa(REVIEW_REASONS.pathUnsafe, { paths: inseguros.map((caminho) => JSON.stringify(caminho)) });
   if (paths.length === 0) return recusa(REVIEW_REASONS.emptyDiff, { ref: flags.base });
-  // O pedido ao `git cat-file --batch` é uma linha por caminho (DT-4): caminho com quebra de linha
-  // desalinharia todos os seguintes (R1-P2). Recusado antes de qualquer chamada.
+  // O pedido ao revisor lista um caminho por linha (`buildPrompt`): caminho com quebra de linha
+  // confundiria a lista (R1-P2). Recusado antes de qualquer chamada.
   const comQuebra = paths.filter((caminho) => caminho.includes("\n"));
   if (comQuebra.length) return recusa(REVIEW_REASONS.pathWithNewline, { paths: comQuebra.map((caminho) => JSON.stringify(caminho)) });
   const { proofPath, proof } = lerProva(path.join(repo, SPECS_DIR, slug), slug);
   if (proof.state === "invalid") return recusa(REVIEW_REASONS.proofUnreadable, { file: relativo(repo, proofPath), detail: proof.detail });
-  const conteudos = git.contentsAt(repo, head.commit, paths);
-  if (!conteudos.ok) return recusa(REVIEW_REASONS.notAGitRepo);
+  const lidos = lerNoCommit(repo, head.commit, paths, git);
+  if (!lidos.ok) return recusa(REVIEW_REASONS.notAGitRepo);
+  // A cópia local tem de ser a do commit, byte a byte (R4-P3): o índice pode esconder a edição do `status`.
+  const divergentes = worktreeDivergence(lidos.classified, lidos.objects, leiturasLocais(repo, lidos.classified, git));
+  if (divergentes.length) return recusa(REVIEW_REASONS.worktreeDiffers, { paths: divergentes });
   const specSources = SPEC_SOURCES.flatMap((nome) => artifactFiles(repo, slug, nome))
     .map((absoluto) => ({ path: relativo(repo, absoluto), text: readFileSync(absoluto, "utf8") }));
   const guia = path.join(repo, GUIDE_PATH);
   const round = nextRound(proof);
   return {
     outcome: "ready", slug, reviewer, options: config.options[reviewer.id] ?? {},
-    base: { ref: flags.base, commit: base.commit }, head: head.commit, paths, files: fileHashes(conteudos.files),
+    base: { ref: flags.base, commit: base.commit }, head: head.commit, paths, files: fileHashes(lidos.classified, lidos.objects),
+    classified: lidos.classified, objects: lidos.objects,
     proofPath, proof, round, beyondFlow: round > RODADAS_DO_FLUXO, specSources,
     guide: existsSync(guia) ? { present: true, text: readFileSync(guia, "utf8") } : { present: false },
   };
@@ -145,13 +157,19 @@ function lerResposta(resultado) {
 
 // A saída do `exec` (casos 8 a 10). A mensagem original repete o stderr e as linhas cruas dos eventos
 // de falha do fluxo (a documentação não dá os campos deles).
-export function judgeExec(reviewer, resultado) {
+// Ordem da DT-6: status, formato da resposta, eixo Spec sem fonte, sessão. Sem PRD nem spec, o pedido
+// manda o revisor se abster no eixo Spec (R4-P5; resposta 6): declarar `reviewed` é resposta fora do
+// formato, e a prova nunca diz que revisou o que não havia para revisar.
+export function judgeExec(reviewer, resultado, specSources) {
   if (resultado.status !== 0) {
     const original = [resultado.stderr.trim(), ...reviewer.failureEventsFrom(resultado.stdout)].filter((linha) => linha !== "").join("\n");
     return { ok: false, code: REVIEW_REASONS.reviewerFailed, status: String(resultado.status), detail: original };
   }
   const resposta = lerResposta(resultado);
   if (!resposta.ok) return { ok: false, code: REVIEW_REASONS.responseInvalid, field: resposta.field };
+  if (specSources.length === 0 && resposta.response.specAxis === "reviewed") {
+    return { ok: false, code: REVIEW_REASONS.responseInvalid, field: "$.specAxis" };
+  }
   const sessao = reviewer.sessionFrom(resultado.stdout);
   if (!sessao.found) return { ok: false, code: REVIEW_REASONS.sessionMissing };
   return { ok: true, response: resposta.response, session: sessao.session };
@@ -165,10 +183,128 @@ export function unchangedSince(repo, plano, git) {
   if (!head.found || !sujos.ok || head.commit !== plano.head || reviewedPaths(sujos.files).length) {
     return { ok: false, code: REVIEW_REASONS.changedDuringReview };
   }
+  // A mesma conferência byte a byte de antes da chamada (RN-6): pega a edição que o índice esconde.
+  if (worktreeDivergence(plano.classified, plano.objects, leiturasLocais(repo, plano.classified, git)).length) {
+    return { ok: false, code: REVIEW_REASONS.changedDuringReview };
+  }
   return { ok: true };
 }
 
+// A espécie e o conteúdo de cada caminho no commit dado, pela árvore e pelos oids (R4-P1).
+function lerNoCommit(repo, commit, paths, git, opcoes = {}) {
+  const arvore = git.treeAt(repo, commit);
+  if (!arvore.ok) return { ok: false };
+  const especies = classifyPaths(paths, arvore.entries, opcoes);
+  if (!especies.ok) return { ok: false };
+  const { classified } = especies;
+  const objetos = git.objects(repo, blobOids(classified));
+  // Um blob da árvore que o git não devolve, ou devolve com outro tipo, é falha alta (DT-2): nunca hash
+  // de conteúdo vazio ou de outro objeto no lugar dele.
+  if (!objetos.ok || objetos.objects.some((objeto) => !objeto.found || objeto.type !== "blob")) return { ok: false };
+  return { ok: true, classified, objects: objetos.objects };
+}
+
+// Uma consulta ao disco que pode perder a corrida com a troca de um componente do caminho: ENOENT,
+// ENOTDIR, ELOOP e EINVAL viram `null` (o caminho mudou, o que diverge); qualquer outro erro sobe.
+const MUDOU = new Set(["ENOENT", "ENOTDIR", "ELOOP", "EINVAL"]);
+export function seNaoMudou(consulta) {
+  try {
+    return consulta();
+  } catch (error) {
+    if (MUDOU.has(error.code)) return null;
+    throw error;
+  }
+}
+
+// Os ancestrais do caminho na cópia local: `clear` com a identidade (dispositivo e inode) de cada um,
+// `absent` (algum não existe) ou `blocked` (algum é link, arquivo ou mudou no meio). Nada além deles é
+// consultado antes desta resposta.
+export function ancestrais(repo, caminho) {
+  const partes = caminho.split("/");
+  const ids = [];
+  for (let fim = 1; fim < partes.length; fim += 1) {
+    const ancestral = seNaoMudou(() => lstatSync(path.join(repo, ...partes.slice(0, fim)), { throwIfNoEntry: false }));
+    if (ancestral === undefined) return { state: "absent" };
+    if (ancestral === null || !ancestral.isDirectory()) return { state: "blocked" };
+    ids.push(`${ancestral.dev}:${ancestral.ino}`);
+  }
+  return { state: "clear", ids };
+}
+
+// Os mesmos ancestrais de antes, pela identidade: um ancestral trocado por OUTRO diretório não passa (R5-P1).
+const mesmosAncestrais = (antes, repo, caminho) => {
+  const depois = ancestrais(repo, caminho);
+  return depois.state === "clear" && depois.ids.join("/") === antes.ids.join("/");
+};
+
+// A cópia local de um caminho, sem seguir link em nenhum componente (DT-5; SEC-2): se um ancestral não
+// existe ou não é diretório de verdade, o caminho não existe na cópia local e nada é lido fora do
+// repositório. Arquivo pelos bytes, link pelo alvo em bytes; um componente que muda no meio diverge.
+function lerCopiaLocal(repo, caminho) {
+  const antes = ancestrais(repo, caminho);
+  if (antes.state !== "clear") return { kind: "absent" };
+  const absoluto = path.join(repo, caminho);
+  const estado = seNaoMudou(() => lstatSync(absoluto, { throwIfNoEntry: false }));
+  if (estado === null) return { kind: "other" };
+  if (estado === undefined) return { kind: "absent" };
+  if (estado.isSymbolicLink()) {
+    const alvo = seNaoMudou(() => readlinkSync(absoluto, { encoding: "buffer" }));
+    return alvo !== null && mesmosAncestrais(antes, repo, caminho) ? { kind: "link", content: alvo } : { kind: "other" };
+  }
+  if (estado.isFile()) return lerArquivoSemSeguir(repo, caminho, absoluto, estado, antes);
+  return estado.isDirectory() ? { kind: "directory" } : { kind: "other" };
+}
+
+// Lê o arquivo pelo descritor aberto com `O_NOFOLLOW`, confere que é o mesmo do `lstat` (dispositivo e
+// inode) e que os ancestrais são os mesmos de antes, pela identidade, depois da leitura (SEC-2): um
+// componente trocado no intervalo vira `other`, que diverge. Limite declarado: a API `fs` do Node 22 não
+// tem abertura ancorada no diretório (`openat`, medido: `typeof fs.openat` é `undefined`), então um
+// ancestral trocado e destrocado entre as duas conferências não é detectado.
+export function lerArquivoSemSeguir(repo, caminho, absoluto, estado, antes) {
+  const descritor = seNaoMudou(() => openSync(absoluto, constants.O_RDONLY | constants.O_NOFOLLOW));
+  if (descritor === null) return { kind: "other" };
+  try {
+    const aberto = fstatSync(descritor);
+    if (!aberto.isFile() || aberto.dev !== estado.dev || aberto.ino !== estado.ino) return { kind: "other" };
+    const content = readFileSync(descritor);
+    return mesmosAncestrais(antes, repo, caminho) ? { kind: "file", content } : { kind: "other" };
+  } finally {
+    closeSync(descritor);
+  }
+}
+
+// O checkout de um submódulo (DT-5): o git, rodado na pasta, diz a raiz e o commit. As duas raízes
+// aceitas são calculadas daqui, a partir do repositório e do caminho já validado, e a do git é comparada
+// a elas como texto, sem consultar o disco nela (R5-S1): a pasta = checkout; o repositório pai = não
+// inicializado (Q-3; medido: ali o `rev-parse` sobe até o pai); outra raiz ou falha do git = ilegível,
+// que diverge. Antes do git (SEC-2), a pasta e cada ancestral têm de ser diretórios de verdade. Pasta
+// ausente, com o caminho livre (checkout esparso, por exemplo), é não inicializado: o revisor só vê o
+// ponteiro (Q-3).
+function lerSubmodulo(repo, caminho, git) {
+  const livre = ancestrais(repo, caminho);
+  if (livre.state === "blocked") return { kind: "unreadable" };
+  if (livre.state === "absent") return { kind: "uninitialized" };
+  const pasta = seNaoMudou(() => lstatSync(path.join(repo, caminho), { throwIfNoEntry: false }));
+  if (pasta === undefined) return { kind: "uninitialized" };
+  if (pasta === null || !pasta.isDirectory()) return { kind: "unreadable" };
+  const lido = git.submoduleHead(repo, caminho);
+  if (!lido.ok) return { kind: "unreadable" };
+  const raizDoRepo = realpathSync(repo);
+  if (lido.toplevel === path.join(raizDoRepo, caminho)) return { kind: "checkout", commit: lido.commit };
+  return lido.toplevel === raizDoRepo ? { kind: "uninitialized" } : { kind: "unreadable" };
+}
+
+const leiturasLocais = (repo, classificados, git) => new Map(classificados.map((item) => [item.path,
+  item.state === "submodule" ? lerSubmodulo(repo, item.path, git) : lerCopiaLocal(repo, item.path)]));
+
 export const failureEntry = (plano, code, at) => ({ kind: "failure", round: plano.round, reviewer: plano.reviewer.id, at, code });
+
+// A falha do revisor só vira entrada da prova com o HEAD e a árvore iguais aos do plano (R4-S2; DT-7):
+// com a árvore mudada, nada é gravado, nem a falha, e ela deixa de ser base para uma dispensa.
+export function failureOutcome(repo, plano, git, falha, at) {
+  if (!unchangedSince(repo, plano, git).ok) return { outcome: "changed" };
+  return { outcome: "record", entry: failureEntry(plano, falha.code, at) };
+}
 
 export function reviewEntry(plano, { version, session, response, at, language }) {
   const checked = checkCitations(response, { guide: plano.guide, specSources: plano.specSources, round: plano.round });
@@ -209,9 +345,11 @@ export function archiveReviewFact(repo, slug, { coreDir, git }) {
   if (entrada.kind === "waiver") return { state: "waived", by: entrada.by, at: entrada.at, reason: entrada.reason };
   if (!config.reviewers.includes(entrada.reviewer)) return { state: "reviewer-not-configured", reviewer: entrada.reviewer, reviewers: config.reviewers };
   if (git === undefined || !git.isRepo(repo)) return { state: "unverifiable" };
-  const atuais = git.contentsAt(repo, "HEAD", entrada.files.map((arquivo) => arquivo.path));
+  const head = git.head(repo);
+  if (!head.found) return { state: "unverifiable" };
+  const atuais = lerNoCommit(repo, head.commit, entrada.files.map((arquivo) => arquivo.path), git, { lossy: true });
   if (!atuais.ok) return { state: "unverifiable" };
-  const mudados = staleFiles(entrada.files, fileHashes(atuais.files));
+  const mudados = staleFiles(entrada.files, fileHashes(atuais.classified, atuais.objects));
   return mudados.length ? { state: "stale", paths: mudados } : { state: "ok" };
 }
 

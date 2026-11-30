@@ -4,9 +4,9 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { Buffer } from "node:buffer";
 import { specArchive, specStatus } from "../../src/commands/spec.js";
 import { PROOF_FILE } from "../../src/sdd/external-review.js";
-import { inspectSdd } from "../../src/sdd/sdd-check.js";
 import { getMessages } from "../../src/core/messages.js";
 import { createReviewIo } from "../../bin/review-io.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
@@ -20,7 +20,7 @@ const CONFIG_DESLIGADA = { externalReview: { enabled: false, reviewers: ["codex"
 const CONSENTIMENTO = { externalReviewConsent: { codex: { at: DATA_DO_CONSENTIMENTO } } };
 const ORIGEM = path.join("specs", "x");
 const DESTINO = path.join("specs", "archive", `${DATA}-x`);
-const FUNCOES_DO_GIT = ["isRepo", "resolve", "head", "dirty", "changedFiles", "contentsAt"];
+const FUNCOES_DO_GIT = ["isRepo", "resolve", "head", "dirty", "changedFiles", "treeAt", "objects", "submoduleHead"];
 
 const sha256 = (conteudo) => createHash("sha256").update(conteudo).digest("hex");
 const git = (cwd, ...argumentos) => execFileSync("git", argumentos, { cwd, encoding: "utf8" });
@@ -88,6 +88,8 @@ const arquivar = ({ root, idioma, reviewIo }) => {
   return { codigo, out, err, mensagens, io };
 };
 
+const AVISOS_SEM_GUIA = 11;
+
 const recusa = (mensagens, ...linhas) => [mensagens.errorPrefix(mensagens.specArchiveRefused("x")), ...linhas];
 
 function arquivadaComDispensa(idioma) {
@@ -101,7 +103,6 @@ for (const idioma of IDIOMAS) {
   for (const [variante, configuracao] of [["sem config", null], ["com enabled false", CONFIG_DESLIGADA]]) {
     test(`should archive without calling git when the external review is off (${variante}) [${idioma}]`, () => {
       const root = montarFatia({ configuracao });
-      const avisos = inspectSdd(root).warnings.length;
       const { codigo, out, err, mensagens } = arquivar({ root, idioma, reviewIo: { git: gitQueLanca() } });
 
       assert.equal(codigo, 0);
@@ -109,7 +110,7 @@ for (const idioma of IDIOMAS) {
       assert.deepEqual(out, [
         mensagens.specArchiveMoving(ORIGEM, DESTINO),
         mensagens.specArchiveDone(ORIGEM, DESTINO),
-        mensagens.specArchiveSddWarnings(avisos),
+        mensagens.specArchiveSddWarnings(AVISOS_SEM_GUIA),
       ]);
       assert.equal(existsSync(path.join(root, "specs", "archive", `${DATA}-x`)), true);
     });
@@ -360,5 +361,84 @@ for (const idioma of IDIOMAS) {
     const { codigo, err } = arquivar({ root, idioma, reviewIo: reviewIoReal() });
     assert.equal(codigo, 1);
     assert.deepEqual(err, recusa(mensagens, mensagens.specArchiveReviewInvalid("EISDIR")));
+  });
+}
+
+test("should refuse a path deleted in the review that exists again at HEAD as a submodule", () => {
+  const mensagens = getMessages("en");
+  const root = montarFatia({ prova: provaCom({ ...REVISAO, files: [{ path: "m", state: "deleted" }] }) });
+  const commit = git(root, "rev-parse", "HEAD").trim();
+  mkdirSync(path.join(root, "m"));
+  git(root, "update-index", "--add", "--cacheinfo", `160000,${commit},m`);
+  git(root, "commit", "-qm", "recria m como submodulo");
+  const { codigo, err } = arquivar({ root, idioma: "en", reviewIo: reviewIoReal() });
+  assert.equal(codigo, 1);
+  assert.deepEqual(err, recusa(mensagens, mensagens.specArchiveReviewStale(["m"])));
+});
+
+test("should refuse a 0.7.0 proof whose deleted path lost the bytes of a name that is not UTF-8", () => {
+  const root = montarFatia({ prova: provaCom({ ...REVISAO, files: [{ path: "caf�.txt", state: "deleted" }] }) });
+  writeFileSync(Buffer.concat([Buffer.from(`${root}${path.sep}`), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x2e, 0x74, 0x78, 0x74])]), "mudou\n");
+  git(root, "add", "-A");
+  git(root, "commit", "-qm", "nome fora do utf-8 alterado");
+  const mensagens = getMessages("en");
+  const { codigo, err } = arquivar({ root, idioma: "en", reviewIo: reviewIoReal() });
+  assert.equal(codigo, 1);
+  assert.deepEqual(err, recusa(mensagens, mensagens.specArchiveReviewStale(["caf\ufffd.txt"])));
+  assert.equal(existsSync(path.join(root, "specs", "x")), true);
+});
+
+function comSubmoduloRevisado() {
+  const commit = "c".repeat(40);
+  const root = montarFatia({ prova: provaCom({ ...REVISAO, files: [{ path: "m", state: "submodule", commit }] }) });
+  mkdirSync(path.join(root, "m"));
+  git(root, "update-index", "--add", "--cacheinfo", `160000,${commit},m`);
+  git(root, "commit", "-qm", "submodulo revisado");
+  return { root, commit };
+}
+
+test("should accept a reviewed submodule that still points to the same commit", () => {
+  const { root } = comSubmoduloRevisado();
+  assert.equal(arquivar({ root, idioma: "en", reviewIo: reviewIoReal() }).codigo, 0);
+});
+
+test("should refuse a reviewed submodule whose pointer changed or that was removed as stale", () => {
+  for (const mexer of [
+    (root) => git(root, "update-index", "--cacheinfo", `160000,${"d".repeat(40)},m`),
+    (root) => git(root, "rm", "-q", "--cached", "m"),
+  ]) {
+    const mensagens = getMessages("en");
+    const { root } = comSubmoduloRevisado();
+    mexer(root);
+    git(root, "commit", "-qm", "mexe no submodulo");
+    const { codigo, err } = arquivar({ root, idioma: "en", reviewIo: reviewIoReal() });
+    assert.equal(codigo, 1);
+    assert.deepEqual(err, recusa(mensagens, mensagens.specArchiveReviewStale(["m"])));
+  }
+});
+
+test("should refuse a 0.7.0 proof whose present path lost its bytes even when the other name has the same content", () => {
+  const conteudo = "igual\n";
+  const hash = createHash("sha256").update(conteudo).digest("hex");
+  const root = montarFatia({ prova: provaCom({ ...REVISAO, files: [{ path: "caf�.txt", state: "present", sha256: hash }] }) });
+  writeFileSync(Buffer.concat([Buffer.from(`${root}${path.sep}`), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x2e, 0x74, 0x78, 0x74])]), conteudo);
+  git(root, "add", "-A");
+  git(root, "commit", "-qm", "outro nome, mesmo conteudo");
+  const mensagens = getMessages("en");
+  const { codigo, err } = arquivar({ root, idioma: "en", reviewIo: reviewIoReal() });
+  assert.equal(codigo, 1);
+  assert.deepEqual(err, recusa(mensagens, mensagens.specArchiveReviewStale(["caf�.txt"])));
+});
+
+for (const [descricao, guia, avisos] of [
+  ["a guide whose rule IDs each start one item", "1. (SEC-4) a.\n\n2. (SEC-2) b.\n", 10],
+  ["a guide with a repeated rule ID", "1. (SEC-4) a.\n\n2. (SEC-4) b.\n", 11],
+]) {
+  test(`should count the guide warnings in the archive with the external review off and ${descricao}`, () => {
+    const root = montarFatia({ configuracao: null });
+    writeFileSync(path.join(root, "docs", "sdd", "09-review-rules.md"), guia);
+    const { codigo, out, mensagens } = arquivar({ root, idioma: "en", reviewIo: { git: gitQueLanca() } });
+    assert.equal(codigo, 0);
+    assert.equal(out.at(-1), mensagens.specArchiveSddWarnings(avisos));
   });
 }

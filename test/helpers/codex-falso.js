@@ -13,7 +13,7 @@ export const VERSAO_FALSA = "codex-cli 0.0.0-falso";
 export const SESSAO_FALSA = "sessao-falsa-1";
 export const RESPOSTA_VAZIA = Object.freeze({ specAxis: "reviewed", standards: [], spec: [], suggestions: [] });
 
-export const MODOS = Object.freeze(["ok", "nao-logado", "falha", "json-invalido", "fora-do-schema", "sem-o", "sem-sessao", "recusa-esforco", "sem-versao", "sem-permissao", "falha-no-fluxo", "suja-a-arvore"]);
+export const MODOS = Object.freeze(["ok", "nao-logado", "falha", "json-invalido", "fora-do-schema", "sem-o", "sem-sessao", "recusa-esforco", "sem-versao", "sem-permissao", "falha-no-fluxo", "suja-a-arvore", "edita-revisado", "suja-e-falha"]);
 
 const temCodex = (pasta) => existsSync(path.join(pasta, "codex")) || existsSync(path.join(pasta, "codex.cmd"));
 
@@ -46,12 +46,18 @@ if (config.modo === "falha-no-fluxo") {
   process.stdout.write(JSON.stringify({ type: "turn.failed", error: { message: "modelo desconhecido" } }) + "\\n");
   process.exit(1);
 }
+const projeto = argv[argv.indexOf("--cd") + 1];
+if (config.modo === "suja-e-falha") {
+  fs.writeFileSync(path.join(projeto, "intruso.js"), "x\\n");
+  process.stderr.write("erro do revisor: limite atingido\\n"); process.exit(2);
+}
 if (config.modo === "falha") { process.stderr.write("erro do revisor: limite atingido\\n"); process.exit(2); }
 if (config.modo === "recusa-esforco" && argv.some((valor) => valor.startsWith("model_reasoning_effort="))) {
   process.stderr.write("unsupported reasoning effort\\n"); process.exit(1);
 }
 const destino = argv[argv.indexOf("--output-last-message") + 1];
-if (config.modo === "suja-a-arvore") fs.writeFileSync(path.join(argv[argv.indexOf("--cd") + 1], "intruso.js"), "x\\n");
+if (config.modo === "suja-a-arvore") fs.writeFileSync(path.join(projeto, "intruso.js"), "x\\n");
+if (config.modo === "edita-revisado") fs.appendFileSync(path.join(projeto, "b.js"), "editado durante a revisao\\n");
 if (config.modo !== "sem-o") {
   const texto = config.modo === "json-invalido" ? "isto nao e json"
     : config.modo === "fora-do-schema" ? JSON.stringify({ specAxis: "talvez" })

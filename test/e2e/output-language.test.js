@@ -1114,3 +1114,68 @@ for (const idioma of IDIOMAS) {
     });
   });
 }
+
+const PADRAO_REVISAO_EXTERNA_NO_INSTALL = /^(installExternalReview|configEnabledInvalid|configValueNotObject|externalReviewReviewersInvalid)/;
+
+for (const idioma of IDIOMAS) {
+  test(`should print the invalid external review warning of install only in ${idioma} with no marker of the other`, () => {
+    const repo = tempDir("mgr-instalacao-revisao-");
+    spawnSync("git", ["init", "-q"], { cwd: repo });
+    writeFileSync(path.join(repo, "README.md"), "x\n");
+    mkdirSync(path.join(repo, ".mgr-core"), { recursive: true });
+    writeFileSync(path.join(repo, ".mgr-core", "config.json"), JSON.stringify({ externalReview: { enabled: "sim" } }));
+    const resultado = cli(["install", "--engine", "claude-code", "--language", "javascript", "--arch", "layered", "-y", "--user-language", idioma, repo],
+      { env: { LC_ALL: LOCALE_CONTRARIO[idioma] } });
+    const saida = saidaJunta(resultado);
+    assert.equal(resultado.status, 0, `a config de revisao invalida nao muda o exit do install: ${resultado.err}`);
+    assert.ok(saida.includes(getMessages(idioma).installExternalReviewInvalid),
+      `o aviso do install em ${idioma} vem da tabela ${idioma}, e saiu ${JSON.stringify(saida)}`);
+    assert.ok(saida.includes(getMessages(idioma).configEnabledInvalid("externalReview", '"sim"')),
+      `a linha de validacao em ${idioma} vem da tabela ${idioma}, e saiu ${JSON.stringify(saida)}`);
+    exigirIdiomaUnico(idioma, [saida], PADRAO_REVISAO_EXTERNA_NO_INSTALL, [repo], "aviso de revisao externa invalida no install");
+  });
+}
+
+function projetoComRevisaoLigada() {
+  const projeto = tempDir("mgr-review-recusa-idioma-");
+  const rodar = (...argumentos) => spawnSync("git", argumentos, { cwd: projeto, encoding: "utf8" });
+  rodar("init", "-q");
+  rodar("config", "user.email", "t@example.invalid");
+  rodar("config", "user.name", "t");
+  writeFileSync(path.join(projeto, ".gitignore"), "specs/\n.mgr-core/\n");
+  rodar("add", ".");
+  rodar("commit", "-qm", "base");
+  writeFileSync(path.join(projeto, "b.js"), "y\n");
+  rodar("add", ".");
+  rodar("commit", "-qm", "feat");
+  mkdirSync(path.join(projeto, ".mgr-core"), { recursive: true });
+  writeFileSync(path.join(projeto, ".mgr-core", "config.json"), JSON.stringify({ externalReview: { enabled: true, reviewers: ["codex"] } }));
+  writeFileSync(path.join(projeto, ".mgr-core", "config.local.json"), JSON.stringify({ externalReviewConsent: { codex: { at: "2026-11-01T00:00:00.000Z" } } }));
+  mkdirSync(path.join(projeto, "specs", "demo"), { recursive: true });
+  writeFileSync(path.join(projeto, "specs", "demo", "03-spec.md"), "# Spec\n");
+  return { projeto, rodar };
+}
+
+for (const idioma of IDIOMAS) {
+  for (const [nome, preparar, base, linha] of [
+    ["worktree-differs", ({ projeto, rodar }) => {
+      rodar("update-index", "--assume-unchanged", "b.js");
+      writeFileSync(path.join(projeto, "b.js"), "editado\n");
+    }, "HEAD~1", (mensagens) => mensagens.reviewWorktreeDiffers(["b.js"])],
+    ["path-not-utf8", ({ projeto, rodar }) => {
+      writeFileSync(Buffer.concat([Buffer.from(`${projeto}${path.sep}`), Buffer.from([0x63, 0x61, 0x66, 0xe9])]), "z\n");
+      rodar("add", "-A");
+      rodar("commit", "-qm", "nome");
+    }, "HEAD~2", (mensagens) => mensagens.reviewPathNotUtf8(['"caf\\351"'])],
+  ]) {
+    test(`should print the ${nome} refusal of review external only in ${idioma}`, () => {
+      const montado = projetoComRevisaoLigada();
+      preparar(montado);
+      const recusa = cli(["review", "external", "demo", "--base", base, "--user-language", idioma],
+        { cwd: montado.projeto, env: { LC_ALL: LOCALE_CONTRARIO[idioma], PATH: pathSemCodex() } });
+      assert.equal(recusa.status, 1, recusa.err);
+      assert.ok(recusa.err.includes(linha(getMessages(idioma))), `a recusa em ${idioma}, e saiu ${JSON.stringify(recusa.err)}`);
+      exigirIdiomaUnico(idioma, [recusa.out, recusa.err], PADRAO_REVIEW, [montado.projeto], `recusa ${nome}`);
+    });
+  }
+}

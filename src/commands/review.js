@@ -13,7 +13,7 @@ import { LOCAL_CONFIG_NAME, readExternalReview, readReviewConsent, removeReviewC
   writeReviewConsent, writeReviewerOptions } from "../plugins/registry.js";
 import { get as reviewerOf, ids as reviewerIds } from "../reviewers/index.js";
 import { RESPONSE_SCHEMA, REVIEW_REASONS } from "../sdd/external-review.js";
-import { appendToProof, chooseReviewer, isEnabled, failureEntry, judgeCall, judgeExec, judgeLogin, judgeVersion, planReview,
+import { appendToProof, chooseReviewer, isEnabled, failureOutcome, judgeCall, judgeExec, judgeLogin, judgeVersion, planReview,
   planWaiver, proofFileOf, promptFor, reviewEntry, unchangedSince, waiverEntry } from "../sdd/review-run.js";
 
 const CONFIG_NAME = "config.json";
@@ -166,6 +166,9 @@ const LINHA_DA_RECUSA = {
   [REVIEW_REASONS.dirtyWorktree]: (M, recusa) => M.reviewDirty(recusa.paths),
   [REVIEW_REASONS.emptyDiff]: (M, recusa) => M.reviewEmptyDiff(recusa.ref),
   [REVIEW_REASONS.pathWithNewline]: (M, recusa) => M.reviewPathWithNewline(recusa.paths),
+  [REVIEW_REASONS.pathNotUtf8]: (M, recusa) => M.reviewPathNotUtf8(recusa.paths),
+  [REVIEW_REASONS.pathUnsafe]: (M, recusa) => M.reviewPathUnsafe(recusa.paths),
+  [REVIEW_REASONS.worktreeDiffers]: (M, recusa) => M.reviewWorktreeDiffers(recusa.paths),
   [REVIEW_REASONS.proofUnreadable]: (M, recusa) => M.reviewProofUnreadable(recusa.file, recusa.detail),
   [REVIEW_REASONS.waiveNeedsSlug]: (M) => M.reviewWaiveNeedsSlug,
   [REVIEW_REASONS.waiveNeedsReason]: (M) => M.reviewWaiveNeedsReason,
@@ -200,7 +203,10 @@ export function gitComLog(git, io, M) {
     head: comLog("rev-parse HEAD", git.head),
     dirty: comLog("status --porcelain", git.dirty),
     changedFiles: comLog("diff --name-only", git.changedFiles),
-    contentsAt: comLog("cat-file --batch", git.contentsAt),
+    treeAt: comLog("ls-tree -r", git.treeAt),
+    // Sem oid pedido a borda não roda o git; anunciar a chamada seria afirmar o que não aconteceu (LOG-1).
+    objects: (cwd, oids) => (oids.length ? comLog("cat-file --batch", git.objects)(cwd, oids) : git.objects(cwd, oids)),
+    submoduleHead: comLog("rev-parse HEAD (submodule)", git.submoduleHead),
   };
 }
 
@@ -220,10 +226,18 @@ async function reviewExternal(contexto) {
     return 1;
   }
   const ficha = plano.reviewer;
+  // A falha do revisor só é gravada com o HEAD e a árvore iguais aos do plano (R4-S2; resposta 7): sobre
+  // uma árvore que mudou, a `failure` embasaria uma dispensa de um estado que ninguém revisou. A linha da
+  // falha aparece antes, para não calar o que o revisor disse (Q-8).
   const falhou = (falha) => {
     io.err(M.errorPrefix(LINHA_DA_FALHA[falha.code](M, falha, ficha)));
+    const desfecho = failureOutcome(root, plano, git, falha, now().toISOString());
+    if (desfecho.outcome === "changed") {
+      io.err(M.errorPrefix(M.reviewChangedDuringReview));
+      return 1;
+    }
     io.out(M.reviewWriting(proofFileOf(root, plano)));
-    io.err(M.reviewFailureRecorded(appendToProof(root, plano, failureEntry(plano, falha.code, now().toISOString()))));
+    io.err(M.reviewFailureRecorded(appendToProof(root, plano, desfecho.entry)));
     return 1;
   };
   const executar = (etapa, rodar, julgar) => {
@@ -241,7 +255,7 @@ async function reviewExternal(contexto) {
   const { model, effort } = plano.options;
   const revisao = executar("exec", () => reviewIo.review(ficha.binary,
     ({ schemaFile, lastMessageFile }) => ficha.execArgv({ repo: root, schemaFile, lastMessageFile, prompt, model, effort }),
-    { cwd: root, schema: RESPONSE_SCHEMA }), judgeExec);
+    { cwd: root, schema: RESPONSE_SCHEMA }), (reviewer, resultado) => judgeExec(reviewer, resultado, plano.specSources));
   if (!revisao.ok) return falhou(revisao);
 
   const intacto = unchangedSince(root, plano, git);

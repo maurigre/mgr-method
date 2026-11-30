@@ -13,6 +13,7 @@ import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, wri
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { Buffer } from "node:buffer";
 
 // stdout e stderr vão para ARQUIVO, e não para o buffer do `spawnSync`: o padrão do Node é 1 MiB, e o
 // fluxo JSONL de uma revisão (ou o conteúdo dos arquivos pelo `cat-file`) pode passar disso. Passar do
@@ -62,32 +63,82 @@ const comoTexto = (resultado) => (resultado.outcome === "exited"
   ? { ...resultado, stdout: resultado.stdout.toString("utf8"), stderr: resultado.stderr.toString("utf8") }
   : resultado);
 
-// Lê a saída do `git cat-file --batch`: `<oid> <type> <size>\n<conteúdo>\n`, ou `<pedido> missing\n`.
-// Saída que não fecha exatamente com os pedidos é falha alta, nunca hash desalinhado (R1-P2).
-function lerBatch(saida, caminhos) {
-  const arquivos = [];
+// Lê a saída do `git cat-file --batch` para os oids pedidos: `<oid> <type> <size>\n<conteúdo>\n`, ou
+// `<oid> missing\n`. Devolve o tipo cru e os bytes; quem decide o que cada tipo significa é o núcleo.
+// Saída que não fecha exatamente com os pedidos é falha alta, nunca conteúdo desalinhado (R1-P2).
+export function lerBatch(saida, pedidos) {
+  const objetos = [];
   let posicao = 0;
-  for (const caminho of caminhos) {
+  for (const oid of pedidos) {
     const fimDoCabecalho = saida.indexOf(0x0a, posicao);
     if (fimDoCabecalho < 0) return { ok: false };
-    const cabecalho = saida.subarray(posicao, fimDoCabecalho).toString("utf8");
+    const campos = saida.subarray(posicao, fimDoCabecalho).toString("utf8").split(" ");
     posicao = fimDoCabecalho + 1;
-    if (cabecalho.endsWith(" missing")) {
-      arquivos.push({ path: caminho, state: "deleted" });
+    // O cabeçalho tem de ser o do oid pedido, em ordem: outro oid desalinharia o conteúdo (QUAL-2).
+    if (campos[0] !== oid) return { ok: false };
+    if (campos.length === 2 && campos[1] === "missing") {
+      objetos.push({ oid, found: false });
       continue;
     }
-    const [, tipo, campoDoTamanho] = cabecalho.split(" ");
-    const tamanho = Number(campoDoTamanho);
-    if (!Number.isInteger(tamanho) || posicao + tamanho + 1 > saida.length) return { ok: false };
-    // Só `blob` é arquivo: um caminho que virou diretório (`tree`) ou submódulo deixou de ser o arquivo
-    // revisado e conta como removido (spec DT-5; R2-P2). Os bytes são consumidos para manter o alinhamento.
-    arquivos.push(tipo === "blob"
-      ? { path: caminho, state: "present", content: saida.subarray(posicao, posicao + tamanho) }
-      : { path: caminho, state: "deleted" });
+    if (campos.length !== 3 || !/^[a-z]+$/.test(campos[1]) || !/^\d+$/.test(campos[2])) return { ok: false };
+    const tamanho = Number(campos[2]);
+    if (posicao + tamanho + 1 > saida.length || saida[posicao + tamanho] !== 0x0a) return { ok: false };
+    objetos.push({ oid, found: true, type: campos[1], content: saida.subarray(posicao, posicao + tamanho) });
     posicao += tamanho + 1;
   }
-  return posicao === saida.length ? { ok: true, files: arquivos } : { ok: false };
+  return posicao === saida.length ? { ok: true, objects: objetos } : { ok: false };
 }
+
+// `git ls-tree -r -z`: cada entrada é `<modo> <tipo> <oid>\t<caminho>\0`, com o caminho em bytes crus.
+// `git rev-parse --show-toplevel HEAD`: `<raiz>\n<commit>\n`. O commit é a ÚLTIMA linha, porque a raiz
+// absoluta pode conter quebra de linha (QUAL-2). Saída fora desse formato é `{ ok: false }`.
+export function lerRaizECommit(saida) {
+  const texto = saida.toString("utf8");
+  const corpo = texto.endsWith("\n") ? texto.slice(0, -1) : texto;
+  const quebra = corpo.lastIndexOf("\n");
+  const toplevel = corpo.slice(0, quebra);
+  const commit = corpo.slice(quebra + 1);
+  if (quebra <= 0 || !path.isAbsolute(toplevel) || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) return { ok: false };
+  return { ok: true, toplevel, commit };
+}
+
+const CABECALHO_DA_ARVORE = [/^[0-7]{6}$/, /^[a-z]+$/, /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/];
+
+export function lerArvore(saida) {
+  const entradas = [];
+  let posicao = 0;
+  while (posicao < saida.length) {
+    const fim = saida.indexOf(0x00, posicao);
+    if (fim < 0) return { ok: false };
+    const registro = saida.subarray(posicao, fim);
+    const tab = registro.indexOf(0x09);
+    if (tab < 0) return { ok: false };
+    const campos = registro.subarray(0, tab).toString("utf8").split(" ");
+    const caminho = registro.subarray(tab + 1);
+    // Cabeçalho `<modo> <tipo> <oid>` completo e caminho não vazio; o resto é saída que não fecha.
+    if (campos.length !== 3 || !CABECALHO_DA_ARVORE.every((forma, indice) => forma.test(campos[indice])) || caminho.length === 0) {
+      return { ok: false };
+    }
+    const [mode, type, oid] = campos;
+    entradas.push({ mode, type, oid, path: Buffer.from(caminho) });
+    posicao = fim + 1;
+  }
+  return { ok: true, entries: entradas };
+}
+
+// Os registros de uma saída `-z`. Saída não vazia que não termina em NUL foi truncada: `null`, nunca uma
+// lista que pareça completa (QUAL-2).
+export const separarPorNulo = (saida) => {
+  if (saida.length > 0 && saida[saida.length - 1] !== 0x00) return null;
+  const partes = [];
+  let posicao = 0;
+  while (posicao < saida.length) {
+    const fim = saida.indexOf(0x00, posicao);
+    if (fim > posicao) partes.push(Buffer.from(saida.subarray(posicao, fim)));
+    posicao = fim + 1;
+  }
+  return partes;
+};
 
 // `git status --porcelain=v1 -z`: cada entrada é `XY <caminho>\0`.
 const caminhosDoStatus = (saida) => saida.split("\0").filter((entrada) => entrada !== "").map((entrada) => entrada.slice(3));
@@ -133,24 +184,37 @@ export function createReviewIo({ env = process.env, tmpRoot = os.tmpdir() } = {}
       // Ref que começa por `-` seria lida como opção do git: recusada antes de chegar ao argv.
       resolve: resolver,
       head: (cwd) => resolver(cwd, "HEAD"),
-      // Três pontos: desde a merge-base. `--no-renames`: rename aparece como remoção mais inclusão.
+      // Três pontos: desde a merge-base. `--no-renames`: rename aparece como remoção mais inclusão. Os
+      // nomes saem em bytes crus: o núcleo decide o que fazer com o que não é UTF-8 (R4-P2).
       changedFiles(cwd, baseCommit) {
-        const resultado = git(cwd, ["diff", "--name-only", "--no-renames", "-z", `${baseCommit}...HEAD`]);
+        const resultado = git(cwd, ["diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", `${baseCommit}...HEAD`]);
         if (!gitOk(resultado)) return { ok: false };
-        return { ok: true, files: resultado.stdout.toString("utf8").split("\0").filter((caminho) => caminho !== "") };
+        const files = separarPorNulo(resultado.stdout);
+        return files === null ? { ok: false } : { ok: true, files };
       },
       dirty(cwd) {
-        const resultado = git(cwd, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]);
+        const resultado = git(cwd, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none"]);
         if (!gitOk(resultado)) return { ok: false };
         return { ok: true, files: caminhosDoStatus(resultado.stdout.toString("utf8")) };
       },
-      // Um processo só para todos os caminhos, lidos no commit dado (e não no HEAD de quando a leitura
-      // acontece): o conteúdo revisado fica fixado antes da chamada ao revisor (R1-P1).
-      contentsAt(cwd, commit, caminhos) {
-        const pedido = caminhos.map((caminho) => `${commit}:${caminho}\n`).join("");
-        const resultado = git(cwd, ["cat-file", "--batch"], pedido);
+      // A árvore inteira do commit dado, com o tipo de cada entrada (R4-P1): um processo só, e nenhum
+      // caminho no argv (SEC-4). O commit é fixado antes da chamada ao revisor (R1-P1).
+      treeAt(cwd, commit) {
+        const resultado = git(cwd, ["ls-tree", "-r", "-z", "--full-tree", commit]);
         if (!gitOk(resultado)) return { ok: false };
-        return lerBatch(resultado.stdout, caminhos);
+        return lerArvore(resultado.stdout);
+      },
+      // Os conteúdos pelos oids, num processo só (`cat-file --batch`).
+      objects(cwd, oids) {
+        if (oids.length === 0) return { ok: true, objects: [] };
+        const resultado = git(cwd, ["cat-file", "--batch"], oids.map((oid) => `${oid}\n`).join(""));
+        if (!gitOk(resultado)) return { ok: false };
+        return lerBatch(resultado.stdout, oids);
+      },
+      // A raiz do checkout e o commit dele, na pasta do submódulo (quem decide é o núcleo, DT-5).
+      submoduleHead(cwd, caminho) {
+        const resultado = git(path.join(cwd, caminho), ["rev-parse", "--show-toplevel", "HEAD"]);
+        return gitOk(resultado) ? lerRaizECommit(resultado.stdout) : { ok: false };
       },
     },
   };

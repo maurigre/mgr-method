@@ -101,8 +101,8 @@ contra o código da 0.7.0 (fatia `robustez-revisao-externa`, 2026-11-27).
    submódulo, e um submódulo com outro ponteiro vencem a prova.
 2. **A cópia local de cada arquivo revisado é comparada byte a byte com o commit, antes e depois da
    chamada.** O `git status` deixa de ser a referência: `assume-unchanged` e `skip-worktree` escondem a
-   edição dele (medido). Custo aceito pelo autor: `core.autocrlf`, `eol` ou filtro `clean`/`smudge`
-   nos arquivos revisados fazem a revisão ser recusada.
+   edição dele (medido). Custo aceito pelo autor: quando `core.autocrlf`, `eol` ou filtro
+   `clean`/`smudge` fazem os bytes no disco divergirem do commit, a revisão é recusada.
 3. **Nome de arquivo que não é UTF-8 é recusado**, nomeado na forma com escape do git: a prova guarda o
    caminho como texto e não o grava fielmente (medido: a ida e volta do nome por UTF-8 não preserva os
    bytes).

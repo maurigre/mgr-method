@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { normalizeInstallOutput } from "../helpers/install-output.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
 import { fotografar } from "../../scripts/check-update.mjs";
 import { getMessages } from "../../src/core/messages.js";
@@ -83,19 +84,15 @@ test("should finish the install with exit 0 and warn when reviewers is not an ar
 });
 
 const REFERENCIAS = path.join(RAIZ, "test", "fixtures", "install-05fe549");
-const semEspaco = (texto) => texto.replace(/[│\s]/g, "");
-const normalizar = (texto, projeto) => semEspaco(texto)
-  .replaceAll(semEspaco(projeto), "<PROJETO>")
-  .replace(/Installerv\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?/, "Installerv<VERSAO>");
 
-for (const [estado, configuracao] of [["sem-chave", null], ["ligada", JSON.stringify(HABILITADA)], ["desligada", JSON.stringify(DESABILITADA)]]) {
+for (const [estado, configuracao] of [["no-key", null], ["enabled", JSON.stringify(HABILITADA)], ["disabled", JSON.stringify(DESABILITADA)]]) {
   test(`should keep the install stdout, stderr and exit equal to those of 05fe549 with the external review ${estado}`, () => {
     const referencia = JSON.parse(readFileSync(path.join(REFERENCIAS, `${estado}.json`), "utf8"));
     const alvo = preparar(tempDir("install-referencia-"), configuracao);
     const resultado = instalar(alvo);
     assert.equal(resultado.status, referencia.status, resultado.stderr);
-    assert.equal(normalizar(resultado.stdout, alvo.projeto), referencia.stdout);
-    assert.equal(normalizar(resultado.stderr, alvo.projeto), referencia.stderr);
+    assert.equal(normalizeInstallOutput(resultado.stdout, alvo.projeto), referencia.stdout);
+    assert.equal(normalizeInstallOutput(resultado.stderr, alvo.projeto), referencia.stderr);
   });
 }
 

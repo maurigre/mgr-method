@@ -51,8 +51,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
   - um arquivo **escondido do `git status`** por `assume-unchanged` ou `skip-worktree`, editado ou
     apagado, deixava a revisão rodar e a prova atestar bytes que o revisor não leu; agora a cópia local
     de cada arquivo revisado é comparada byte a byte com o commit, antes e depois da chamada. **Custo
-    declarado:** com `core.autocrlf`, `eol` ou filtro `clean`/`smudge` nos arquivos revisados, a revisão
-    é recusada;
+    declarado:** quando `core.autocrlf`, `eol` ou filtro `clean`/`smudge` fazem os bytes no disco
+    divergirem do commit, a revisão é recusada;
   - sem PRD nem spec, uma resposta que dizia ter revisado o eixo Spec era gravada como revisão; agora
     é resposta fora do formato (`failure`, sem prova);
   - uma falha do revisor era gravada mesmo com a árvore mudada durante a chamada, ao contrário do que a

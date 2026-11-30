@@ -54,7 +54,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
     declarado:** quando `core.autocrlf`, `eol` ou filtro `clean`/`smudge` fazem os bytes no disco
     divergirem do commit, a revisão é recusada;
   - sem PRD nem spec, uma resposta que dizia ter revisado o eixo Spec era gravada como revisão; agora
-    é resposta fora do formato (`failure`, sem prova);
+    é resposta fora do formato: uma entrada `failure` vai para o arquivo da prova (com a árvore igual) e
+    não vale como revisão;
   - uma falha do revisor era gravada mesmo com a árvore mudada durante a chamada, ao contrário do que a
     documentação dizia; agora nada é gravado, nem a falha;
   - um achado que citava a regra X com o texto da regra Y bloqueava; agora a citação precisa estar

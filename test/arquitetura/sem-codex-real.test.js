@@ -37,7 +37,7 @@ test("should import codex-falso.js in every test file that runs the external rev
   const semFalso = testesDe(path.join(RAIZ, "test"))
     .filter((arquivo) => {
       const conteudo = readFileSync(arquivo, "utf8");
-      const rodaRevisao = conteudo.includes("review-io.js") || /"review",\s*"external"/.test(conteudo);
+      const rodaRevisao = conteudo.includes("createReviewIo") || /"review",\s*"external"/.test(conteudo);
       return rodaRevisao && !conteudo.includes("codex-falso.js");
     })
     .map(relativo);

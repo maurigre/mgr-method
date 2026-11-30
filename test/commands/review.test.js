@@ -7,7 +7,7 @@ import path from "node:path";
 import { Buffer } from "node:buffer";
 import { review } from "../../src/commands/review.js";
 import { createReviewIo, lerArvore, lerBatch, lerRaizECommit, separarPorNulo } from "../../bin/review-io.js";
-import { ancestrais, lerArquivoSemSeguir, seNaoMudou } from "../../src/sdd/review-run.js";
+import { ACCESS_DENIED, ancestrais, lerArquivoSemSeguir, seNaoMudou } from "../../src/sdd/review-run.js";
 import { getMessages } from "../../src/core/messages.js";
 import { GUIDE_PATH, PROOF_FILE, buildPrompt } from "../../src/sdd/external-review.js";
 import { readExternalReview, readReviewConsent } from "../../src/plugins/registry.js";
@@ -417,6 +417,7 @@ for (const [modo, codigo] of MODOS_DE_FALHA) {
     const prova = lerProva(root);
     assert.deepEqual(prova.entries.map((entrada) => entrada.kind), ["failure"]);
     assert.equal(prova.entries[0].code, codigo);
+    assert.equal(amb.err.at(-1), amb.mensagens.reviewFailureRecorded(RELATIVA_DA_PROVA));
   });
 }
 
@@ -701,6 +702,7 @@ test("should warn past the two rounds of the flow before calling the reviewer, e
   const falha = criarCodexFalso("falha");
   const terceira = ambienteDe({ root, reviewIo: createReviewIo({ env: falha.env, tmpRoot: tempDir("mgr-review-tmp-") }) });
   assert.equal(await terceira.executar(["external", FATIA], { base: "HEAD~1" }), 1);
+  assert.equal(terceira.err.at(-1), terceira.mensagens.reviewFailureRecorded(RELATIVA_DA_PROVA));
   const aviso = terceira.out.indexOf(terceira.mensagens.reviewRoundBeyondFlow(3));
   assert.ok(aviso >= 0);
   assert.ok(aviso < terceira.out.indexOf(terceira.mensagens.reviewCalling("codex", "--version")));
@@ -870,6 +872,7 @@ for (const [marca, mexer] of [
     mexer(root);
     const amb = ambienteDe({ root, reviewIo });
     assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 1);
+    assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["b.js"]))]);
     assert.deepEqual(falso.chamadas(), []);
     assert.equal(existsSync(caminhoDaProva(root)), false);
   });
@@ -880,6 +883,7 @@ test("should record nothing when a reviewed file hidden by --assume-unchanged ch
   git(root, "update-index", "--assume-unchanged", "b.js");
   const amb = ambienteDe({ root, reviewIo });
   assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 1);
+  assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewChangedDuringReview)]);
   assert.equal(existsSync(caminhoDaProva(root)), false);
 });
 
@@ -888,6 +892,7 @@ test("should treat a reviewed spec axis as out of format when the feature has no
   rmSync(path.join(pastaDaFatia(root), "03-spec.md"));
   const amb = ambienteDe({ root, reviewIo });
   assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 1);
+  assert.equal(amb.err[0], amb.mensagens.errorPrefix(amb.mensagens.reviewResponseInvalid("codex", "$.specAxis")));
   assert.deepEqual(lerProva(root).entries.map(({ kind, code }) => [kind, code]), [["failure", "response-invalid"]]);
 });
 
@@ -895,6 +900,7 @@ test("should record not even the reviewer failure when the working tree changes 
   const { root, reviewIo } = cenario({ modo: "suja-e-falha" });
   const amb = ambienteDe({ root, reviewIo });
   assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 1);
+  assert.equal(amb.err.at(-1), amb.mensagens.errorPrefix(amb.mensagens.reviewChangedDuringReview));
   assert.equal(existsSync(caminhoDaProva(root)), false);
 });
 
@@ -1086,6 +1092,7 @@ test("should record response-invalid before session-missing when a feature with 
   rmSync(path.join(pastaDaFatia(root), "03-spec.md"));
   const amb = ambienteDe({ root, reviewIo });
   assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 1);
+  assert.equal(amb.err[0], amb.mensagens.errorPrefix(amb.mensagens.reviewResponseInvalid("codex", "$.specAxis")));
   assert.deepEqual(lerProva(root).entries.map(({ kind, code }) => [kind, code]), [["failure", "response-invalid"]]);
 });
 
@@ -1279,12 +1286,15 @@ test("should treat a parent directory replaced by another directory after the fi
   assert.deepEqual(lerArquivoSemSeguir(repo, "d/a.js", absoluto, lstatSync(absoluto), antes), { kind: "other" });
 });
 
-test("should map a lookup that lost the race with a path change to null and let any other error through", () => {
+test("should map a lookup that lost the race to null, a denied one to ACCESS_DENIED and let any other error through", () => {
   for (const code of ["ENOENT", "ENOTDIR", "ELOOP", "EINVAL"]) {
     assert.equal(seNaoMudou(() => { throw Object.assign(new Error(code), { code }); }), null, code);
   }
   assert.equal(seNaoMudou(() => "lido"), "lido");
-  assert.throws(() => seNaoMudou(() => { throw Object.assign(new Error("EACCES"), { code: "EACCES" }); }), /EACCES/);
+  for (const code of ["EACCES", "EPERM"]) {
+    assert.equal(seNaoMudou(() => { throw Object.assign(new Error(code), { code }); }), ACCESS_DENIED, code);
+  }
+  assert.throws(() => seNaoMudou(() => { throw Object.assign(new Error("EIO"), { code: "EIO" }); }), /EIO/);
 });
 
 test("should split a -z output into records and refuse one truncated without the final NUL", () => {
@@ -1361,4 +1371,18 @@ test("should not hang when a FIFO takes the place of the file between lstat and 
   rmSync(absoluto);
   execFileSync("mkfifo", [absoluto]);
   assert.deepEqual(lerArquivoSemSeguir(repo, "a.js", absoluto, estado, ancestrais(repo, "a.js")), { kind: "other" });
+});
+
+test("should refuse a reviewed file hidden by --assume-unchanged that the process cannot read as a working copy that differs", async () => {
+  const { root, reviewIo, falso } = cenario();
+  git(root, "update-index", "--assume-unchanged", "b.js");
+  chmodSync(path.join(root, "b.js"), 0o000);
+  try {
+    const amb = ambienteDe({ root, reviewIo });
+    assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 1);
+    assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["b.js"]))]);
+    assert.deepEqual(falso.chamadas(), []);
+  } finally {
+    chmodSync(path.join(root, "b.js"), 0o644);
+  }
 });

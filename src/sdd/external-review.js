@@ -263,8 +263,13 @@ const ehUtf8 = (bytes) => Buffer.from(bytes.toString("utf8"), "utf8").equals(byt
 
 // O nome como o git o mostra com `core.quotePath`: entre aspas, com `\ooo` para o byte fora do ASCII
 // imprimível. É a forma legível de um nome que não cabe numa string UTF-8 (R4-P2).
+// Git C-quoting (as `git ls-files` with core.quotePath shows a name): short escapes for the seven
+// control characters that have one, `\"` and `\\`, and three-digit octal for any other byte outside
+// printable ASCII. Measured against git on 2026-11-30.
+const SHORT_ESCAPES = new Map([[0x07, "a"], [0x08, "b"], [0x09, "t"], [0x0a, "n"], [0x0b, "v"], [0x0c, "f"], [0x0d, "r"]]);
 const escaparByte = (byte) => {
   if (byte === 0x22 || byte === 0x5c) return `\\${String.fromCharCode(byte)}`;
+  if (SHORT_ESCAPES.has(byte)) return `\\${SHORT_ESCAPES.get(byte)}`;
   if (byte >= 0x20 && byte < 0x7f) return String.fromCharCode(byte);
   return `\\${byte.toString(8).padStart(3, "0")}`;
 };

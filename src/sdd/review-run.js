@@ -255,19 +255,22 @@ function lerCopiaLocal(repo, caminho) {
   return estado.isDirectory() ? { kind: "directory" } : { kind: "other" };
 }
 
-// Lê o arquivo pelo descritor aberto com `O_NOFOLLOW`, confere que é o mesmo do `lstat` (dispositivo e
-// inode) e que os ancestrais são os mesmos de antes, pela identidade, depois da leitura (SEC-2): um
+// Lê o arquivo pelo descritor aberto com `O_NOFOLLOW` e `O_NONBLOCK` (uma FIFO posta no lugar não trava a
+// abertura), confere que é o mesmo do `lstat` (dispositivo e inode) e, depois da leitura, que o caminho
+// ainda é esse arquivo e que os ancestrais são os mesmos de antes, pela identidade (SEC-2; R6-P1): um
 // componente trocado no intervalo vira `other`, que diverge. Limite declarado: a API `fs` do Node 22 não
 // tem abertura ancorada no diretório (`openat`, medido: `typeof fs.openat` é `undefined`), então um
 // ancestral trocado e destrocado entre as duas conferências não é detectado.
 export function lerArquivoSemSeguir(repo, caminho, absoluto, estado, antes) {
-  const descritor = seNaoMudou(() => openSync(absoluto, constants.O_RDONLY | constants.O_NOFOLLOW));
+  const descritor = seNaoMudou(() => openSync(absoluto, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK));
   if (descritor === null) return { kind: "other" };
   try {
     const aberto = fstatSync(descritor);
     if (!aberto.isFile() || aberto.dev !== estado.dev || aberto.ino !== estado.ino) return { kind: "other" };
     const content = readFileSync(descritor);
-    return mesmosAncestrais(antes, repo, caminho) ? { kind: "file", content } : { kind: "other" };
+    const depois = seNaoMudou(() => lstatSync(absoluto, { throwIfNoEntry: false }));
+    const mesmoArquivo = depois?.isFile() === true && depois.dev === estado.dev && depois.ino === estado.ino;
+    return mesmoArquivo && mesmosAncestrais(antes, repo, caminho) ? { kind: "file", content } : { kind: "other" };
   } finally {
     closeSync(descritor);
   }

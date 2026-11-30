@@ -1330,3 +1330,35 @@ test("should compare the checkout root git reports as text, without looking it u
     chmodSync(fechada, 0o700);
   }
 });
+
+for (const [modo, codigo] of [["true", 1], ["input", 0]]) {
+  test(`should ${codigo ? "refuse" : "run"} the review when core.autocrlf=${modo} makes the working copy ${codigo ? "differ from" : "match"} the commit`, async () => {
+    const { root, reviewIo } = cenario();
+    git(root, "config", "core.autocrlf", modo);
+    rmSync(path.join(root, "b.js"));
+    git(root, "checkout", "-q", "--", "b.js");
+    assert.equal(git(root, "status", "--porcelain"), "");
+    const amb = ambienteDe({ root, reviewIo });
+    assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), codigo, amb.err.join("\n"));
+    if (codigo) assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["b.js"]))]);
+  });
+}
+
+test("should label the submodule checkout call with the real git command in the pt-BR log", async () => {
+  const { root, reviewIo } = cenario();
+  comSubmodulo(root);
+  const amb = ambienteDe({ root, idioma: "pt-BR", reviewIo });
+  assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 0, amb.err.join("\n"));
+  assert.ok(amb.out.includes(amb.mensagens.reviewGitCalling("rev-parse --show-toplevel HEAD")));
+  assert.equal(amb.out.some((linha) => linha.includes("submodule")), false);
+});
+
+test("should not hang when a FIFO takes the place of the file between lstat and open", { timeout: 10000 }, () => {
+  const repo = tempDir("mgr-review-fifo-");
+  const absoluto = path.join(repo, "a.js");
+  writeFileSync(absoluto, "a\n");
+  const estado = lstatSync(absoluto);
+  rmSync(absoluto);
+  execFileSync("mkfifo", [absoluto]);
+  assert.deepEqual(lerArquivoSemSeguir(repo, "a.js", absoluto, estado, ancestrais(repo, "a.js")), { kind: "other" });
+});

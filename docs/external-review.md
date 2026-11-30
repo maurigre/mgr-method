@@ -144,9 +144,10 @@ mgr review waive <slug> --reason "quota exhausted until tomorrow"
 - **Two writes to the same proof at the same time are not supported** (two reviews, or a review and a
   `review waive` whose confirmation is open): one may overwrite the entry of the other. Run them one
   after the other.
-- **Byte-for-byte working copy.** A project with `core.autocrlf`, an `eol` attribute or a
-  `clean`/`smudge` filter on the reviewed files has the review refused, because the bytes on disk
-  differ from the commit even when git calls them equal.
+- **Byte-for-byte working copy.** When `core.autocrlf`, an `eol` attribute or a `clean`/`smudge`
+  filter makes the bytes of a reviewed file on disk differ from the commit, the review is refused,
+  even when git calls them equal. When the bytes match (for example, `core.autocrlf=input` on a file
+  already stored with LF), the review runs.
 - **A file name that is not valid UTF-8 cannot be reviewed**; rename it.
 - **The working copy is read without following links, with one residual race.** Each file is opened
   with `O_NOFOLLOW` and checked against what `lstat` saw, and its parent directories are checked again

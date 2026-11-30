@@ -206,7 +206,7 @@ export function gitComLog(git, io, M) {
     treeAt: comLog("ls-tree -r", git.treeAt),
     // Sem oid pedido a borda não roda o git; anunciar a chamada seria afirmar o que não aconteceu (LOG-1).
     objects: (cwd, oids) => (oids.length ? comLog("cat-file --batch", git.objects)(cwd, oids) : git.objects(cwd, oids)),
-    submoduleHead: comLog("rev-parse HEAD (submodule)", git.submoduleHead),
+    submoduleHead: comLog("rev-parse --show-toplevel HEAD", git.submoduleHead),
   };
 }
 

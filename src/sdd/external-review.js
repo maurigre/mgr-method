@@ -172,35 +172,37 @@ const rebaixar = (reason) => ({ confirmed: false, reason });
 const INICIO_DO_ITEM = /^\s*\d+\.\s+\((?<id>[^)\s]+)\)/;
 const FIM_DO_ITEM = /^\s*$|^\s{0,3}#|^\s{0,3}>/;
 
-// O texto de cada regra do guia (R2-P3; resposta Q-7): o item começa na linha `N. (ID)` e vai até uma
-// linha em branco, um cabeçalho, uma citação em bloco ou o próximo item. Só esse formato é reconhecido;
-// um ID que aparece só em prosa não é regra citável. O mesmo ID em dois itens guarda os dois textos, e
-// quem cita decide o que fazer com a ambiguidade (`citacaoDoGuia`).
-export function ruleItems(texto) {
-  const itens = new Map();
+// Os itens do guia (R2-P3; resposta Q-7), lidos numa análise só e agrupados por ID: cada ocorrência com
+// a linha (base 1) em que começa e o texto. O item começa na linha `N. (ID)` e vai até uma linha em
+// branco, um cabeçalho, uma citação em bloco ou o próximo item. Só esse formato é reconhecido; um ID que
+// aparece só em prosa não é regra citável. A citação (`citacaoDoGuia`) e o aviso do `sdd-check`
+// (`duplicateRuleIds`) leem o mesmo resultado (QUAL-6).
+function itensPorId(texto) {
+  const porId = new Map();
   let atual = null;
-  for (const linha of texto.split("\n")) {
+  texto.split("\n").forEach((linha, indice) => {
     const inicio = INICIO_DO_ITEM.exec(linha);
     if (inicio) {
-      atual = { id: inicio.groups.id, linhas: [linha] };
-      itens.set(atual.id, [...(itens.get(atual.id) ?? []), atual]);
+      atual = { line: indice + 1, linhas: [linha] };
+      porId.set(inicio.groups.id, [...(porId.get(inicio.groups.id) ?? []), atual]);
     } else if (atual && !FIM_DO_ITEM.test(linha)) {
       atual.linhas.push(linha);
     } else {
       atual = null;
     }
-  }
-  return new Map([...itens].map(([id, lista]) => [id, lista.map((item) => item.linhas.join("\n"))]));
+  });
+  return porId;
 }
 
-// Os IDs que começam mais de um item do guia, com as linhas (1-based) de cada início, na ordem do texto.
+// O texto de cada regra, por ID; o mesmo ID em dois itens guarda os dois textos, e quem cita decide o que
+// fazer com a ambiguidade (`citacaoDoGuia`).
+export function ruleItems(texto) {
+  return new Map([...itensPorId(texto)].map(([id, itens]) => [id, itens.map((item) => item.linhas.join("\n"))]));
+}
+
+// Os IDs que começam mais de um item do guia, com as linhas de cada início, na ordem do texto.
 export function duplicateRuleIds(texto) {
-  const linhas = new Map();
-  texto.split("\n").forEach((linha, indice) => {
-    const inicio = INICIO_DO_ITEM.exec(linha);
-    if (inicio) linhas.set(inicio.groups.id, [...(linhas.get(inicio.groups.id) ?? []), indice + 1]);
-  });
-  return [...linhas].filter(([, onde]) => onde.length > 1).map(([id, onde]) => ({ id, lines: onde }));
+  return [...itensPorId(texto)].filter(([, itens]) => itens.length > 1).map(([id, itens]) => ({ id, lines: itens.map((item) => item.line) }));
 }
 
 // A citação tem de estar no item da regra citada (§3.1): a de outra regra, ou de fora de qualquer item,

@@ -204,83 +204,94 @@ function lerNoCommit(repo, commit, paths, git, opcoes = {}) {
   return { ok: true, classified, objects: objetos.objects };
 }
 
-// A cópia local de um caminho, sem seguir link em nenhum componente (DT-5; SEC-2): se um ancestral não
-// existe ou não é diretório de verdade (arquivo, link), o caminho não existe na cópia local e nada é lido
-// fora do repositório. Arquivo pelos bytes, link pelo alvo em bytes; qualquer outro erro de leitura sobe.
-// Os ancestrais do caminho na cópia local: `clear` (todos diretórios de verdade), `absent` (algum não
-// existe) ou `blocked` (algum é link ou arquivo). Nada além deles é consultado antes desta resposta.
-function ancestrais(repo, caminho) {
-  const partes = caminho.split("/");
-  for (let fim = 1; fim < partes.length; fim += 1) {
-    const ancestral = lstatSync(path.join(repo, ...partes.slice(0, fim)), { throwIfNoEntry: false });
-    if (ancestral === undefined) return "absent";
-    if (!ancestral.isDirectory()) return "blocked";
+// Uma consulta ao disco que pode perder a corrida com a troca de um componente do caminho: ENOENT,
+// ENOTDIR, ELOOP e EINVAL viram `null` (o caminho mudou, o que diverge); qualquer outro erro sobe.
+const MUDOU = new Set(["ENOENT", "ENOTDIR", "ELOOP", "EINVAL"]);
+export function seNaoMudou(consulta) {
+  try {
+    return consulta();
+  } catch (error) {
+    if (MUDOU.has(error.code)) return null;
+    throw error;
   }
-  return "clear";
 }
 
+// Os ancestrais do caminho na cópia local: `clear` com a identidade (dispositivo e inode) de cada um,
+// `absent` (algum não existe) ou `blocked` (algum é link, arquivo ou mudou no meio). Nada além deles é
+// consultado antes desta resposta.
+export function ancestrais(repo, caminho) {
+  const partes = caminho.split("/");
+  const ids = [];
+  for (let fim = 1; fim < partes.length; fim += 1) {
+    const ancestral = seNaoMudou(() => lstatSync(path.join(repo, ...partes.slice(0, fim)), { throwIfNoEntry: false }));
+    if (ancestral === undefined) return { state: "absent" };
+    if (ancestral === null || !ancestral.isDirectory()) return { state: "blocked" };
+    ids.push(`${ancestral.dev}:${ancestral.ino}`);
+  }
+  return { state: "clear", ids };
+}
+
+// Os mesmos ancestrais de antes, pela identidade: um ancestral trocado por OUTRO diretório não passa (R5-P1).
+const mesmosAncestrais = (antes, repo, caminho) => {
+  const depois = ancestrais(repo, caminho);
+  return depois.state === "clear" && depois.ids.join("/") === antes.ids.join("/");
+};
+
+// A cópia local de um caminho, sem seguir link em nenhum componente (DT-5; SEC-2): se um ancestral não
+// existe ou não é diretório de verdade, o caminho não existe na cópia local e nada é lido fora do
+// repositório. Arquivo pelos bytes, link pelo alvo em bytes; um componente que muda no meio diverge.
 function lerCopiaLocal(repo, caminho) {
-  if (ancestrais(repo, caminho) !== "clear") return { kind: "absent" };
+  const antes = ancestrais(repo, caminho);
+  if (antes.state !== "clear") return { kind: "absent" };
   const absoluto = path.join(repo, caminho);
-  const estado = lstatSync(absoluto, { throwIfNoEntry: false });
+  const estado = seNaoMudou(() => lstatSync(absoluto, { throwIfNoEntry: false }));
+  if (estado === null) return { kind: "other" };
   if (estado === undefined) return { kind: "absent" };
-  if (estado.isSymbolicLink()) return { kind: "link", content: readlinkSync(absoluto, { encoding: "buffer" }) };
-  if (estado.isFile()) return lerArquivoSemSeguir(repo, caminho, absoluto, estado);
+  if (estado.isSymbolicLink()) {
+    const alvo = seNaoMudou(() => readlinkSync(absoluto, { encoding: "buffer" }));
+    return alvo !== null && mesmosAncestrais(antes, repo, caminho) ? { kind: "link", content: alvo } : { kind: "other" };
+  }
+  if (estado.isFile()) return lerArquivoSemSeguir(repo, caminho, absoluto, estado, antes);
   return estado.isDirectory() ? { kind: "directory" } : { kind: "other" };
 }
 
-// Lê o arquivo pelo descritor aberto com `O_NOFOLLOW` e confere que é o mesmo do `lstat` (dispositivo e
-// inode) e que os ancestrais continuam diretórios depois da leitura (SEC-2): um componente trocado no
-// intervalo vira `other`, que diverge. Limite declarado: a API `fs` do Node 22 não tem abertura ancorada
-// no diretório (`openat`, medido: `typeof fs.openat` é `undefined`), então um ancestral trocado e
-// destrocado entre as duas conferências não é detectado.
-export function lerArquivoSemSeguir(repo, caminho, absoluto, estado) {
-  let descritor;
-  try {
-    descritor = openSync(absoluto, constants.O_RDONLY | constants.O_NOFOLLOW);
-  } catch (error) {
-    if (error.code === "ELOOP" || error.code === "ENOENT" || error.code === "ENOTDIR") return { kind: "other" };
-    throw error;
-  }
+// Lê o arquivo pelo descritor aberto com `O_NOFOLLOW`, confere que é o mesmo do `lstat` (dispositivo e
+// inode) e que os ancestrais são os mesmos de antes, pela identidade, depois da leitura (SEC-2): um
+// componente trocado no intervalo vira `other`, que diverge. Limite declarado: a API `fs` do Node 22 não
+// tem abertura ancorada no diretório (`openat`, medido: `typeof fs.openat` é `undefined`), então um
+// ancestral trocado e destrocado entre as duas conferências não é detectado.
+export function lerArquivoSemSeguir(repo, caminho, absoluto, estado, antes) {
+  const descritor = seNaoMudou(() => openSync(absoluto, constants.O_RDONLY | constants.O_NOFOLLOW));
+  if (descritor === null) return { kind: "other" };
   try {
     const aberto = fstatSync(descritor);
     if (!aberto.isFile() || aberto.dev !== estado.dev || aberto.ino !== estado.ino) return { kind: "other" };
     const content = readFileSync(descritor);
-    return ancestrais(repo, caminho) === "clear" ? { kind: "file", content } : { kind: "other" };
+    return mesmosAncestrais(antes, repo, caminho) ? { kind: "file", content } : { kind: "other" };
   } finally {
     closeSync(descritor);
   }
 }
 
-// O `realpath` de um caminho que pode ter sumido entre a resposta do git e esta leitura (R4-P1).
-const realOuNada = (caminho) => {
-  try {
-    return realpathSync(caminho);
-  } catch (error) {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
-    throw error;
-  }
-};
-
-// O checkout de um submódulo (DT-5): o git, rodado na pasta, diz a raiz e o commit. Raiz na própria
-// pasta = checkout; raiz no repositório pai = não inicializado (Q-3; medido: ali o `rev-parse` sobe até o
-// pai); outra raiz ou falha do git = ilegível, que diverge. Antes do git (SEC-2), a pasta e cada ancestral
-// têm de ser diretórios de verdade: um link levaria o git, e a comparação da raiz, para fora do repositório.
-// Os ancestrais são conferidos antes de qualquer consulta à pasta. Pasta ausente, com o caminho livre de
-// link e arquivo (checkout esparso, por exemplo), é não inicializado: o revisor só vê o ponteiro (Q-3).
+// O checkout de um submódulo (DT-5): o git, rodado na pasta, diz a raiz e o commit. As duas raízes
+// aceitas são calculadas daqui, a partir do repositório e do caminho já validado, e a do git é comparada
+// a elas como texto, sem consultar o disco nela (R5-S1): a pasta = checkout; o repositório pai = não
+// inicializado (Q-3; medido: ali o `rev-parse` sobe até o pai); outra raiz ou falha do git = ilegível,
+// que diverge. Antes do git (SEC-2), a pasta e cada ancestral têm de ser diretórios de verdade. Pasta
+// ausente, com o caminho livre (checkout esparso, por exemplo), é não inicializado: o revisor só vê o
+// ponteiro (Q-3).
 function lerSubmodulo(repo, caminho, git) {
   const livre = ancestrais(repo, caminho);
-  if (livre === "blocked") return { kind: "unreadable" };
-  if (livre === "absent") return { kind: "uninitialized" };
-  const pasta = lstatSync(path.join(repo, caminho), { throwIfNoEntry: false });
+  if (livre.state === "blocked") return { kind: "unreadable" };
+  if (livre.state === "absent") return { kind: "uninitialized" };
+  const pasta = seNaoMudou(() => lstatSync(path.join(repo, caminho), { throwIfNoEntry: false }));
   if (pasta === undefined) return { kind: "uninitialized" };
-  if (!pasta.isDirectory()) return { kind: "unreadable" };
+  if (pasta === null || !pasta.isDirectory()) return { kind: "unreadable" };
   const lido = git.submoduleHead(repo, caminho);
   if (!lido.ok) return { kind: "unreadable" };
-  const raiz = realOuNada(lido.toplevel);
-  if (raiz === null) return { kind: "unreadable" };
-  if (raiz === path.join(realpathSync(repo), caminho)) return { kind: "checkout", commit: lido.commit };
-  return raiz === realpathSync(repo) ? { kind: "uninitialized" } : { kind: "unreadable" };
+  const raizDoRepo = realpathSync(repo);
+  if (lido.toplevel === path.join(raizDoRepo, caminho)) return { kind: "checkout", commit: lido.commit };
+  return lido.toplevel === raizDoRepo ? { kind: "uninitialized" } : { kind: "unreadable" };
 }
 
 const leiturasLocais = (repo, classificados, git) => new Map(classificados.map((item) => [item.path,

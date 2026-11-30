@@ -2,12 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Buffer } from "node:buffer";
 import { review } from "../../src/commands/review.js";
 import { createReviewIo, lerArvore, lerBatch, lerRaizECommit, separarPorNulo } from "../../bin/review-io.js";
-import { lerArquivoSemSeguir } from "../../src/sdd/review-run.js";
+import { ancestrais, lerArquivoSemSeguir, seNaoMudou } from "../../src/sdd/review-run.js";
 import { getMessages } from "../../src/core/messages.js";
 import { GUIDE_PATH, PROOF_FILE, buildPrompt } from "../../src/sdd/external-review.js";
 import { readExternalReview, readReviewConsent } from "../../src/plugins/registry.js";
@@ -1258,13 +1258,33 @@ test("should read a file by a descriptor that is the one lstat saw, and treat a 
   writeFileSync(path.join(repo, "d", "a.js"), "a\n");
   writeFileSync(path.join(repo, "outro.js"), "b\n");
   const absoluto = path.join(repo, "d", "a.js");
-  assert.deepEqual(lerArquivoSemSeguir(repo, "d/a.js", absoluto, lstatSync(absoluto)), { kind: "file", content: Buffer.from("a\n") });
-  assert.deepEqual(lerArquivoSemSeguir(repo, "d/a.js", absoluto, lstatSync(path.join(repo, "outro.js"))), { kind: "other" });
+  const antes = ancestrais(repo, "d/a.js");
+  assert.deepEqual(lerArquivoSemSeguir(repo, "d/a.js", absoluto, lstatSync(absoluto), antes), { kind: "file", content: Buffer.from("a\n") });
+  assert.deepEqual(lerArquivoSemSeguir(repo, "d/a.js", absoluto, lstatSync(path.join(repo, "outro.js")), antes), { kind: "other" });
   symlinkSync(path.join(repo, "outro.js"), path.join(repo, "lnk"));
-  assert.deepEqual(lerArquivoSemSeguir(repo, "lnk", path.join(repo, "lnk"), lstatSync(path.join(repo, "outro.js"))), { kind: "other" });
-  symlinkSync(path.join(repo, "d"), path.join(repo, "e"));
-  assert.deepEqual(lerArquivoSemSeguir(repo, "e/a.js", absoluto, lstatSync(absoluto)), { kind: "other" });
-  assert.deepEqual(lerArquivoSemSeguir(repo, "x.js", path.join(repo, "x.js"), lstatSync(absoluto)), { kind: "other" });
+  assert.deepEqual(lerArquivoSemSeguir(repo, "lnk", path.join(repo, "lnk"), lstatSync(path.join(repo, "outro.js")), ancestrais(repo, "lnk")), { kind: "other" });
+  assert.deepEqual(lerArquivoSemSeguir(repo, "x.js", path.join(repo, "x.js"), lstatSync(absoluto), ancestrais(repo, "x.js")), { kind: "other" });
+});
+
+test("should treat a parent directory replaced by another directory after the first check as changed", () => {
+  const repo = tempDir("mgr-review-ancestral-trocado-");
+  mkdirSync(path.join(repo, "d"));
+  writeFileSync(path.join(repo, "d", "a.js"), "a\n");
+  const antes = ancestrais(repo, "d/a.js");
+  renameSync(path.join(repo, "d"), path.join(repo, "d-velho"));
+  mkdirSync(path.join(repo, "d"));
+  writeFileSync(path.join(repo, "d", "a.js"), "a\n");
+  const absoluto = path.join(repo, "d", "a.js");
+  assert.equal(ancestrais(repo, "d/a.js").state, "clear");
+  assert.deepEqual(lerArquivoSemSeguir(repo, "d/a.js", absoluto, lstatSync(absoluto), antes), { kind: "other" });
+});
+
+test("should map a lookup that lost the race with a path change to null and let any other error through", () => {
+  for (const code of ["ENOENT", "ENOTDIR", "ELOOP", "EINVAL"]) {
+    assert.equal(seNaoMudou(() => { throw Object.assign(new Error(code), { code }); }), null, code);
+  }
+  assert.equal(seNaoMudou(() => "lido"), "lido");
+  assert.throws(() => seNaoMudou(() => { throw Object.assign(new Error("EACCES"), { code: "EACCES" }); }), /EACCES/);
 });
 
 test("should split a -z output into records and refuse one truncated without the final NUL", () => {
@@ -1292,4 +1312,21 @@ test("should not announce a cat-file call when the review has no file content to
   assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~1" }), 0, amb.err.join("\n"));
   assert.equal(amb.out.includes(amb.mensagens.reviewGitCalling("cat-file --batch")), false);
   assert.equal(amb.out.includes(amb.mensagens.reviewGitCalling("ls-tree -r")), true);
+});
+
+test("should compare the checkout root git reports as text, without looking it up on disk", async () => {
+  const { root, reviewIo, falso } = cenario();
+  comSubmodulo(root);
+  const fechada = tempDir("mgr-review-raiz-fechada-");
+  mkdirSync(path.join(fechada, "dentro"));
+  chmodSync(fechada, 0o000);
+  try {
+    const submoduleHead = (cwd, caminho) => ({ ...reviewIo.git.submoduleHead(cwd, caminho), toplevel: path.join(fechada, "dentro") });
+    const amb = ambienteDe({ root, reviewIo: { ...reviewIo, git: { ...reviewIo.git, submoduleHead } } });
+    assert.equal(await amb.executar(["external", FATIA], { base: "HEAD~2" }), 1);
+    assert.deepEqual(amb.err, [amb.mensagens.errorPrefix(amb.mensagens.reviewWorktreeDiffers(["m"]))]);
+    assert.deepEqual(falso.chamadas(), []);
+  } finally {
+    chmodSync(fechada, 0o700);
+  }
 });

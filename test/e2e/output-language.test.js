@@ -1179,3 +1179,110 @@ for (const idioma of IDIOMAS) {
     });
   }
 }
+
+import * as executionValidator from "../../src/sdd/execution-validator.js";
+
+const SPEC_DONE_KEYS = /^(errorPrefix|specDone)/;
+const SPEC_PROGRESS_KEYS = /^specProgress/;
+
+const PROGRESS_PLAN = [
+  "<!-- mgr-plan-format: 1 -->",
+  "# Plan",
+  "",
+  "### P0.1 — First",
+  "- **priority:** P0", "- **depends_on:** []", "- **files:** [a.js]", "- **artifact:** a", "- **done_when:** b",
+  "- **status:** done",
+  "",
+  "### P0.2 — Second",
+  "- **priority:** P0", "- **depends_on:** [P0.1]", "- **files:** [b.js]", "- **artifact:** c", "- **done_when:** d",
+  "- **status:** done",
+  "",
+  "### P0.3 — Third",
+  "- **priority:** P0", "- **depends_on:** [P0.4]", "- **files:** [c.js]", "- **artifact:** e", "- **done_when:** f",
+  "- **status:** todo",
+  "",
+  "### P0.4 — Fourth",
+  "- **priority:** P0", "- **depends_on:** []", "- **files:** [d.js]", "- **artifact:** g", "- **done_when:** h",
+  "- **status:** todo",
+  "",
+].join("\n");
+const MARKED_LOG = [
+  "<!-- mgr-execution-format: 1 -->",
+  "# Log",
+  "",
+  "## P0.2 — Second",
+  "- **files:** b.js",
+  "",
+  "## Custo de comissão",
+  "",
+  "| task | agente | modelo | esforço | tokens | chamadas | determinado | linhas |",
+  "|---|---|---|---|---|---|---|---|",
+  "| P0.2 | orquestrador | opus | — | — | — | decisao | 1 |",
+  "",
+].join("\n");
+
+const progressRepo = () => {
+  const repo = tempDir("mgr-progress-lang-");
+  for (const slug of ["alfa", "beta"]) {
+    mkdirSync(path.join(repo, "specs", slug), { recursive: true });
+    writeFileSync(path.join(repo, "specs", slug, "04-plan.md"),
+      PROGRESS_PLAN.replace("# Plan\n", "# Plan\n\n<!-- >>> mgr-progress >>> -->\n- [ ] P0.1 — First\n<!-- <<< mgr-progress <<< -->\n"));
+  }
+  writeFileSync(path.join(repo, "specs", "alfa", "05-execution.md"), MARKED_LOG);
+  mkdirSync(path.join(repo, "specs", "beta", "05-execution.md"));
+  return repo;
+};
+
+const progressFindings = (repo) => [
+  ...planValidator.validatePlans(repo, { slug: null }).findings,
+  ...executionValidator.validateExecution(repo, { slug: null }).findings,
+].filter((finding) => /^(PLAN-7|EXEC-)/.test(finding.code));
+
+for (const language of IDIOMAS) {
+  test(`should print the spec done refusals only in ${language}`, () => {
+    const repo = progressRepo();
+    const table = getMessages(language);
+    const refusal = cli(["spec", "done", "alfa", "P0.3", "--user-language", language], { cwd: repo, env: { LC_ALL: LOCALE_CONTRARIO[language] } });
+    assert.equal(refusal.status, 1, refusal.err);
+    assert.ok(refusal.err.includes(table.specDoneRefused("alfa", "P0.3")), `the refusal in ${language} opens with the sentence of that language: ${refusal.err}`);
+    assert.ok(refusal.err.includes(table.specDoneDependencyOpen("P0.4")), `the open dependency is said in ${language}`);
+    assert.ok(refusal.err.includes(table.specDoneExecutionFindings("EXEC-1, EXEC-3", "alfa")), `the findings of the log are said in ${language}`);
+    const unreadable = cli(["spec", "done", "beta", "P0.4", "--user-language", language], { cwd: repo, env: { LC_ALL: LOCALE_CONTRARIO[language] } });
+    assert.equal(unreadable.status, 1, unreadable.err);
+    assert.ok(unreadable.err.includes(table.specDoneExecutionUnreadable("specs/beta/05-execution.md", "unexpected-type")), `the unreadable log is said in ${language}`);
+    exigirIdiomaUnico(language, [refusal.out, refusal.err, unreadable.out, unreadable.err], SPEC_DONE_KEYS, [repo], "spec done refusal");
+  });
+
+  test(`should print spec progress --write with its LOG-1 lines only in ${language}`, () => {
+    const repo = progressRepo();
+    const table = getMessages(language);
+    const output = cli(["spec", "progress", "alfa", "--write", "--user-language", language], { cwd: repo, env: { LC_ALL: LOCALE_CONTRARIO[language] } });
+    assert.equal(output.status, 0, output.err);
+    assert.ok(output.out.includes("- [x] P0.1 — First"), output.out);
+    assert.ok(output.out.includes(table.specProgressWriting("specs/alfa/04-plan.md")), `the line before the write is said in ${language}`);
+    assert.ok(output.out.includes(table.specProgressWritten("specs/alfa/04-plan.md")), `the line after the write is said in ${language}`);
+    exigirIdiomaUnico(language, [output.out, output.err], SPEC_PROGRESS_KEYS, [repo], "spec progress --write");
+  });
+
+  test(`should print PLAN-7 and each EXEC finding only in ${language}`, () => {
+    const repo = progressRepo();
+    const findings = progressFindings(repo);
+    const codes = new Set(findings.map((finding) => finding.code));
+    for (const code of ["PLAN-7", "EXEC-0", "EXEC-1", "EXEC-2", "EXEC-3"]) {
+      assert.ok(codes.has(code), `the fixture must produce ${code}, and it produced ${[...codes].join(", ")}`);
+    }
+    const result = cli(["spec", "validate", "--all", "--user-language", language], { cwd: repo, env: { LC_ALL: LOCALE_CONTRARIO[language] } });
+    const table = getMessages(language);
+    const otherTable = getMessages(OUTRO[language]);
+    for (const finding of findings) {
+      const texts = findingTexts(finding);
+      for (const field of ["message", "remediation"]) {
+        const own = renderText(table, texts[field]);
+        assert.ok(result.out.includes(own), `${finding.code} in ${language}: the ${field} must come from the ${language} table`);
+        const foreign = renderText(otherTable, texts[field]);
+        if (foreign !== own) assert.ok(!result.out.includes(foreign), `${finding.code} in ${language}: the ${field} of ${OUTRO[language]} leaked`);
+      }
+    }
+    exigirChavesNoIdioma(language, result.out, chavesDosTextos(findings), [repo], "PLAN-7 and EXEC in spec validate");
+  });
+}

@@ -6,11 +6,12 @@
 // Os hashes saem ANTES da chamada ao revisor e fixados no commit do HEAD daquele momento (R1-P1): um
 // commit feito durante a revisão não pode entrar na prova como conteúdo revisado. Depois da chamada,
 // `unchangedSince` confere que o HEAD e a árvore são os mesmos; se não forem, nada é gravado.
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readExternalReview, readInitials, readReviewConsent } from "../plugins/registry.js";
 import { get as reviewerOf } from "../reviewers/index.js";
 import { SPECS_DIR, artifactFiles, locate } from "./artifacts.js";
+import { ACCESS_DENIED, ancestorsOf, lookupUnlessChanged, readLocalCopy } from "./local-copy.js";
 import {
   GUIDE_PATH, PROOF_FILE, REVIEW_REASONS, appendEntry, blobOids, buildPrompt, caminhoSeguro, checkCitations, classifyPaths, decodePaths,
   fileHashes, lastDecisive, nextRound, parseProof, reviewedPaths, staleFiles, validateResponse, worktreeDivergence,
@@ -204,88 +205,6 @@ function lerNoCommit(repo, commit, paths, git, opcoes = {}) {
   return { ok: true, classified, objects: objetos.objects };
 }
 
-// Uma consulta ao disco que pode perder a corrida com a troca de um componente do caminho: ENOENT,
-// ENOTDIR, ELOOP e EINVAL viram `null` (o caminho mudou, o que diverge); qualquer outro erro sobe.
-const MUDOU = new Set(["ENOENT", "ENOTDIR", "ELOOP", "EINVAL"]);
-// A lookup the process has no permission for (R7-P1): the equality cannot be confirmed, so it diverges
-// as `unreadable` instead of ending the review with an exception.
-export const ACCESS_DENIED = Symbol("access-denied");
-const DENIED = new Set(["EACCES", "EPERM"]);
-export function seNaoMudou(consulta) {
-  try {
-    return consulta();
-  } catch (error) {
-    if (MUDOU.has(error.code)) return null;
-    if (DENIED.has(error.code)) return ACCESS_DENIED;
-    throw error;
-  }
-}
-
-// Os ancestrais do caminho na cópia local: `clear` com a identidade (dispositivo e inode) de cada um,
-// `absent` (algum não existe) ou `blocked` (algum é link, arquivo ou mudou no meio). Nada além deles é
-// consultado antes desta resposta.
-export function ancestrais(repo, caminho) {
-  const partes = caminho.split("/");
-  const ids = [];
-  for (let fim = 1; fim < partes.length; fim += 1) {
-    const ancestral = seNaoMudou(() => lstatSync(path.join(repo, ...partes.slice(0, fim)), { throwIfNoEntry: false }));
-    if (ancestral === ACCESS_DENIED) return { state: "denied" };
-    if (ancestral === undefined) return { state: "absent" };
-    if (ancestral === null || !ancestral.isDirectory()) return { state: "blocked" };
-    ids.push(`${ancestral.dev}:${ancestral.ino}`);
-  }
-  return { state: "clear", ids };
-}
-
-// Os mesmos ancestrais de antes, pela identidade: um ancestral trocado por OUTRO diretório não passa (R5-P1).
-const mesmosAncestrais = (antes, repo, caminho) => {
-  const depois = ancestrais(repo, caminho);
-  return depois.state === "clear" && depois.ids.join("/") === antes.ids.join("/");
-};
-
-// A cópia local de um caminho, sem seguir link em nenhum componente (DT-5; SEC-2): se um ancestral não
-// existe ou não é diretório de verdade, o caminho não existe na cópia local e nada é lido fora do
-// repositório. Arquivo pelos bytes, link pelo alvo em bytes; um componente que muda no meio diverge.
-export function lerCopiaLocal(repo, caminho) {
-  const antes = ancestrais(repo, caminho);
-  if (antes.state === "denied") return { kind: "unreadable" };
-  if (antes.state !== "clear") return { kind: "absent" };
-  const absoluto = path.join(repo, caminho);
-  const estado = seNaoMudou(() => lstatSync(absoluto, { throwIfNoEntry: false }));
-  if (estado === ACCESS_DENIED) return { kind: "unreadable" };
-  if (estado === null) return { kind: "other" };
-  if (estado === undefined) return { kind: "absent" };
-  if (estado.isSymbolicLink()) {
-    const alvo = seNaoMudou(() => readlinkSync(absoluto, { encoding: "buffer" }));
-    if (alvo === ACCESS_DENIED) return { kind: "unreadable" };
-    return alvo !== null && mesmosAncestrais(antes, repo, caminho) ? { kind: "link", content: alvo } : { kind: "other" };
-  }
-  if (estado.isFile()) return lerArquivoSemSeguir(repo, caminho, absoluto, estado, antes);
-  return estado.isDirectory() ? { kind: "directory" } : { kind: "other" };
-}
-
-// Lê o arquivo pelo descritor aberto com `O_NOFOLLOW` e `O_NONBLOCK` (uma FIFO posta no lugar não trava a
-// abertura), confere que é o mesmo do `lstat` (dispositivo e inode) e, depois da leitura, que o caminho
-// ainda é esse arquivo e que os ancestrais são os mesmos de antes, pela identidade (SEC-2; R6-P1): um
-// componente trocado no intervalo vira `other`, que diverge. Limite declarado: a API `fs` do Node 22 não
-// tem abertura ancorada no diretório (`openat`, medido: `typeof fs.openat` é `undefined`), então um
-// ancestral trocado e destrocado entre as duas conferências não é detectado.
-export function lerArquivoSemSeguir(repo, caminho, absoluto, estado, antes) {
-  const descritor = seNaoMudou(() => openSync(absoluto, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK));
-  if (descritor === ACCESS_DENIED) return { kind: "unreadable" };
-  if (descritor === null) return { kind: "other" };
-  try {
-    const aberto = fstatSync(descritor);
-    if (!aberto.isFile() || aberto.dev !== estado.dev || aberto.ino !== estado.ino) return { kind: "other" };
-    const content = readFileSync(descritor);
-    const depois = seNaoMudou(() => lstatSync(absoluto, { throwIfNoEntry: false }));
-    const mesmoArquivo = depois?.isFile() === true && depois.dev === estado.dev && depois.ino === estado.ino;
-    return mesmoArquivo && mesmosAncestrais(antes, repo, caminho) ? { kind: "file", content } : { kind: "other" };
-  } finally {
-    closeSync(descritor);
-  }
-}
-
 // O checkout de um submódulo (DT-5): o git, rodado na pasta, diz a raiz e o commit. As duas raízes
 // aceitas são calculadas daqui, a partir do repositório e do caminho já validado, e a do git é comparada
 // a elas como texto, sem consultar o disco nela (R5-S1): a pasta = checkout; o repositório pai = não
@@ -294,10 +213,10 @@ export function lerArquivoSemSeguir(repo, caminho, absoluto, estado, antes) {
 // ausente, com o caminho livre (checkout esparso, por exemplo), é não inicializado: o revisor só vê o
 // ponteiro (Q-3).
 function lerSubmodulo(repo, caminho, git) {
-  const livre = ancestrais(repo, caminho);
+  const livre = ancestorsOf(repo, caminho);
   if (livre.state === "blocked" || livre.state === "denied") return { kind: "unreadable" };
   if (livre.state === "absent") return { kind: "uninitialized" };
-  const pasta = seNaoMudou(() => lstatSync(path.join(repo, caminho), { throwIfNoEntry: false }));
+  const pasta = lookupUnlessChanged(() => lstatSync(path.join(repo, caminho), { throwIfNoEntry: false }));
   if (pasta === undefined) return { kind: "uninitialized" };
   if (pasta === null || pasta === ACCESS_DENIED || !pasta.isDirectory()) return { kind: "unreadable" };
   const lido = git.submoduleHead(repo, caminho);
@@ -308,7 +227,7 @@ function lerSubmodulo(repo, caminho, git) {
 }
 
 const leiturasLocais = (repo, classificados, git) => new Map(classificados.map((item) => [item.path,
-  item.state === "submodule" ? lerSubmodulo(repo, item.path, git) : lerCopiaLocal(repo, item.path)]));
+  item.state === "submodule" ? lerSubmodulo(repo, item.path, git) : readLocalCopy(repo, item.path)]));
 
 export const failureEntry = (plano, code, at) => ({ kind: "failure", round: plano.round, reviewer: plano.reviewer.id, at, code });
 

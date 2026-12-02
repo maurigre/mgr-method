@@ -3,6 +3,21 @@
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
+### Adicionado
+- **`spec done <slug> <taskId>` e `spec progress <slug> [--write]`** (fatia `task-progress-log`), na CLI do
+  pacote e no runtime do projeto (CA-10). O `spec done` marca a task `done` e regenera o bloco de progresso
+  do `04-plan.md` numa gravação só (CA-3), e recusa com exit 1, sem mudar o plano, com dependência aberta,
+  registro faltando no log marcado, plano que não é arquivo comum, sem permissão, alterado no meio ou
+  gravação que falha (CA-4). O `spec progress` imprime a lista derivada do `status` e, com `--write`,
+  regenera só o bloco (CA-7). A skill `spec-execute` passa a fechar cada task pelo `spec done` (provado por
+  `test/conteudo/task-progress-log.test.js`).
+- **Bloco `mgr-progress` no plano e `PLAN-7`** (CA-2): o bloco é parte aditiva do `mgr-plan-format: 1`,
+  sem versão nova; quando existe, a divergência com o `status` é `PLAN-7`. Plano sem bloco tem os mesmos
+  achados de antes.
+- **Log de execução com formato declarado** (`<!-- mgr-execution-format: 1 -->`) e as regras `EXEC-1` a
+  `EXEC-3` no `spec validate` (CA-5); `EXEC-0` é aviso quando o log não pode ser lido (CA-6). Sem o
+  marcador, nada muda. O template `05-execution.md` já nasce no formato (CA-12).
+
 ### Planejado
 - **Quatro motores novos, decididos em 2026-09-12**, ao lado do claude-code e do copilot:
   **Codex CLI**, **Antigravity**, **Deep Code** (agente de terminal dos modelos DeepSeek) e
@@ -40,6 +55,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
 
 
 ### Corrigido
+- O `spec validate` travava com o `05-execution.md` como FIFO e lançava erro com ele como diretório: a
+  proveniência passa a ler sem seguir link e pula o que não é arquivo comum (CA-6).
+- O parser do plano lê plano com fim de linha CRLF: antes, num plano CRLF o marcador era reconhecido, mas
+  nenhum campo nem título, e todas as tasks saíam `todo` (provado por `test/sdd/plan-progress-rules.test.js`).
 - **Revisão externa: a prova não afirma mais o que não aconteceu** (emenda do ADR-0039). Com a
   funcionalidade ligada:
   - um **submódulo** era gravado como removido, e o `spec archive` aceitava um caminho "removido" que

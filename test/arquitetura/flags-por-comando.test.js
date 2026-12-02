@@ -95,6 +95,8 @@ const PACOTE = [
   { entrada: "review waive", argv: ["review", "waive", "x", "--reason", "r"] },
   { entrada: "version", argv: ["version"] },
   { entrada: "help", argv: ["help"] },
+  { entrada: "spec done", argv: ["spec", "done", "x", "P0.1", "--json"] },
+  { entrada: "spec progress", argv: ["spec", "progress", "x", "--write", "--json"] },
 ];
 
 const DO_RUNTIME = [
@@ -119,6 +121,8 @@ const DO_RUNTIME = [
   { entrada: "instructions write", argv: ["instructions", "write", "--engine", "claude-code"] },
   { entrada: "version", argv: ["version"] },
   { entrada: "help", argv: ["help"] },
+  { entrada: "spec done", argv: ["spec", "done", "x", "P0.1", "--json"] },
+  { entrada: "spec progress", argv: ["spec", "progress", "x", "--write", "--json"] },
 ];
 
 // Toda invocação leva `--user-language en`: a guarda também prova que a flag global passa pelos pontos de

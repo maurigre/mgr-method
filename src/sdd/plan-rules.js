@@ -2,14 +2,15 @@
 //
 // Duas famílias, e a distinção é o que protege quem já tem plano escrito:
 //
-//   CONSISTÊNCIA (PLAN-1, PLAN-2, PLAN-3, PLAN-6) — rodam SEMPRE, sobre os campos que existirem. Um plano
+//   CONSISTÊNCIA (PLAN-1, PLAN-2, PLAN-3, PLAN-6, PLAN-7) — rodam SEMPRE, sobre os campos que existirem
+//   (a PLAN-7, sobre o bloco de progresso, só quando o bloco existe). Um plano
 //   legado que declare `depends_on` ganha verificação de dependência de graça, sem migrar nada.
 //
 //   PRESENÇA (PLAN-4) — só rodam com o marcador de formato. Sem ele, exigir campo seria acusar
 //   ausência de algo que o autor nunca prometeu: 3 dos 9 planos em disco são mistos e nenhum tem
 //   `done_when`; inferir formato os reprovaria 35 vezes.
 import { create } from "./findings.js";
-import { STATUS_VALUES, priorityLevel } from "./plan-parser.js";
+import { STATUS_VALUES, priorityLevel, progressItems } from "./plan-parser.js";
 import { text } from "../core/ui-text.js";
 
 const MAX_FILES = 3;
@@ -50,7 +51,30 @@ export function checkConsistency(parsed, file) {
 
   findings.push(...detectCycles(parsed, file, gravidade));
   findings.push(...checkStatus(parsed, file));
+  findings.push(...checkProgress(parsed, file, gravidade));
   return findings;
+}
+
+// PLAN-7 — the progress block diverges from the status (RN-19; DT-1 of task-progress-log). Runs only when
+// the block exists: a plan without it changes nothing. A mark that differs from the status, a task
+// missing from the block and a line for a task that does not exist are all divergence.
+function checkProgress(parsed, file, severity) {
+  const { progress } = parsed;
+  if (!progress?.present) return [];
+  const expected = new Map(progressItems(parsed.tasks).map((item) => [item.id, item.done]));
+  const listedIds = new Set(progress.items.map((item) => item.id));
+  const divergent = new Set(progress.closed ? [] : expected.keys());
+  for (const item of progress.items) {
+    if (!expected.has(item.id) || expected.get(item.id) !== item.done) divergent.add(item.id);
+  }
+  for (const id of expected.keys()) if (!listedIds.has(id)) divergent.add(id);
+  if (divergent.size === 0) return [];
+  return [create({
+    code: "PLAN-7", severity, file, line: progress.line,
+    message: text("artifactPlan7Message", [...divergent]),
+    remediation: text("artifactPlan7Remediation"),
+    example: text("artifactPlan7Example"),
+  })];
 }
 
 // PLAN-2 — ciclo no DAG, inclusive indireto (A→B→C→A). Busca em profundidade com pilha.

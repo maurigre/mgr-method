@@ -1,0 +1,59 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { getMessages } from "../../src/core/messages.js";
+
+const en = getMessages("en");
+const ptBR = getMessages("pt-BR");
+
+const MESSAGES = [
+  ["artifactPlan7Message", [["P0.2", "P0.3"]]],
+  ["artifactExec0Message", ["specs/x/05-execution.md", "no-permission"]],
+  ["artifactExec1Message", ["P0.1"]],
+  ["artifactExec2Message", ["P0.1"]],
+  ["artifactExec3Message", ["P0.1", "missing"]],
+];
+const REMEDIATIONS = ["artifactPlan7Remediation", "artifactExec0Remediation", "artifactExec1Remediation", "artifactExec2Remediation", "artifactExec3Remediation"];
+const EXAMPLES = ["artifactExec0Example", "artifactExec2Example", "artifactExec3Example"];
+const TRANSLATED_EXAMPLES = ["artifactPlan7Example", "artifactExec1Example"];
+
+for (const [key, args] of MESSAGES) {
+  test(`should render ${key} in each language with its arguments and a different text per language`, () => {
+    const english = en[key](...args);
+    const portuguese = ptBR[key](...args);
+    assert.notEqual(english, portuguese);
+    for (const text of [english, portuguese]) assert.ok(text.includes(String(args[0]).split(",")[0]), text);
+  });
+}
+
+for (const key of REMEDIATIONS) {
+  test(`should have ${key} in both languages with a different text`, () => {
+    assert.equal(typeof en[key], "string");
+    assert.equal(typeof ptBR[key], "string");
+    assert.notEqual(en[key], ptBR[key]);
+  });
+}
+
+for (const key of EXAMPLES) {
+  test(`should have ${key} as the same code example in both languages`, () => {
+    assert.equal(typeof en[key], "string");
+    assert.equal(en[key], ptBR[key]);
+  });
+}
+
+for (const key of TRANSLATED_EXAMPLES) {
+  test(`should have ${key} with its placeholders translated in each language`, () => {
+    assert.notEqual(en[key], ptBR[key]);
+    assert.ok(!ptBR[key].includes("<title>"), ptBR[key]);
+  });
+}
+
+test("should name each log state and each cost problem in the language of the message, not by its code", () => {
+  for (const state of ["unexpected-type", "no-permission", "ancestor-swapped"]) {
+    assert.ok(!en.artifactExec0Message("f", state).endsWith(state), state);
+    assert.ok(!ptBR.artifactExec0Message("f", state).endsWith(state), state);
+  }
+  for (const problem of ["missing", "column-count", "determined-invalid", "tokens-invalid", "calls-invalid", "lines-invalid"]) {
+    assert.ok(!en.artifactExec3Message("P0.1", problem).endsWith(problem), problem);
+    assert.ok(!ptBR.artifactExec3Message("P0.1", problem).endsWith(problem), problem);
+  }
+});

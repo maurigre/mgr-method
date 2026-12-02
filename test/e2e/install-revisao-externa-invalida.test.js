@@ -4,11 +4,12 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { normalizeInstallOutput } from "../helpers/install-output.js";
+import { normalizeInstallOutput, replaceRuntimeCount } from "../helpers/install-output.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
 import { fotografar } from "../../scripts/check-update.mjs";
 import { getMessages } from "../../src/core/messages.js";
 import { ids as reviewerIds } from "../../src/reviewers/index.js";
+import { RUNTIME_FILES } from "../../src/core/catalog.js";
 
 const RAIZ = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BIN = path.join(RAIZ, "bin", "mgr.js");
@@ -84,6 +85,8 @@ test("should finish the install with exit 0 and warn when reviewers is not an ar
 });
 
 const REFERENCIAS = path.join(RAIZ, "test", "fixtures", "install-05fe549");
+const EXPECTED_RUNTIME_FILE_COUNT = RUNTIME_FILES.length + 1;
+const printedRuntimeFileCounts = (text) => [...text.replace(/[│\s]/g, "").matchAll(/\((\d+)files/g)].map(([, count]) => Number(count));
 
 for (const [estado, configuracao] of [["no-key", null], ["enabled", JSON.stringify(HABILITADA)], ["disabled", JSON.stringify(DESABILITADA)]]) {
   test(`should keep the install stdout, stderr and exit equal to those of 05fe549 with the external review ${estado}`, () => {
@@ -91,8 +94,15 @@ for (const [estado, configuracao] of [["no-key", null], ["enabled", JSON.stringi
     const alvo = preparar(tempDir("install-referencia-"), configuracao);
     const resultado = instalar(alvo);
     assert.equal(resultado.status, referencia.status, resultado.stderr);
-    assert.equal(normalizeInstallOutput(resultado.stdout, alvo.projeto), referencia.stdout);
-    assert.equal(normalizeInstallOutput(resultado.stderr, alvo.projeto), referencia.stderr);
+    assert.equal(normalizeInstallOutput(resultado.stdout, alvo.projeto), replaceRuntimeCount(referencia.stdout));
+    assert.equal(normalizeInstallOutput(resultado.stderr, alvo.projeto), replaceRuntimeCount(referencia.stderr));
+  });
+
+  test(`should print the runtime file count as RUNTIME_FILES.length + 1 in every install output with the external review ${estado}`, () => {
+    const target = preparar(tempDir("install-count-"), configuracao);
+    const result = instalar(target);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(printedRuntimeFileCounts(result.stdout), [EXPECTED_RUNTIME_FILE_COUNT, EXPECTED_RUNTIME_FILE_COUNT]);
   });
 }
 

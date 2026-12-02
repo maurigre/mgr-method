@@ -13,7 +13,7 @@ import { instructions } from "../src/commands/instructions.js";
 import { origin } from "../src/commands/origin.js";
 import { review } from "../src/commands/review.js";
 import { sddCheck } from "../src/commands/sdd-check.js";
-import { specArchive, specNext, specStatus, specValidate } from "../src/commands/spec.js";
+import { specArchive, specDone, specNext, specProgress, specStatus, specValidate } from "../src/commands/spec.js";
 import { PACKAGE_COMMANDS, RUNTIME_COMMANDS, checkFlags, parseArgs, resolveEntry } from "../src/core/cli-args.js";
 import { ids as engineIds } from "../src/engines/index.js";
 import { readManifest, readUserLanguage } from "../src/install/manifest.js";
@@ -43,7 +43,7 @@ function specCommand(base, positional) {
   const sub = positional[0];
   // O archive recebe a borda do git: com a revisão externa ligada, a condição (4) confere o HEAD (DT-13).
   const arquivar = (contexto) => specArchive({ ...contexto, reviewIo: createReviewIo() });
-  const table = { status: specStatus, validate: specValidate, next: specNext, initials, archive: arquivar };
+  const table = { status: specStatus, validate: specValidate, next: specNext, initials, archive: arquivar, done: specDone, progress: specProgress };
   if (!table[sub]) {
     console.error(base.M.runtimeUnknownSpecSub(sub || ""));
     return 1;

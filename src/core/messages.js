@@ -38,6 +38,11 @@ const campoDoGatePt = ({ value, state }, kind) => ({
   value, unsupported: "não suportado por este motor",
   inherited: kind === "model" ? "herda o modelo da sessão" : "esforço da sessão",
 })[state];
+// The state of an unreadable execution log (Q-1 of task-progress-log), said once per language: `EXEC-0`
+// and the `spec done` refusal name it with the same words.
+const LOG_STATE_EN = { "unexpected-type": "it is not a regular file", "no-permission": "no permission to read it", "ancestor-swapped": "a folder above it is not a real directory" };
+const LOG_STATE_PT = { "unexpected-type": "não é um arquivo comum", "no-permission": "sem permissão para lê-lo", "ancestor-swapped": "uma pasta acima dele não é um diretório de verdade" };
+
 const FONTE_DO_RUNTIME_EN = {
   answered: "answered; recorded in .mgr-core/config.json", recorded: "recorded in .mgr-core/config.json",
   default: "default, not recorded",
@@ -453,6 +458,7 @@ const en = ({ invocation, lifecycle }) => ({
     "",
     "  spec status|validate|next|initials",
     "  spec archive <slug> [--date YYYY-MM-DD] · spec status --archived",
+    "  spec done <slug> <task> [--json] · spec progress <slug> [--write] [--json]",
     "  review external <slug> --base <ref> · review status [--json]",
     "  spec initials set <value>",
     "  agents [<intent>|set|apply]",
@@ -567,6 +573,25 @@ specArchiveDone: (from, to) => `archived: ${from} → ${to}`,
   specArchiveDateInvalid: (value) => `invalid --date "${value}": use YYYY-MM-DD with a real calendar day`,
   specArchiveDateFuture: (value) => `invalid --date ${value}: it is after today, and the date says when the feature ended`,
   specArchiveMoveFailed: (from, to, code) => `could not move ${from} to ${to} (${code}): nothing was moved`,
+  specDoneMarking: (task, file) => `marking ${task} done: ${file}`,
+  specDoneMarked: (task, file) => `${task} marked done: ${file}`,
+  specDoneUnchanged: (task) => `${task} is already done and the progress list is current: nothing was written`,
+  specDoneRefused: (slug, task) => `${task} not marked done in \`${slug}\` — the plan was not changed`,
+  specDoneNoPlan: (slug) => `  no plan: \`${slug}\` is not a feature with 04-plan.md in specs/`,
+  specDoneUnknownTask: (task) => `  the plan has no task ${task}`,
+  specDoneDependencyOpen: (ids) => `  dependencies not done yet: ${ids}`,
+  specDoneExecutionFindings: (codes, slug) => `  the execution log fails ${codes} for this task: run \`${invocation} spec validate ${slug}\``,
+  specDoneExecutionUnreadable: (file, state) => `  the execution log ${file} could not be read (${LOG_STATE_EN[state] ?? state}): the records of the task cannot be checked`,
+  specDoneNotRegularFile: (file) => `  ${file} is not a regular file inside real directories: it is neither read nor written`,
+  specDoneNoPermission: (file) => `  no permission to read or write ${file}`,
+  specDonePlanChanged: (file) => `  ${file} changed while the command ran: run it again`,
+  specDoneWriteFailed: (file, code) => `  could not write ${file} (${code})`,
+  specProgressRefused: (slug) => `no progress list for \`${slug}\` — nothing was written`,
+  specProgressWriting: (file) => `writing the progress list: ${file}`,
+  specProgressWritten: (file) => `progress list written: ${file}`,
+  specProgressCurrent: (file) => `the progress list is already current: ${file}`,
+  specDoneNeedsArgs: `\`${invocation} spec done\` needs the feature slug and the task id: the plan it changes is never decided by the current directory`,
+  specProgressNeedsSlug: `\`${invocation} spec progress\` needs the feature slug: the plan it reads and writes is never decided by the current directory`,
   specStatusArchivedLine: (date, slug) => `  ${date}  ${slug}`,
   specStatusArchivedUnrecognized: (name) => `  ${name}  (name outside YYYY-MM-DD-<slug>)`,
   specStatusArchivedEmpty: (dir) => `no archived feature in ${dir}`,
@@ -722,6 +747,8 @@ Usage: mgr <command> [options]
   spec next        the next action from the plan ([<slug>], --json)
   spec status      which artifacts exist ([<slug>], --all, --json)
   spec archive     moves a finished feature to specs/archive/ (<slug> [--date YYYY-MM-DD]); spec status --archived lists them
+  spec done        marks a plan task done and regenerates the progress list (<slug> <task>, --json)
+  spec progress    the progress list derived from the status of the tasks (<slug>, --write, --json)
   review           external review by another provider, off by default (enable | disable | consent |
                    revoke | set --model --effort | status | external <slug> --base <ref> |
                    waive <slug> --reason <why>)
@@ -913,6 +940,21 @@ Plugin skills (https://github.com/maurigre/mgr-method/blob/main/docs/plugins.md)
   artifactPlan6Message: (status, values) => `status \`${status}\` is not \`${values.join("` nor `")}\``,
   artifactPlan6Remediation: (values) => `The vocabulary is closed and in English, like the keys: only \`${values.join("` and `")}\`. A value outside it never counts as done, so the task will be offered again.`,
   artifactPlan6Example: "- **status:** done",
+  artifactPlan7Message: (tasks) => `the progress block diverges from the task status: ${tasks.join(", ")}`,
+  artifactPlan7Remediation: `The block is derived from the status of each task: regenerate it with \`${invocation} spec progress <slug> --write\` and never edit it by hand.`,
+  artifactPlan7Example: "<!-- >>> mgr-progress >>> -->\n- [x] P0.1 — <title>\n- [ ] P0.2 — <title>\n<!-- <<< mgr-progress <<< -->",
+  artifactExec0Message: (file, state) => `the execution log ${file} could not be read: ${LOG_STATE_EN[state] ?? state}`,
+  artifactExec0Remediation: "Keep 05-execution.md as a regular file the process can read, inside real directories of the feature.",
+  artifactExec0Example: "specs/<slug>/05-execution.md",
+  artifactExec1Message: (task) => `task ${task} is done in the plan and has no block in the execution log`,
+  artifactExec1Remediation: "Add one block per finished task, with its files, decisions, tests and the review line.",
+  artifactExec1Example: "## P0.1 — <title>\n- **files:** <paths>\n- **review:** independent · mgr-review · 0 standards · 0 spec",
+  artifactExec2Message: (task) => `the block of task ${task} has no review line that starts with independent or degraded`,
+  artifactExec2Remediation: "Record the per-task review: independent, with the reviewer and the count of findings per axis, or degraded, with the reason.",
+  artifactExec2Example: "- **review:** independent · mgr-review · 0 standards · 0 spec",
+  artifactExec3Message: (task, problem) => `task ${task} has no valid cost row: ${{ missing: "no row for this task", "column-count": "the row does not have 8 columns", "determined-invalid": "the determined column is not forma nor decisao", "tokens-invalid": "tokens is not an integer nor —", "calls-invalid": "calls is not an integer nor —", "lines-invalid": "lines is not an integer nor —" }[problem] ?? problem}`,
+  artifactExec3Remediation: "Add one row per task under the commission cost table, with the 8 columns; a row that groups several tasks covers none of them.",
+  artifactExec3Example: "| P0.1 | mgr-task | haiku | low | 51767 | 6 | forma | 84 |",
   artifactProv1Message: (raw, token) => `malformed label: \`${raw}\` uses the token \`${token}\` and does not have the form that L1.10 declares`,
   artifactProv1Remediation: "Write the label in one of the eight forms of L1.10. `prd` asks for the section, `adr` asks for the number, and `code` asks for path and line — the line starts at 1.",
   artifactProv1Example: "The decision came from here [prd:UC-1]\nThe fenced-block separator lives here [code:src/core/markdown.js:1]",
@@ -1386,6 +1428,7 @@ const ptBR = ({ invocation, lifecycle }) => ({
     "",
     "  spec status|validate|next|initials",
     "  spec archive <slug> [--date AAAA-MM-DD] · spec status --archived",
+    "  spec done <slug> <task> [--json] · spec progress <slug> [--write] [--json]",
     "  review external <slug> --base <ref> · review status [--json]",
     "  spec initials set <valor>",
     "  agents [<intencao>|set|apply]",
@@ -1500,6 +1543,25 @@ specArchiveDone: (from, to) => `arquivada: ${from} → ${to}`,
   specArchiveDateInvalid: (value) => `--date "${value}" inválido: use AAAA-MM-DD com um dia real do calendário`,
   specArchiveDateFuture: (value) => `--date ${value} inválido: é posterior a hoje, e a data diz quando a feature terminou`,
   specArchiveMoveFailed: (from, to, code) => `não foi possível mover ${from} para ${to} (${code}): nada foi movido`,
+  specDoneMarking: (task, file) => `marcando ${task} como concluída: ${file}`,
+  specDoneMarked: (task, file) => `${task} marcada como concluída: ${file}`,
+  specDoneUnchanged: (task) => `${task} já está concluída e a lista de progresso está em dia: nada foi gravado`,
+  specDoneRefused: (slug, task) => `${task} não marcada como concluída em \`${slug}\` — o plano não foi alterado`,
+  specDoneNoPlan: (slug) => `  não há plano: \`${slug}\` não é uma fatia com 04-plan.md em specs/`,
+  specDoneUnknownTask: (task) => `  o plano não tem a task ${task}`,
+  specDoneDependencyOpen: (ids) => `  dependências ainda não concluídas: ${ids}`,
+  specDoneExecutionFindings: (codes, slug) => `  o log de execução falha em ${codes} para esta task: rode \`${invocation} spec validate ${slug}\``,
+  specDoneExecutionUnreadable: (file, state) => `  o log de execução ${file} não pôde ser lido (${LOG_STATE_PT[state] ?? state}): os registros da task não podem ser conferidos`,
+  specDoneNotRegularFile: (file) => `  ${file} não é um arquivo comum dentro de diretórios de verdade: ele não é lido nem gravado`,
+  specDoneNoPermission: (file) => `  sem permissão para ler ou gravar ${file}`,
+  specDonePlanChanged: (file) => `  ${file} mudou enquanto o comando rodava: rode de novo`,
+  specDoneWriteFailed: (file, code) => `  não foi possível gravar ${file} (${code})`,
+  specProgressRefused: (slug) => `sem lista de progresso para \`${slug}\` — nada foi gravado`,
+  specProgressWriting: (file) => `gravando a lista de progresso: ${file}`,
+  specProgressWritten: (file) => `lista de progresso gravada: ${file}`,
+  specProgressCurrent: (file) => `a lista de progresso já está em dia: ${file}`,
+  specDoneNeedsArgs: `\`${invocation} spec done\` precisa do slug da feature e do id da task: o plano que ele altera nunca é decidido pelo diretório atual`,
+  specProgressNeedsSlug: `\`${invocation} spec progress\` precisa do slug da feature: o plano que ele lê e grava nunca é decidido pelo diretório atual`,
   specStatusArchivedLine: (date, slug) => `  ${date}  ${slug}`,
   specStatusArchivedUnrecognized: (name) => `  ${name}  (nome fora de AAAA-MM-DD-<slug>)`,
   specStatusArchivedEmpty: (dir) => `nenhuma feature arquivada em ${dir}`,
@@ -1655,6 +1717,8 @@ Uso: mgr <comando> [opções]
   spec next        a próxima ação a partir do plano ([<slug>], --json)
   spec status      quais artefatos existem ([<slug>], --all, --json)
   spec archive     move uma feature concluída para specs/archive/ (<slug> [--date AAAA-MM-DD]); spec status --archived lista as arquivadas
+  spec done        marca uma task do plano como concluída e regenera a lista de progresso (<slug> <task>, --json)
+  spec progress    a lista de progresso derivada do status das tasks (<slug>, --write, --json)
   review           revisão externa por outro fornecedor, desligada por padrão (enable | disable |
                    consent | revoke | set --model --effort | status | external <slug> --base <ref> |
                    waive <slug> --reason <motivo>)
@@ -1844,6 +1908,21 @@ Skills plugáveis (ver https://github.com/maurigre/mgr-method/blob/main/docs/plu
   artifactPlan6Message: (status, values) => `status \`${status}\` não é \`${values.join("` nem `")}\``,
   artifactPlan6Remediation: (values) => `O vocabulário é fechado e em inglês, como as chaves: só \`${values.join("` e `")}\`. Valor fora dele nunca conta como concluído, então a task será oferecida de novo.`,
   artifactPlan6Example: "- **status:** done",
+  artifactPlan7Message: (tasks) => `o bloco de progresso diverge do status das tasks: ${tasks.join(", ")}`,
+  artifactPlan7Remediation: `O bloco é derivado do status de cada task: regenere com \`${invocation} spec progress <slug> --write\` e nunca o edite à mão.`,
+  artifactPlan7Example: "<!-- >>> mgr-progress >>> -->\n- [x] P0.1 — <título>\n- [ ] P0.2 — <título>\n<!-- <<< mgr-progress <<< -->",
+  artifactExec0Message: (file, state) => `o log de execução ${file} não pôde ser lido: ${LOG_STATE_PT[state] ?? state}`,
+  artifactExec0Remediation: "Mantenha o 05-execution.md como arquivo comum que o processo consiga ler, dentro de diretórios de verdade da fatia.",
+  artifactExec0Example: "specs/<slug>/05-execution.md",
+  artifactExec1Message: (task) => `a task ${task} está concluída no plano e não tem bloco no log de execução`,
+  artifactExec1Remediation: "Acrescente um bloco por task concluída, com os arquivos, as decisões, os testes e a linha de revisão.",
+  artifactExec1Example: "## P0.1 — <título>\n- **files:** <caminhos>\n- **review:** independent · mgr-review · 0 standards · 0 spec",
+  artifactExec2Message: (task) => `o bloco da task ${task} não tem linha de revisão que comece com independent ou degraded`,
+  artifactExec2Remediation: "Registre a revisão da task: independent, com o revisor e a contagem de achados por eixo, ou degraded, com o motivo.",
+  artifactExec2Example: "- **review:** independent · mgr-review · 0 standards · 0 spec",
+  artifactExec3Message: (task, problem) => `a task ${task} não tem linha de custo válida: ${{ missing: "nenhuma linha para esta task", "column-count": "a linha não tem 8 colunas", "determined-invalid": "a coluna determinado não é forma nem decisao", "tokens-invalid": "tokens não é inteiro nem —", "calls-invalid": "chamadas não é inteiro nem —", "lines-invalid": "linhas não é inteiro nem —" }[problem] ?? problem}`,
+  artifactExec3Remediation: "Acrescente uma linha por task na tabela de custo de comissão, com as 8 colunas; uma linha que agrupa várias tasks não cobre nenhuma delas.",
+  artifactExec3Example: "| P0.1 | mgr-task | haiku | low | 51767 | 6 | forma | 84 |",
   artifactProv1Message: (raw, token) => `etiqueta malformada: \`${raw}\` usa o token \`${token}\` e não tem a forma que a L1.10 declara`,
   artifactProv1Remediation: "Escreva a etiqueta numa das oito formas da L1.10. `prd` pede a seção, `adr` pede o número, e `code` pede caminho e linha — linha começa em 1.",
   artifactProv1Example: "A decisão veio daqui [prd:UC-1]\nO separador de bloco cercado vive aqui [code:src/core/markdown.js:1]",

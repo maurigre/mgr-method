@@ -7,9 +7,15 @@
 // Por isso a lista de arquivos vem do `spec-status`, que já é a fonte única dos seis artefatos
 // canônicos, em vez de uma tabela nova aqui. Duplicar descoberta foi reprovação do gate isolado
 // numa fatia anterior.
-import { readFileSync } from "node:fs";
-import path from "node:path";
+//
+// Each artifact is read through `readLocalCopy` (P1.18 of task-progress-log): without following a link
+// and without blocking on a FIFO. What cannot be read as a regular file (directory, link, FIFO, no
+// permission, swapped mid-read) is skipped, neither listed nor thrown: with
+// `05-execution.md` as a directory `spec validate` threw `EISDIR`, and as a FIFO it hung, both from here.
+// The state of the log is reported by `EXEC-0`; the other artifacts' states are the adverse-state
+// inventory of slice C of process-guardrails.
 import { summarize } from "./findings.js";
+import { readLocalCopy } from "./local-copy.js";
 import { parse } from "./provenance.js";
 import { check } from "./prov-rules.js";
 import { PRESENT, statusAll, statusFor } from "./spec-status.js";
@@ -31,8 +37,10 @@ export function validateProvenance(repo, { slug = null } = {}) {
     const closed = featureFechada(feature);
     for (const artefato of feature.artifacts) {
       if (artefato.status !== PRESENT) continue;
+      const copy = readLocalCopy(repo, artefato.path);
+      if (copy.kind !== "file") continue;
       files.push(artefato.path);
-      const parsed = parse(readFileSync(path.join(repo, artefato.path), "utf8"));
+      const parsed = parse(copy.content.toString("utf8"));
       findings.push(...check(parsed, artefato.path, { repo, closed }));
     }
   }

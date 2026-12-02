@@ -13,11 +13,23 @@ import { stripFencedBlocks } from "../core/markdown.js";
 
 // Linha inteira, de propósito: `<!-- mgr-plan-format: 1 -->` citado no meio de uma frase
 // é documentação. Só declara o formato quem o põe sozinho numa linha.
-const FORMAT_MARKER = /^[ \t]*<!--\s*mgr-plan-format:\s*(\d+)\s*-->[ \t]*$/m;
+export const FORMAT_MARKER = /^[ \t]*<!--\s*mgr-plan-format:\s*(\d+)\s*-->[ \t]*$/m;
 // `### P0.1 — título livre`. O ID é o que identifica; o resto do cabeçalho é prosa do usuário.
-const TASK_HEADER = /^#{2,4}\s+(P\d+\.\d+)\b/;
+// Measured on 2026-10-01: a previous copy of this form in `scripts/measure-cost.mjs` required `###`
+// AND the em dash; a plan written with `##` gave zero done tasks, so its check could not fail (L2.6).
+// That is why the form accepts `##` to `####` and does not require the em dash.
+export const TASK_HEADER = /^#{2,4}\s+(P\d+\.\d+)\b/;
 // `- **chave:** valor` — só as chaves conhecidas entram; chave desconhecida é ignorada, não é erro.
-const FIELD = /^\s*[-*]\s+\*\*([a-z_]+):\*\*\s*(.*)$/;
+// Exported so the writer of `spec done` (`plan-progress.js`) finds the field lines with this same form.
+export const FIELD = /^\s*[-*]\s+\*\*([a-z_]+):\*\*\s*(.*)$/;
+
+// The progress block (RN-19, DT-1 of task-progress-log): derived from the `status` of each task and
+// written only by the runtime (`spec done`, `spec progress --write`). It is an additive part of format 1,
+// so a plan without it parses exactly as before.
+export const PROGRESS_OPEN = "<!-- >>> mgr-progress >>> -->";
+export const PROGRESS_CLOSE = "<!-- <<< mgr-progress <<< -->";
+const PROGRESS_ITEM = /^\s*-\s+\[( |x)\]\s+(P\d+\.\d+)\s+—\s+(.*)$/;
+const TASK_TITLE = /^#{2,4}\s+P\d+\.\d+\b\s*(?:[—-]\s*)?(.*)$/;
 
 const KNOWN_FIELDS = new Set(["priority", "depends_on", "files", "artifact", "done_when", "helper_skill", "status"]);
 
@@ -51,7 +63,11 @@ function parseList(raw) {
 }
 
 export function parse(rawText) {
-  const text = stripFencedBlocks(rawText);
+  // A CRLF plan is read as LF: the field and title forms end in `$`, and the `\r` before it made them fail to
+  // match, so a CRLF plan read as all `todo` with empty titles; the marker matched already, because its form
+  // has the `m` flag (measured on 2026-12-02 against 6a232a9, P1.19 and gate of task-progress-log). Line
+  // numbers do not change.
+  const text = stripFencedBlocks(rawText.replaceAll("\r\n", "\n"));
   const linhas = text.split("\n");
   const marcador = text.match(FORMAT_MARKER);
   const tasks = [];
@@ -62,6 +78,7 @@ export function parse(rawText) {
     if (cabecalho) {
       atual = {
         id: cabecalho[1],
+        title: (linha.match(TASK_TITLE)?.[1] ?? "").trim(),
         line: indice + 1,
         priority: "",
         dependsOn: [],
@@ -104,5 +121,28 @@ export function parse(rawText) {
   return {
     format: marcador ? { declared: true, version: Number(marcador[1]) } : { declared: false, version: 0 },
     tasks,
+    progress: parseProgress(linhas),
   };
+}
+
+// The borders are matched exactly, as `locateBlock` (`src/install/managed-block.js`) matches them on the
+// write path: `spec validate` and `spec done` must see the same block. A block without its closing line is
+// reported as `closed: false`, and PLAN-7 treats it as divergent.
+export const withoutCr = (line) => line.replace(/\r$/, "");
+
+function parseProgress(lines) {
+  const open = lines.findIndex((line) => withoutCr(line) === PROGRESS_OPEN);
+  if (open === -1) return { present: false, closed: false, line: 0, items: [] };
+  const items = [];
+  let index = open + 1;
+  for (; index < lines.length && withoutCr(lines[index]) !== PROGRESS_CLOSE; index += 1) {
+    const item = PROGRESS_ITEM.exec(lines[index]);
+    if (item) items.push({ id: item[2], done: item[1] === "x", title: item[3].trim(), line: index + 1 });
+  }
+  return { present: true, closed: index < lines.length, line: open + 1, items };
+}
+
+// The progress list as the status says it is: the single source the block is derived from.
+export function progressItems(tasks) {
+  return tasks.map((task) => ({ id: task.id, title: task.title, done: task.status === STATUS_DONE }));
 }

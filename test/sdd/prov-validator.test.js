@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { validateProvenance } from "../../src/sdd/prov-validator.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
@@ -76,3 +77,27 @@ test("o caminho do achado é relativo à raiz — nenhum caminho absoluto da má
   assert.equal(findings[0].file, "specs/demo/01-brief.md");
   assert.ok(!JSON.stringify(findings).includes(repo));
 });
+
+const ADVERSE_LOGS = [
+  ["a directory", (log) => mkdirSync(log)],
+  ["a FIFO", (log) => execFileSync("mkfifo", [log])],
+  ["a link to a file outside the repository", (log) => {
+    const outside = path.join(tempDir("mgr-prov-outside-"), "log.md");
+    writeFileSync(outside, "outside [code:src/a.js:1]\n");
+    symlinkSync(outside, log);
+  }],
+  ["a file without read permission", (log) => {
+    writeFileSync(log, "closed [code:src/a.js:1]\n");
+    chmodSync(log, 0o000);
+  }],
+];
+
+for (const [description, prepare] of ADVERSE_LOGS) {
+  test(`should skip the execution log without throwing nor blocking when it is ${description}`, () => {
+    const repo = feature(diretorioTemporario(), "demo", { "01-brief.md": "here [code:src/a.js:1]\n" });
+    prepare(path.join(repo, "specs", "demo", "05-execution.md"));
+    const { files, findings } = validateProvenance(repo, { slug: "demo" });
+    assert.deepEqual(files, ["specs/demo/01-brief.md"]);
+    assert.deepEqual(findings.map((finding) => [finding.code, finding.file]), [["PROV-2", "specs/demo/01-brief.md"]]);
+  });
+}

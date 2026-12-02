@@ -10,6 +10,8 @@
 //   measureSlice(slug)        — lê artefatos e registro, imprime saída
 //   main(argv)                — entry point, resolve exit code por DT-2
 
+import { NOT_RETURNED as NAO_DEVOLVIDO, parse as parseExecution } from "../src/sdd/execution-parser.js";
+import { TASK_HEADER } from "../src/sdd/plan-parser.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -38,132 +40,34 @@ export function estimateTokens(chars) {
 //
 // "30.717" com ponto NAO e inteiro valido — separador de milhar e ambiguo
 // entre locales, e o parser nao deve adivinhar qual locale o usuario esperava.
-// Marcador de custo nao devolvido pelo harness (task feita no orquestrador). Travessao
-// unicode porque e o que o autor escreve na tabela, e um ASCII `-` seria ambiguo com
-// subtracao ou com linha de separador.
-const NAO_DEVOLVIDO = "\u2014";
-const DETERMINADO_VALIDO = ["forma", "decisao"];
+// The parse itself lives in `src/sdd/execution-parser.js` (single source, Q-7 of task-progress-log):
+// this function keeps its export and its output shape, and turns each problem code into the sentence
+// the script has always printed.
+const PROBLEM_SENTENCES = {
+  "cost-section-missing": () => "Secao '## Custo de comissao' nao encontrada",
+  "column-count": ({ line, count }) => `Linha ${line}: esperadas 8 colunas, obteve ${count}`,
+  "determined-invalid": ({ line, value }) => `Linha ${line}: 'determinado' nao e "forma" nem "decisao": "${value}"`,
+  "tokens-invalid": ({ line, value }) => `Linha ${line}: 'tokens' nao e inteiro valido: "${value}"`,
+  "calls-invalid": ({ line, value }) => `Linha ${line}: 'chamadas' nao e inteiro valido: "${value}"`,
+  "lines-invalid": ({ line, value }) => `Linha ${line}: 'linhas' nao e inteiro nem travessao: "${value}"`,
+  "cost-table-empty": () => "Tabela sob '## Custo de comissao' nao tem nenhuma linha de dado",
+};
 
 export function parseCostTable(texto) {
-  const linhas = [];
-  const problemas = [];
-
-  // Busca pela secao — aceita com acento ou sem.
-  const regexSecao = /^##\s+Custo de comiss[ãa]o\s*$/m;
-  const matchSecao = texto.match(regexSecao);
-
-  if (!matchSecao) {
-    problemas.push("Secao '## Custo de comissao' nao encontrada");
-    return { linhas, problemas };
-  }
-
-  // Encontra o indice onde a secao comeca.
-  const indiceSecao = texto.substring(0, matchSecao.index).split("\n").length - 1;
-
-  // Processa as linhas apos a secao.
-  const linhasTexto = texto.split("\n");
-  let candidatas = 0;
-  let processandoTabela = false;
-
-  for (let i = indiceSecao + 1; i < linhasTexto.length; i++) {
-    const linha = linhasTexto[i];
-
-    // Primeira linha que comeca com | marca o inicio da tabela.
-    if (!processandoTabela && linha.trim().startsWith("|")) {
-      processandoTabela = true;
-      continue;
-    }
-
-    // Linha de separador (exemplo: |---|---|---|---|---|---|).
-    if (processandoTabela && linha.trim().match(/^\|(\s*-+\s*\|)+\s*$/)) {
-      continue;
-    }
-
-    // Para na primeira linha que nao e tabela apos encontrar dados.
-    if (processandoTabela && !linha.trim().startsWith("|")) {
-      break;
-    }
-
-    // Processa linhas de dado da tabela.
-    if (processandoTabela && linha.trim().startsWith("|")) {
-      candidatas += 1;
-      const colunas = linha.split("|").map((col) => col.trim()).filter((col) => col);
-
-      // Valida numero de colunas.
-      if (colunas.length !== 8) {
-        problemas.push(`Linha ${i + 1}: esperadas 8 colunas, obteve ${colunas.length}`);
-        continue;
-      }
-
-      // Extrai os campos.
-      const [task, agente, modelo, esforco, tokensStr, chamadasStr, determinadoStr, linhasStr] = colunas;
-
-      // Valida determinado — deve ser "forma" ou "decisao".
-      if (!DETERMINADO_VALIDO.includes(determinadoStr)) {
-        problemas.push(`Linha ${i + 1}: 'determinado' nao e "forma" nem "decisao": "${determinadoStr}"`);
-        continue;
-      }
-
-      // Task feita no proprio orquestrador nao tem numero devolvido: o harness so reporta
-      // custo de COMISSAO. Medido na propria fatia: as tasks P1.3 e P2.1 foram escritas no
-      // orquestrador, e nao existe fonte para o custo delas — ele cai na primeira das tres
-      // parcelas que a saida declara nao medir. `NAO_DEVOLVIDO` e a declaracao disso: a
-      // linha CONTA como presente (a task nao e lacuna de registro), e fica FORA do total,
-      // com a exclusao declarada. Zero seria afirmar que foi de graca.
-      if (tokensStr === NAO_DEVOLVIDO && chamadasStr === NAO_DEVOLVIDO) {
-        linhas.push({
-          task,
-          agente,
-          modelo,
-          esforco,
-          tokens: NAO_DEVOLVIDO,
-          chamadas: NAO_DEVOLVIDO,
-          determinado: determinadoStr,
-          linhasEntregues: linhasStr === NAO_DEVOLVIDO ? NAO_DEVOLVIDO : Number(linhasStr),
-        });
-        continue;
-      }
-
-      // Valida tokens como inteiro.
-      if (!tokensStr || !/^\d+$/.test(tokensStr)) {
-        problemas.push(`Linha ${i + 1}: 'tokens' nao e inteiro valido: "${tokensStr}"`);
-        continue;
-      }
-
-      // Valida chamadas como inteiro.
-      if (!chamadasStr || !/^\d+$/.test(chamadasStr)) {
-        problemas.push(`Linha ${i + 1}: 'chamadas' nao e inteiro valido: "${chamadasStr}"`);
-        continue;
-      }
-
-      // Valida linhas — aceita inteiro ou NAO_DEVOLVIDO.
-      if (linhasStr !== NAO_DEVOLVIDO && !/^\d+$/.test(linhasStr)) {
-        problemas.push(`Linha ${i + 1}: 'linhas' nao e inteiro nem travessao: "${linhasStr}"`);
-        continue;
-      }
-
-      linhas.push({
-        task,
-        agente,
-        modelo,
-        esforco,
-        tokens: Number(tokensStr),
-        chamadas: Number(chamadasStr),
-        determinado: determinadoStr,
-        linhasEntregues: linhasStr === NAO_DEVOLVIDO ? NAO_DEVOLVIDO : Number(linhasStr),
-      });
-    }
-  }
-
-  // Tabela VAZIA e achado. Tabela com linha RECUSADA nao e: a recusa ja foi relatada
-  // com o numero da linha, e repetir a consequencia ao lado da causa daria dois achados
-  // para um defeito. Medido na P1.2: o caso de coluna faltando devolvia 2 problemas, e o
-  // teste esperava 1. Nomear a causa, nunca a consequencia.
-  if (processandoTabela && candidatas === 0) {
-    problemas.push("Tabela sob '## Custo de comissao' nao tem nenhuma linha de dado");
-  }
-
-  return { linhas, problemas };
+  const { costRows, problems } = parseExecution(texto);
+  return {
+    linhas: costRows.map((row) => ({
+      task: row.task,
+      agente: row.agent,
+      modelo: row.model,
+      esforco: row.effort,
+      tokens: row.tokens,
+      chamadas: row.calls,
+      determinado: row.determined,
+      linhasEntregues: row.delivered,
+    })),
+    problemas: problems.map((problem) => PROBLEM_SENTENCES[problem.code](problem)),
+  };
 }
 
 // Recebe lista de artefatos com nome e tamanho em caracteres, devolve
@@ -305,15 +209,8 @@ function readExecutionRecord(sliceDir) {
 // Le o arquivo 04-plan.md e extrai tasks que estao com status: done.
 // Devolve lista de IDs de task (ex: ["P0.1", "P0.2"]).
 //
-// A FORMA do cabecalho e a mesma que `src/sdd/plan-parser.js:18` aceita: `#{2,4}` seguido do id,
-// SEM exigir travessao. Isto e uma SEGUNDA COPIA dessa forma, e e defeito conhecido desta casa
-// — fonte unica exigiria exportar `TASK_HEADER` de `src/sdd/plan-parser.js`, e o `CA-8` desta fatia
-// proibe tocar `src/`. Fica nomeado como fatia propria, nao como desenho aceitavel.
-//
-// Medido em 2026-10-01: a versao anterior exigia `###` E travessao. O plano desta fatia usa
-// `##`, logo `readDoneTasks` devolvia ZERO task e a conferencia do `DT-7` **nao podia falhar**
-// — ausencia de achado nao era conformidade. `L2.6`: instrumento que nao falha nao mede nada.
-const TASK_HEADER = /^#{2,4}\s+(P\d+\.\d+)\b/;
+// The task header form comes from `src/sdd/plan-parser.js` (`TASK_HEADER`), the single source: the
+// copy that lived here was removed by task-progress-log (E-A3).
 
 function readDoneTasks(sliceDir) {
   const planPath = join(sliceDir, "04-plan.md");

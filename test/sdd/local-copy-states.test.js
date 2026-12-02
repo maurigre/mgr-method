@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Buffer } from "node:buffer";
-import { lerCopiaLocal } from "../../src/sdd/review-run.js";
+import { readLocalCopy as lerCopiaLocal } from "../../src/sdd/local-copy.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
 
 const STATES = [

@@ -140,3 +140,22 @@ test("should declare the format from a marker with tabs inside it, on one line",
   assert.equal(result.declared, true);
 });
 
+test("should not open a task block from a header with a hyphen in place of the em dash", () => {
+  const { blocks } = parse("<!-- mgr-execution-format: 1 -->\n## P0.1 - Hyphen title\n- **review:** independent\n");
+  assert.deepEqual(blocks, []);
+});
+
+test("should end the task block at a level-2 heading separated by a tab", () => {
+  const { blocks } = parse("## P0.1 — First task\n- **files:** a.js\n##\tNotes\n- **review:** independent\n");
+  assert.deepEqual(blocks.map((block) => block.fields), [{ files: "a.js" }]);
+});
+
+test("should end the task block at a bare level-2 heading", () => {
+  const { blocks } = parse("## P0.1 — First task\n##\n- **review:** independent\n");
+  assert.deepEqual(blocks[0].fields, {});
+});
+
+test("should keep the task block open across a level-3 heading", () => {
+  const { blocks } = parse("## P0.1 — First task\n### Notes\n- **review:** independent\n");
+  assert.deepEqual(blocks[0].fields, { review: "independent" });
+});

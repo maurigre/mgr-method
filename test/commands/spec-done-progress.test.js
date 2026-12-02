@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { specDone, specProgress, specValidate } from "../../src/commands/spec.js";
 import { getMessages } from "../../src/core/messages.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
+import { UNREADABLE_STATES } from "../../src/sdd/execution-rules.js";
 
 const messages = getMessages("en");
 const PLAN_PATH = "specs/x/04-plan.md";
@@ -44,7 +46,7 @@ const repoWith = (prepare = () => {}) => {
   return root;
 };
 
-const run = (command, root, positional, flags = {}, onOut = () => {}) => {
+const run = (command, root, positional, flags = {}, onOut = () => {}, languageMessages = messages) => {
   const out = [];
   const err = [];
   const io = {
@@ -55,7 +57,7 @@ const run = (command, root, positional, flags = {}, onOut = () => {}) => {
     err: (line) => err.push(line),
     style: { dim: (text) => text },
   };
-  const exitCode = command({ root, cwd: root, flags, positional, io, M: messages });
+  const exitCode = command({ root, cwd: root, flags, positional, io, M: languageMessages });
   return { exitCode, out, err };
 };
 
@@ -317,5 +319,48 @@ test("should answer a refused write with the JSON of the contract and refuse a f
     assert.equal(planText(root), PLAN);
   } finally {
     chmodSync(path.join(root, "specs", "x"), 0o700);
+  }
+});
+
+const NOT_UTF8 = Buffer.concat([Buffer.from(PLAN), Buffer.from("caf"), Buffer.from([0xe9, 0x0a])]);
+const planBytes = (root) => readFileSync(path.join(root, PLAN_PATH));
+
+test("should refuse plan-not-utf8 with exit 1 and no write, in both commands and both languages", () => {
+  const root = repoWith((dir) => writeFileSync(path.join(dir, PLAN_PATH), NOT_UTF8));
+  for (const languageMessages of [messages, getMessages("pt-BR")]) {
+    const cases = [
+      [specDone, ["x", "P0.1"], {}, languageMessages.specDoneRefused("x", "P0.1")],
+      [specProgress, ["x"], { write: true }, languageMessages.specProgressRefused("x")],
+    ];
+    for (const [command, positional, flags, header] of cases) {
+      const { exitCode, out, err } = run(command, root, positional, flags, () => {}, languageMessages);
+      assert.equal(exitCode, 1);
+      assert.deepEqual(out, []);
+      assert.deepEqual(err, [languageMessages.errorPrefix(header), languageMessages.specDonePlanNotUtf8(PLAN_PATH)]);
+    }
+  }
+  assert.deepEqual(planBytes(root), NOT_UTF8);
+});
+
+test("should answer plan-not-utf8 as a JSON refusal of spec done", () => {
+  const root = repoWith((dir) => writeFileSync(path.join(dir, PLAN_PATH), NOT_UTF8));
+  const { exitCode, out } = run(specDone, root, ["x", "P0.1"], { json: true });
+  assert.equal(exitCode, 1);
+  assert.deepEqual(JSON.parse(out.join("\n")), {
+    schemaVersion: 1, outcome: "refused", task: "P0.1", reasons: [{ code: "plan-not-utf8", file: PLAN_PATH }],
+  });
+  assert.deepEqual(planBytes(root), NOT_UTF8);
+});
+
+const COST_PROBLEMS = ["missing", "column-count", "determined-invalid", "tokens-invalid", "calls-invalid", "lines-invalid"];
+
+test("should have a distinct sentence for each unreadable log state and each cost row problem in both languages", () => {
+  for (const languageMessages of [messages, getMessages("pt-BR")]) {
+    const sentences = [
+      ...UNREADABLE_STATES.flatMap((state) => [languageMessages.specDoneExecutionUnreadable(LOG_PATH, state), languageMessages.artifactExec0Message(LOG_PATH, state)]),
+      ...COST_PROBLEMS.map((problem) => languageMessages.artifactExec3Message("P0.1", problem)),
+    ];
+    for (const sentence of sentences) assert.equal(typeof sentence, "string");
+    assert.equal(new Set(sentences).size, sentences.length);
   }
 });

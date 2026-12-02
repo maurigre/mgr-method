@@ -5,12 +5,13 @@
 // The `status` of each task is the single source; the progress block is derived from it and is never
 // edited by itself. Both edits are made on the lines of the text as they are: everything outside the
 // status line and the block stays byte for byte.
+import { Buffer } from "node:buffer";
 import { closeSync, fchmodSync, lstatSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { UsageError } from "../core/errors.js";
 import { stripFencedBlocks } from "../core/markdown.js";
 import { locateBlock } from "../install/managed-block.js";
-import { FIELD, FORMAT_MARKER, PLAN_FILE, PROGRESS_CLOSE, PROGRESS_OPEN, STATUS_DONE, parse, progressItems, withoutCr } from "./plan-parser.js";
+import { FIELD, FORMAT_MARKER, PLAN_FILE, PROGRESS_CLOSE, PROGRESS_OPEN, STATUS_DONE, insideProgress, parse, progressItems, withoutCr } from "./plan-parser.js";
 import { ACCESS_DENIED, ancestorsOf, lookupUnlessChanged, readLocalCopy, sameAncestors } from "./local-copy.js";
 import { SPECS_DIR, slugs } from "./artifacts.js";
 import { EXECUTION_FILE, readLog } from "./execution-validator.js";
@@ -29,6 +30,7 @@ export const REASONS = Object.freeze({
   planChanged: "plan-changed",
   writeFailed: "write-failed",
   blockUnclosed: "progress-block-unclosed",
+  planNotUtf8: "plan-not-utf8",
 });
 
 const TITLE = /^#\s/;
@@ -61,12 +63,13 @@ function taskRange(parsed, taskId, lineCount) {
 
 // The status line becomes `done`, or a status line is added after the last field of the task. The last
 // status line is the one replaced, because it is the one the parser keeps. The lines are searched with the
-// fenced blocks blanked, as the parser searches them.
+// fenced blocks blanked and the progress block skipped, as the parser searches them.
 function markStatus(lines, visible, parsed, taskId, cr) {
   const { start, end } = taskRange(parsed, taskId, lines.length);
   let lastField = start;
   let statusLine = -1;
   for (let index = start + 1; index < end; index += 1) {
+    if (insideProgress(parsed.progress, index)) continue;
     const field = withoutCr(visible[index]).match(FIELD);
     if (!field) continue;
     lastField = index;
@@ -152,8 +155,8 @@ const refused = (reasons) => ({ outcome: "refused", reasons });
 
 // A block opened and never closed: writing over it would duplicate the border. It is a refusal, never an
 // exception, so `--json` answers it as any other (R1-P6 of the external review). The question goes to the
-// writer's own `locateBlock`, over the same lines `rewrite` gives it: the parser normalizes CRLF first, so a
-// border ending in `\r\r\n` is closed for it and open for the writer, and only the writer's answer is safe.
+// writer's own `locateBlock`, over the same lines `rewrite` gives it; the parser finds the borders with the
+// same `findBorders` (R2-S1), so both read a border ending in `\r\r\n` as no border.
 const BORDERS = [PROGRESS_OPEN, PROGRESS_CLOSE];
 function unclosedReasons(text, file) {
   try {
@@ -213,6 +216,13 @@ function readPlan(repo, slug) {
   return { file, ancestors: ancestors.ids, original: copy.content, text, parsed: parse(text) };
 }
 
+// Both commands write the plan from its text, so bytes that are not UTF-8 would come back as `EF BF BD`
+// outside the edited lines (R2-P5 of the external review; CA-7). Such a plan is refused alone, before any
+// check of its content, in both commands, with the file untouched; listing it without writing is not refused.
+function encodingRefusals(plan) {
+  return Buffer.from(plan.text, "utf8").equals(plan.original) ? [] : [{ code: REASONS.planNotUtf8, file: plan.file }];
+}
+
 // The `EXEC-*` of the target task, with it treated as `done` (DT-3), from the same reading the validator does.
 function executionFacts(repo, slug, parsed, taskId) {
   const file = path.posix.join(SPECS_DIR, slug, EXECUTION_FILE);
@@ -225,6 +235,8 @@ function executionFacts(repo, slug, parsed, taskId) {
 export function planDone(repo, slug, taskId) {
   const plan = readPlan(repo, slug);
   if (plan.refused) return { outcome: "refused", task: taskId, reasons: plan.refused };
+  const encoding = encodingRefusals(plan);
+  if (encoding.length) return { outcome: "refused", task: taskId, reasons: encoding };
   const execution = executionFacts(repo, slug, plan.parsed, taskId);
   const decision = decideDone({ taskId, text: plan.text, parsed: plan.parsed, execution, file: plan.file });
   if (decision.outcome !== "marked") return { ...decision, task: taskId, file: plan.file };
@@ -238,6 +250,8 @@ export function planProgress(repo, slug, { write = false } = {}) {
   const items = progressItems(plan.parsed.tasks);
   const result = { outcome: "listed", reasons: [], file: plan.file, items };
   if (!write) return result;
+  const encoding = encodingRefusals(plan);
+  if (encoding.length) return { outcome: "refused", reasons: encoding };
   const unclosed = unclosedReasons(plan.text, plan.file);
   if (unclosed.length) return { outcome: "refused", reasons: unclosed };
   const text = regenerateProgress(plan.text, plan.parsed, { file: plan.file });

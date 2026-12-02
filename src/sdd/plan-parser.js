@@ -10,6 +10,7 @@
 // lado de campos em português, e nenhum deles tem `done_when`.
 
 import { stripFencedBlocks } from "../core/markdown.js";
+import { findBorders } from "../install/managed-block.js";
 
 // Whole line, on purpose: `<!-- mgr-plan-format: 1 -->` quoted in the middle of a sentence is
 // documentation. Only a marker alone on one line declares the format, and on one line only: the inner
@@ -72,11 +73,16 @@ export function parse(rawText) {
   // numbers do not change.
   const text = stripFencedBlocks(rawText.replaceAll("\r\n", "\n"));
   const linhas = text.split("\n");
+  // The borders are found on the lines the writer reads (`rewrite` in `plan-progress.js`): the raw text with
+  // the fenced blocks blanked. Replacing `\r\n` with `\n` keeps the line count, and `stripFencedBlocks` finds
+  // a fence with or without its `\r`, so the indices are the same in both.
+  const progress = parseProgress(linhas, findBorders(stripFencedBlocks(rawText).split("\n"), PROGRESS_OPEN, PROGRESS_CLOSE));
   const marcador = text.match(FORMAT_MARKER);
   const tasks = [];
   let atual = null;
 
   for (const [indice, linha] of linhas.entries()) {
+    if (insideProgress(progress, indice)) continue;
     const cabecalho = linha.match(TASK_HEADER);
     if (cabecalho) {
       atual = {
@@ -124,26 +130,31 @@ export function parse(rawText) {
   return {
     format: marcador ? { declared: true, version: Number(marcador[1]) } : { declared: false, version: 0 },
     tasks,
-    progress: parseProgress(linhas),
+    progress,
   };
 }
 
-// The borders are matched exactly, as `locateBlock` (`src/install/managed-block.js`) matches them on the
-// write path: `spec validate` and `spec done` must see the same block. A block without its closing line is
-// reported as `closed: false`, and PLAN-7 treats it as divergent.
 export const withoutCr = (line) => line.replace(/\r$/, "");
 
-function parseProgress(lines) {
-  const open = lines.findIndex((line) => withoutCr(line) === PROGRESS_OPEN);
-  if (open === -1) return { present: false, closed: false, line: 0, items: [] };
+// The borders come from `findBorders` (`src/install/managed-block.js`), the same match `locateBlock` makes
+// on the write path: `spec validate` and `spec done` must see the same block. A block without its closing
+// line is reported as `closed: false`, its items running to the end, and PLAN-7 treats it as divergent.
+function parseProgress(lines, { start, end }) {
+  if (start === -1) return { present: false, closed: false, line: 0, closingLine: 0, items: [] };
+  const last = end === -1 ? lines.length : end;
   const items = [];
-  let index = open + 1;
-  for (; index < lines.length && withoutCr(lines[index]) !== PROGRESS_CLOSE; index += 1) {
+  for (let index = start + 1; index < last; index += 1) {
     const item = PROGRESS_ITEM.exec(lines[index]);
     if (item) items.push({ id: item[2], done: item[1] === "x", title: item[3].trim(), line: index + 1 });
   }
-  return { present: true, closed: index < lines.length, line: open + 1, items };
+  return { present: true, closed: end !== -1, line: start + 1, closingLine: end + 1, items };
 }
+
+// Whether the 0-based line `index` is in the closed progress block, borders included. Those lines are the
+// runtime's, so they never open a task nor give a field: a task header inside the block became a task, and
+// regenerating the block from it kept a task the plan does not have (R2-P4 of the external review). The
+// writer of `spec done` skips them by this same test.
+export const insideProgress = (progress, index) => progress.closed && index >= progress.line - 1 && index <= progress.closingLine - 1;
 
 // The progress list as the status says it is: the single source the block is derived from.
 export function progressItems(tasks) {

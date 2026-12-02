@@ -14,7 +14,12 @@ import { FIELD } from "./plan-parser.js";
 // One line only, as the plan marker: `\s` would match a line break and declare a marker spread over
 // several lines (R1-P4 of the external review of task-progress-log).
 const FORMAT_MARKER = /^[ \t]*<!--[ \t]*mgr-execution-format:[ \t]*(\d+)[ \t]*-->[ \t]*$/m;
-const TASK_BLOCK = /^##\s+(P\d+\.\d+)\s+[—-]\s+(.*)$/;
+// The em dash only, as the spec declares the block (`## <taskId> — <title>`): a hyphen let a header out of the
+// form satisfy `EXEC-1` (R2-P1 of the external review). No log on disk used a hyphen when this changed.
+const TASK_BLOCK = /^##\s+(P\d+\.\d+)\s+—\s+(.*)$/;
+// Any level-2 heading ends the block of a task: Markdown separates the `##` from its text by a space or a
+// tab, and a heading with a tab let the fields of another section count for the task before it (R2-P2).
+const LEVEL_2_HEADING = /^##(?:[ \t]|$)/;
 const COST_SECTION = /^##\s+Custo de comiss[ãa]o\s*$/;
 const COST_ROW = /^\|\s*(P\d+\.\d+(?:\s+a\s+P\d+\.\d+)?)\s*\|/;
 const TABLE_ROW = /^\s*\|/;
@@ -34,7 +39,7 @@ function parseBlocks(lines) {
       blocks.push(current);
       return;
     }
-    if (line.startsWith("## ")) {
+    if (LEVEL_2_HEADING.test(line)) {
       current = null;
       return;
     }

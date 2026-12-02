@@ -185,23 +185,31 @@ test("should read only the log of the given slug when several features have one"
   assert.deepEqual(validateExecution(repo, { slug: "y" }).files, ["specs/y/05-execution.md"]);
 });
 
-test("should read as ancestor-swapped, not absent, a log whose feature folder was swapped during the read", () => {
-  const repo = repoWith(() => {});
-  const swapThenRead = (root, file) => {
-    renameSync(path.join(root, "specs", "x"), path.join(root, "specs", "x-old"));
+const FOLDER_SWAPS = [
+  ["removed", () => {}],
+  ["swapped for an empty folder", (root) => mkdirSync(path.join(root, "specs", "x"))],
+  ["swapped for a folder holding a regular log", (root) => {
     mkdirSync(path.join(root, "specs", "x"));
-    return readLocalCopy(root, file);
-  };
-  assert.deepEqual(readLog(repo, LOG, swapThenRead), { state: "ancestor-swapped" });
-});
+    writeFileSync(path.join(root, LOG), MARKED_LOG_WITHOUT_BLOCKS);
+  }],
+  ["swapped for a folder where the log is a directory", (root) => mkdirSync(path.join(root, LOG), { recursive: true })],
+];
 
-test("should read as ancestor-swapped, not absent, a log whose feature folder was removed during the read", () => {
-  const repo = repoWith(() => {});
-  const removeThenRead = (root, file) => {
-    renameSync(path.join(root, "specs", "x"), path.join(root, "specs", "x-old"));
-    return readLocalCopy(root, file);
-  };
-  assert.deepEqual(readLog(repo, LOG, removeThenRead), { state: "ancestor-swapped" });
+for (const [name, replace] of FOLDER_SWAPS) {
+  test(`should read as ancestor-swapped a log whose feature folder was ${name} before the read`, () => {
+    const repo = repoWith(() => {});
+    const swapThenRead = (root, file) => {
+      renameSync(path.join(root, "specs", "x"), path.join(root, "specs", "x-old"));
+      replace(root);
+      return readLocalCopy(root, file);
+    };
+    assert.deepEqual(readLog(repo, LOG, swapThenRead), { state: "ancestor-swapped" });
+  });
+}
+
+test("should read as regular a log whose folders were not swapped", () => {
+  const repo = repoWith((root) => writeFileSync(path.join(root, LOG), MARKED_LOG_WITHOUT_BLOCKS));
+  assert.deepEqual(readLog(repo, LOG), { state: "regular", text: MARKED_LOG_WITHOUT_BLOCKS });
 });
 
 test("should read as absent a log that does not exist when no folder was swapped", () => {

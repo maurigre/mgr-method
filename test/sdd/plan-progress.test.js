@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { REASONS, decideDone, markDone, renderProgress } from "../../src/sdd/plan-progress.js";
+import { REASONS, decideDone, markDone, regenerateProgress, renderProgress } from "../../src/sdd/plan-progress.js";
+import { check } from "../../src/sdd/plan-rules.js";
 import { parse, progressItems } from "../../src/sdd/plan-parser.js";
 import { getMessages } from "../../src/core/messages.js";
 
@@ -114,10 +115,10 @@ test("should refuse a plan whose block has no closing line, together with the ot
   });
 });
 
-test("should refuse a closing border the writer does not see as one, though the parser does", () => {
+test("should refuse a closing border in a second carriage return, which neither the parser nor the writer sees as one", () => {
   const closing = `${CLOSE}\r\r\n`;
   const text = PLAN.replace("Intro.\n", `${OPEN}\n- [ ] P0.1 — First\n- [ ] P0.2 — Second\n${closing}`);
-  assert.equal(parse(text).progress.closed, true);
+  assert.equal(parse(text).progress.closed, false);
   assert.deepEqual(decide(text, "P0.1").reasons, [{ code: "progress-block-unclosed", file: "04-plan.md" }]);
 });
 
@@ -179,6 +180,7 @@ const REASON_KEYS = {
   "plan-changed": ["specDonePlanChanged", ["specs/x/04-plan.md"]],
   "write-failed": ["specDoneWriteFailed", ["specs/x/04-plan.md", "EACCES"]],
   "progress-block-unclosed": ["managedBlockNoClosingLine", ["specs/x/04-plan.md"]],
+  "plan-not-utf8": ["specDonePlanNotUtf8", ["specs/x/04-plan.md"]],
 };
 
 test("should have one message key for every refusal code, and no key for a code that does not exist", () => {
@@ -250,3 +252,18 @@ for (const key of ["specDoneNeedsArgs", "specProgressNeedsSlug"]) {
     for (const text of [english, portuguese]) assert.ok(text.startsWith(command), text);
   });
 }
+
+test("should drop a task header written inside the block when the block is regenerated, leaving no PLAN-7", () => {
+  const text = PLAN.replace("Intro.\n", `${OPEN}\n### P0.9 — Ghost\n- [ ] P0.1 — First\n- [ ] P0.2 — Second\n${CLOSE}\n`);
+  const regenerated = regenerateProgress(text, parse(text));
+  assert.deepEqual(parse(text).tasks.map((task) => task.id), ["P0.1", "P0.2"]);
+  assert.equal(regenerated.includes("P0.9"), false);
+  assert.deepEqual(check(parse(regenerated), "04-plan.md").filter((finding) => finding.code === "PLAN-7"), []);
+});
+
+test("should add the status line of a task outside the block when a status field is written inside it", () => {
+  const text = PLAN.replace("- **depends_on:** [P0.1]\n", `- **depends_on:** [P0.1]\n${OPEN}\n- **status:** done\n- [ ] P0.1 — First\n${CLOSE}\n`);
+  const marked = parse(markedPlan(text, "P0.2"));
+  assert.equal(marked.tasks.find((task) => task.id === "P0.2").status, "done");
+  assert.deepEqual(parse(text).tasks.find((task) => task.id === "P0.2").dependsOn, ["P0.1"]);
+});

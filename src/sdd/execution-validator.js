@@ -8,9 +8,10 @@
 // directory filter of the second skips a feature folder that is a link. Both would hide as "absent"
 // states that `EXEC-0` must name.
 //
-// A log read as absent is checked against the ancestors seen before the read, by identity: one swapped
-// in between is `ancestor-swapped`, never "no log" (R1-P2 of the external review). Declared limit, as in
-// `local-copy.js`: an ancestor swapped and swapped back between the checks is not detected.
+// Every read of the log, whatever it found, is checked against the ancestors seen before the read, by
+// identity: one swapped in between is `ancestor-swapped`, never "no log" (R1-P2 of the external review) nor
+// the log of the folder put in its place (R2-P3). Declared limit, as in `local-copy.js`: an ancestor swapped
+// and swapped back between the checks is not detected.
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { ARCHIVE_DIR, SPECS_DIR } from "./artifacts.js";
@@ -46,8 +47,8 @@ export function readLog(repo, relativePath, read = readLocalCopy) {
   const ancestors = ancestorsOf(repo, relativePath);
   if (ancestors.state !== "clear") return { state: ANCESTOR_STATES[ancestors.state] };
   const copy = read(repo, relativePath);
+  if (!sameAncestors(ancestors, repo, relativePath)) return { state: "ancestor-swapped" };
   if (copy.kind === "file") return { state: "regular", text: copy.content.toString("utf8") };
-  if (copy.kind === "absent" && !sameAncestors(ancestors, repo, relativePath)) return { state: "ancestor-swapped" };
   return { state: COPY_STATES[copy.kind] };
 }
 

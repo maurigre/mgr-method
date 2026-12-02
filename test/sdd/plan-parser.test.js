@@ -141,3 +141,34 @@ test("should match a task header that still ends in a carriage return, as the co
 test("should declare the format from a marker with tabs inside it, on one line", () => {
   assert.deepEqual(parse(novo.replace("<!-- mgr-plan-format: 1 -->", "<!--\tmgr-plan-format:\t1\t-->")).format, { declared: true, version: 1 });
 });
+
+const CRLF_PLAN_WITH_BLOCK = [
+  "<!-- mgr-plan-format: 1 -->",
+  "# Plan",
+  "<!-- >>> mgr-progress >>> -->",
+  "- [ ] P0.1 — a",
+  "<!-- <<< mgr-progress <<< -->",
+  "### P0.1 — a",
+  "",
+].join("\r\n");
+
+test("should read a closed progress block in a CRLF plan", () => {
+  const { progress } = parse(CRLF_PLAN_WITH_BLOCK);
+  assert.equal(progress.closed, true);
+  assert.deepEqual(progress.items.map((item) => item.id), ["P0.1"]);
+});
+
+test("should read as unclosed a block whose closing border ends in a second carriage return, as the writer does", () => {
+  const { progress } = parse(CRLF_PLAN_WITH_BLOCK.replace("mgr-progress <<< -->\r\n", "mgr-progress <<< -->\r\r\n"));
+  assert.deepEqual([progress.present, progress.closed], [true, false]);
+});
+
+test("should not see a block whose opening border ends in a second carriage return", () => {
+  const { progress } = parse(CRLF_PLAN_WITH_BLOCK.replace("mgr-progress >>> -->\r\n", "mgr-progress >>> -->\r\r\n"));
+  assert.equal(progress.present, false);
+});
+
+test("should read as unclosed a block whose only closing border comes before its opening", () => {
+  const { progress } = parse("# Plan\n<!-- <<< mgr-progress <<< -->\n<!-- >>> mgr-progress >>> -->\n- [ ] P0.1 — a\n");
+  assert.deepEqual([progress.present, progress.closed], [true, false]);
+});

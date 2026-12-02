@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { chmodSync, closeSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { applyDone, applyProgress, markDone, planDone, planProgress, regenerateProgress } from "../../src/sdd/plan-progress.js";
@@ -280,4 +281,30 @@ test("should answer write-failed, keep the plan and leave no temporary file when
   assert.deepEqual(result.reasons, [{ code: "write-failed", file: PLAN_PATH, error: "EIO" }]);
   assert.equal(planBytes(repo).toString("utf8"), PLAN);
   assert.deepEqual(readdirSync(path.join(repo, "specs", "x")), ["04-plan.md"]);
+});
+
+const NOT_UTF8 = Buffer.concat([Buffer.from(PLAN), Buffer.from("caf"), Buffer.from([0xe9, 0x0a])]);
+const repoWithNotUtf8 = () => repoWith((root) => writeFileSync(path.join(root, PLAN_PATH), NOT_UTF8));
+
+test("should refuse plan-not-utf8 in spec done and keep every byte of the plan", () => {
+  const repo = repoWithNotUtf8();
+  assert.deepEqual(planDone(repo, "x", "P0.1"), { outcome: "refused", task: "P0.1", reasons: [{ code: "plan-not-utf8", file: PLAN_PATH }] });
+  assert.deepEqual(planBytes(repo), NOT_UTF8);
+});
+
+test("should refuse plan-not-utf8 in spec progress with write and keep every byte of the plan", () => {
+  const repo = repoWithNotUtf8();
+  assert.deepEqual(planProgress(repo, "x", { write: true }), { outcome: "refused", reasons: [{ code: "plan-not-utf8", file: PLAN_PATH }] });
+  assert.deepEqual(planBytes(repo), NOT_UTF8);
+});
+
+test("should refuse plan-not-utf8 alone in spec progress with write, before the unclosed block", () => {
+  const repo = repoWith((root) => writeFileSync(path.join(root, PLAN_PATH), Buffer.concat([Buffer.from("<!-- >>> mgr-progress >>> -->\n"), NOT_UTF8])));
+  assert.deepEqual(planProgress(repo, "x", { write: true }).reasons, [{ code: "plan-not-utf8", file: PLAN_PATH }]);
+});
+
+test("should list a plan that is not UTF-8 without writing it", () => {
+  const repo = repoWithNotUtf8();
+  assert.equal(planProgress(repo, "x").outcome, "listed");
+  assert.deepEqual(planBytes(repo), NOT_UTF8);
 });

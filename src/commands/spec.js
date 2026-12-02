@@ -338,6 +338,7 @@ const PROGRESS_REASON_LINE = {
   [PROGRESS_REASONS.planChanged]: (M, reason) => M.specDonePlanChanged(reason.file),
   [PROGRESS_REASONS.writeFailed]: (M, reason) => M.specDoneWriteFailed(reason.file, reason.error),
   [PROGRESS_REASONS.blockUnclosed]: (M, reason) => M.managedBlockNoClosingLine(reason.file),
+  [PROGRESS_REASONS.planNotUtf8]: (M, reason) => M.specDonePlanNotUtf8(reason.file),
 };
 
 function printRefusal(io, M, header, reasons, slug) {

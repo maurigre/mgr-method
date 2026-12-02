@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse, STATUS_VALUES, STATUS_DONE } from "../../src/sdd/plan-parser.js";
+import { parse, STATUS_VALUES, STATUS_DONE, TASK_HEADER } from "../../src/sdd/plan-parser.js";
 import { pastasDasFatias } from "../helpers/fonte-presente.js";
 
 const RAIZ = fileURLToPath(new URL("../..", import.meta.url));
@@ -120,4 +120,24 @@ test("os planos reais continuam sem estado declarado — a chave é nova", () =>
     return tasks.every((task) => task.status === "todo");
   });
   assert.ok(semEstado, "nenhuma fixture usa `status`, então o parse delas não pode ter mudado");
+});
+
+test("should not declare the format from a marker spread over several lines", () => {
+  for (const marker of ["<!--\nmgr-plan-format: 1 -->", "<!-- mgr-plan-format:\n1 -->", "<!-- mgr-plan-format: 1\n-->"]) {
+    assert.deepEqual(parse(novo.replace("<!-- mgr-plan-format: 1 -->", marker)).format, { declared: false, version: 0 });
+  }
+});
+
+test("should read the title from the task header with or without the dash, and empty when there is none", () => {
+  const plan = "<!-- mgr-plan-format: 1 -->\n## P0.1 — a\n#### P0.2 - b\r\n### P0.3\n### P0.4 c\n";
+  assert.deepEqual(parse(plan).tasks.map((task) => [task.id, task.title]), [["P0.1", "a"], ["P0.2", "b"], ["P0.3", ""], ["P0.4", "c"]]);
+});
+
+test("should match a task header that still ends in a carriage return, as the cost script reads it", () => {
+  assert.deepEqual([..."### P0.1 — a\r".match(TASK_HEADER).slice(1)], ["P0.1", "a"]);
+  assert.equal("### P0.2\r".match(TASK_HEADER)[1], "P0.2");
+});
+
+test("should declare the format from a marker with tabs inside it, on one line", () => {
+  assert.deepEqual(parse(novo.replace("<!-- mgr-plan-format: 1 -->", "<!--\tmgr-plan-format:\t1\t-->")).format, { declared: true, version: 1 });
 });

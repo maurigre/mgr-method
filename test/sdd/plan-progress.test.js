@@ -100,10 +100,25 @@ test("should give a plan the parser reads back with the task done and the block 
   assert.deepEqual(reparsed.progress.items.map(({ id, done, title }) => ({ id, title, done })), progressItems(reparsed.tasks));
 });
 
+const UNCLOSED = PLAN.replace("Intro.", `${OPEN}\n- [ ] P0.1 — First`);
+
 test("should throw managedBlockNoClosingLine naming the plan when the block is opened and never closed", () => {
-  const open = PLAN.replace("Intro.", `${OPEN}\n- [ ] P0.1 — First`);
-  assert.throws(() => markDone(open, parse(open), "P0.1", { file: "specs/x/04-plan.md" }),
+  assert.throws(() => markDone(UNCLOSED, parse(UNCLOSED), "P0.1", { file: "specs/x/04-plan.md" }),
     (error) => error.key === "managedBlockNoClosingLine" && error.params[0] === "specs/x/04-plan.md");
+});
+
+test("should refuse a plan whose block has no closing line, together with the other refusals", () => {
+  assert.deepEqual(decideDone({ taskId: "P0.2", text: UNCLOSED, parsed: parse(UNCLOSED), execution: clearLog, file: "specs/x/04-plan.md" }), {
+    outcome: "refused",
+    reasons: [{ code: "dependency-open", ids: ["P0.1"] }, { code: "progress-block-unclosed", file: "specs/x/04-plan.md" }],
+  });
+});
+
+test("should refuse a closing border the writer does not see as one, though the parser does", () => {
+  const closing = `${CLOSE}\r\r\n`;
+  const text = PLAN.replace("Intro.\n", `${OPEN}\n- [ ] P0.1 — First\n- [ ] P0.2 — Second\n${closing}`);
+  assert.equal(parse(text).progress.closed, true);
+  assert.deepEqual(decide(text, "P0.1").reasons, [{ code: "progress-block-unclosed", file: "04-plan.md" }]);
 });
 
 test("should refuse with unknown-task when the plan has no such task", () => {
@@ -163,6 +178,7 @@ const REASON_KEYS = {
   "no-permission": ["specDoneNoPermission", ["specs/x/04-plan.md"]],
   "plan-changed": ["specDonePlanChanged", ["specs/x/04-plan.md"]],
   "write-failed": ["specDoneWriteFailed", ["specs/x/04-plan.md", "EACCES"]],
+  "progress-block-unclosed": ["managedBlockNoClosingLine", ["specs/x/04-plan.md"]],
 };
 
 test("should have one message key for every refusal code, and no key for a code that does not exist", () => {

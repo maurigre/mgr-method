@@ -38,7 +38,8 @@ export function ancestorsOf(repo, reviewedPath) {
 }
 
 // The same ancestors as before, compared by identity: an ancestor swapped for ANOTHER directory does not pass (R5-P1).
-const sameAncestors = (before, repo, reviewedPath) => {
+// Exported so the log reader and the plan writer of task-progress-log compare in this one form (R1-P1, R1-P2).
+export const sameAncestors = (before, repo, reviewedPath) => {
   const after = ancestorsOf(repo, reviewedPath);
   return after.state === "clear" && after.ids.join("/") === before.ids.join("/");
 };

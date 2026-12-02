@@ -113,3 +113,30 @@ test("should not take a marker, a block nor a cost row written inside a fenced b
   assert.deepEqual(result.blocks, []);
   assert.deepEqual(result.costRows, []);
 });
+
+test("should count the empty cells of a cost row, so nine physical columns are not eight", () => {
+  const text = `## Custo de comissão\n\n${HEADER}\n| P0.1 | a | b | c | 1 | 2 | forma | 3 | |\n| P0.2 | a | | c | 1 | 2 | forma | 3 |\n| P0.3 | a | b | c | 1 | 2 | forma | 3\n`;
+  const result = parse(text);
+  assert.deepEqual(result.problems, [
+    { code: "column-count", line: 5, task: "P0.1", count: 9 },
+    { code: "column-count", line: 6, task: "P0.2", count: 7 },
+  ]);
+  assert.deepEqual(result.costRows.map((row) => row.task), ["P0.3"]);
+});
+
+test("should not declare the format from a marker spread over several lines", () => {
+  for (const marker of ["<!--\nmgr-execution-format: 1 -->", "<!-- mgr-execution-format:\n1 -->", "<!-- mgr-execution-format: 1\n-->"]) {
+    assert.equal(parse(CRLF_SOURCE.replace("<!-- mgr-execution-format: 1 -->", marker)).declared, false);
+  }
+});
+
+test("should report the physical cells of a row with fewer than eight, an empty one included", () => {
+  const text = `## Custo de comissão\n\n${HEADER}\n| P0.1 | a | | c | 1 | 2 | forma |\n`;
+  assert.deepEqual(parse(text).problems, [{ code: "column-count", line: 5, task: "P0.1", count: 7 }]);
+});
+
+test("should declare the format from a marker with tabs inside it, on one line", () => {
+  const result = parse(CRLF_SOURCE.replace("<!-- mgr-execution-format: 1 -->", "<!--\tmgr-execution-format:\t1\t-->"));
+  assert.equal(result.declared, true);
+});
+

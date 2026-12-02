@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { applyDone, applyProgress, markDone, planDone, planProgress, regenerateProgress } from "../../src/sdd/plan-progress.js";
 import { parse } from "../../src/sdd/plan-parser.js";
@@ -174,6 +174,30 @@ test("should refuse plan-changed when the plan became a link between the read an
   assert.equal(readFileSync(path.join(repo, "outside.md"), "utf8"), PLAN);
 });
 
+test("should refuse plan-changed when the feature folder was swapped for another holding the same plan", () => {
+  for (const [command, read] of [[applyDone, (repo) => planDone(repo, "x", "P0.1")], [applyProgress, (repo) => planProgress(repo, "x", { write: true })]]) {
+    const repo = repoWith();
+    const plan = read(repo);
+    renameSync(path.join(repo, "specs", "x"), path.join(repo, "specs", "x-old"));
+    mkdirSync(path.join(repo, "specs", "x"));
+    writeFileSync(path.join(repo, PLAN_PATH), PLAN);
+    assert.deepEqual(command(repo, plan), { outcome: "refused", reasons: [{ code: "plan-changed", file: PLAN_PATH }] });
+    assert.equal(planBytes(repo).toString("utf8"), PLAN);
+    assert.equal(readFileSync(path.join(repo, "specs", "x-old", "04-plan.md"), "utf8"), PLAN);
+  }
+});
+
+test("should refuse plan-changed, without an exception, when the feature folder became a link to a folder with the same plan", () => {
+  for (const [command, read] of [[applyDone, (repo) => planDone(repo, "x", "P0.1")], [applyProgress, (repo) => planProgress(repo, "x", { write: true })]]) {
+    const repo = repoWith();
+    const plan = read(repo);
+    renameSync(path.join(repo, "specs", "x"), path.join(repo, "specs", "x-old"));
+    symlinkSync(path.join(repo, "specs", "x-old"), path.join(repo, "specs", "x"));
+    assert.deepEqual(command(repo, plan), { outcome: "refused", reasons: [{ code: "plan-changed", file: PLAN_PATH }] });
+    assert.equal(readFileSync(path.join(repo, "specs", "x-old", "04-plan.md"), "utf8"), PLAN);
+  }
+});
+
 test("should refuse write-failed with the error code, keep the plan and leave no temporary file", () => {
   const repo = repoWith();
   const failingRename = () => {
@@ -248,7 +272,8 @@ test("should refuse execution-unreadable when the log is a link or cannot be rea
 
 test("should answer write-failed, keep the plan and leave no temporary file when closing the temporary file fails", () => {
   const repo = repoWith();
-  const failingClose = () => {
+  const failingClose = (descriptor) => {
+    closeSync(descriptor);
     throw Object.assign(new Error("injected"), { code: "EIO" });
   };
   const result = applyDone(repo, planDone(repo, "x", "P0.1"), { writeFileSync, closeSync: failingClose, renameSync, rmSync });

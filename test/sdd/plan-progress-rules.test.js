@@ -77,3 +77,9 @@ test("should read a CRLF plan as an LF one: marker, fields, titles and the block
   const lf = PLAN(true, ["- [x] P0.1 — First", "- [ ] P0.2 — Second"]);
   assert.deepEqual(parse(lf.replaceAll("\n", "\r\n")), parse(lf));
 });
+
+test("should flag a task listed twice with the same mark as its status", () => {
+  const [finding] = plan7(PLAN(true, ["- [x] P0.1 — First", "- [ ] P0.2 — Second", "- [ ] P0.2 — Second"]));
+  assert.ok(finding.message.includes("P0.2"));
+  assert.ok(!finding.message.includes("P0.1"));
+});

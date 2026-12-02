@@ -11,14 +11,18 @@
 
 import { stripFencedBlocks } from "../core/markdown.js";
 
-// Linha inteira, de propósito: `<!-- mgr-plan-format: 1 -->` citado no meio de uma frase
-// é documentação. Só declara o formato quem o põe sozinho numa linha.
-export const FORMAT_MARKER = /^[ \t]*<!--\s*mgr-plan-format:\s*(\d+)\s*-->[ \t]*$/m;
+// Whole line, on purpose: `<!-- mgr-plan-format: 1 -->` quoted in the middle of a sentence is
+// documentation. Only a marker alone on one line declares the format, and on one line only: the inner
+// spaces are `[ \t]`, because `\s` matches the line break and accepted a marker spread over several
+// lines (R1-P4 of the external review of task-progress-log).
+export const FORMAT_MARKER = /^[ \t]*<!--[ \t]*mgr-plan-format:[ \t]*(\d+)[ \t]*-->[ \t]*$/m;
 // `### P0.1 — título livre`. O ID é o que identifica; o resto do cabeçalho é prosa do usuário.
 // Measured on 2026-10-01: a previous copy of this form in `scripts/measure-cost.mjs` required `###`
 // AND the em dash; a plan written with `##` gave zero done tasks, so its check could not fail (L2.6).
-// That is why the form accepts `##` to `####` and does not require the em dash.
-export const TASK_HEADER = /^#{2,4}\s+(P\d+\.\d+)\b/;
+// That is why the form accepts `##` to `####` and does not require the em dash. The second group is the
+// title, optional so the match is the same as without it; `.*` stops before a `\r`, so a CRLF line still
+// matches (R1-S2: the title form had been written again in a second pattern).
+export const TASK_HEADER = /^#{2,4}\s+(P\d+\.\d+)\b\s*(?:[—-]\s*)?(.*)/;
 // `- **chave:** valor` — só as chaves conhecidas entram; chave desconhecida é ignorada, não é erro.
 // Exported so the writer of `spec done` (`plan-progress.js`) finds the field lines with this same form.
 export const FIELD = /^\s*[-*]\s+\*\*([a-z_]+):\*\*\s*(.*)$/;
@@ -29,7 +33,6 @@ export const FIELD = /^\s*[-*]\s+\*\*([a-z_]+):\*\*\s*(.*)$/;
 export const PROGRESS_OPEN = "<!-- >>> mgr-progress >>> -->";
 export const PROGRESS_CLOSE = "<!-- <<< mgr-progress <<< -->";
 const PROGRESS_ITEM = /^\s*-\s+\[( |x)\]\s+(P\d+\.\d+)\s+—\s+(.*)$/;
-const TASK_TITLE = /^#{2,4}\s+P\d+\.\d+\b\s*(?:[—-]\s*)?(.*)$/;
 
 const KNOWN_FIELDS = new Set(["priority", "depends_on", "files", "artifact", "done_when", "helper_skill", "status"]);
 
@@ -63,8 +66,8 @@ function parseList(raw) {
 }
 
 export function parse(rawText) {
-  // A CRLF plan is read as LF: the field and title forms end in `$`, and the `\r` before it made them fail to
-  // match, so a CRLF plan read as all `todo` with empty titles; the marker matched already, because its form
+  // A CRLF plan is read as LF: the field form ends in `$` (the title form did too at 6a232a9), and the `\r`
+  // before it made them fail to match, so a CRLF plan read as all `todo` with empty titles; the marker matched already, because its form
   // has the `m` flag (measured on 2026-12-02 against 6a232a9, P1.19 and gate of task-progress-log). Line
   // numbers do not change.
   const text = stripFencedBlocks(rawText.replaceAll("\r\n", "\n"));
@@ -78,7 +81,7 @@ export function parse(rawText) {
     if (cabecalho) {
       atual = {
         id: cabecalho[1],
-        title: (linha.match(TASK_TITLE)?.[1] ?? "").trim(),
+        title: cabecalho[2].trim(),
         line: indice + 1,
         priority: "",
         dependsOn: [],

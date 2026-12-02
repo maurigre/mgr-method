@@ -17,7 +17,6 @@ import { REASONS as PROGRESS_REASONS, applyDone, applyProgress, planDone, planPr
 import { blocking, findingTexts, summarize } from "../sdd/findings.js";
 import { getMessages } from "../core/messages.js";
 import { renderText } from "../core/ui-text.js";
-import { UsageError, renderError } from "../core/errors.js";
 
 // Fatia que só existe no archive, ou o próprio nome `archive`: recusa explícita com o caminho, antes
 // do núcleo (resposta 7 do CHECKPOINT 1). Sem ela, `spec validate <arquivada>` diria "nenhuma spec
@@ -338,6 +337,7 @@ const PROGRESS_REASON_LINE = {
   [PROGRESS_REASONS.noPermission]: (M, reason) => M.specDoneNoPermission(reason.file),
   [PROGRESS_REASONS.planChanged]: (M, reason) => M.specDonePlanChanged(reason.file),
   [PROGRESS_REASONS.writeFailed]: (M, reason) => M.specDoneWriteFailed(reason.file, reason.error),
+  [PROGRESS_REASONS.blockUnclosed]: (M, reason) => M.managedBlockNoClosingLine(reason.file),
 };
 
 function printRefusal(io, M, header, reasons, slug) {
@@ -347,18 +347,6 @@ function printRefusal(io, M, header, reasons, slug) {
 
 // With `--json` the standard output is the JSON alone, so the two LOG-1 lines go to the error output.
 const logLine = (io, flags) => (flags.json ? io.err : io.out);
-
-// The block opened and never closed (`managedBlockNoClosingLine`, DT-3) is rendered here, with exit 1 and no
-// write; any other error is a defect and goes up.
-function renderingUsageError(io, M, run) {
-  try {
-    return run();
-  } catch (error) {
-    if (!(error instanceof UsageError)) throw error;
-    io.err(M.errorPrefix(renderError(M, error)));
-    return 1;
-  }
-}
 
 // `mgr spec done <slug> <taskId>` — marks the task `done` and regenerates the progress block, in one write
 // (RN-19; DT-1, DT-3 of task-progress-log). Flag, text and exit only: the decision and the disk live in
@@ -376,22 +364,20 @@ export function specDone({ root, flags, positional, io, M }) {
     else printRefusal(io, M, M.specDoneRefused(slug, taskId), reasons, slug);
     return 1;
   };
-  return renderingUsageError(io, M, () => {
-    const plan = planDone(root, slug, taskId);
-    if (plan.outcome === "refused") return refuse(plan.reasons);
-    if (plan.outcome === "unchanged") {
-      if (flags.json) answer("unchanged", []);
-      else io.out(M.specDoneUnchanged(taskId));
-      return 0;
-    }
-    // LOG-1: one line right before and another right after writing the plan.
-    logLine(io, flags)(M.specDoneMarking(taskId, plan.file));
-    const written = applyDone(root, plan);
-    if (written.outcome === "refused") return refuse(written.reasons);
-    logLine(io, flags)(M.specDoneMarked(taskId, plan.file));
-    if (flags.json) answer("marked", []);
+  const plan = planDone(root, slug, taskId);
+  if (plan.outcome === "refused") return refuse(plan.reasons);
+  if (plan.outcome === "unchanged") {
+    if (flags.json) answer("unchanged", []);
+    else io.out(M.specDoneUnchanged(taskId));
     return 0;
-  });
+  }
+  // LOG-1: one line right before and another right after writing the plan.
+  logLine(io, flags)(M.specDoneMarking(taskId, plan.file));
+  const written = applyDone(root, plan);
+  if (written.outcome === "refused") return refuse(written.reasons);
+  logLine(io, flags)(M.specDoneMarked(taskId, plan.file));
+  if (flags.json) answer("marked", []);
+  return 0;
 }
 
 // `mgr spec progress <slug> [--write]` — the progress list derived from the status; with `--write`, the
@@ -407,20 +393,18 @@ export function specProgress({ root, flags, positional, io, M }) {
     printRefusal(io, M, M.specProgressRefused(slug), reasons, slug);
     return 1;
   };
-  return renderingUsageError(io, M, () => {
-    const plan = planProgress(root, slug, { write: Boolean(flags.write) });
-    if (plan.outcome === "refused") return refuse(plan.reasons);
-    if (!flags.json) for (const line of renderProgress(plan.items).slice(1, -1)) io.out(line);
-    if (!flags.write || plan.current) {
-      if (flags.write) logLine(io, flags)(M.specProgressCurrent(plan.file));
-      if (flags.json) answer(plan.items, false);
-      return 0;
-    }
-    logLine(io, flags)(M.specProgressWriting(plan.file));
-    const written = applyProgress(root, plan);
-    if (written.outcome === "refused") return refuse(written.reasons);
-    logLine(io, flags)(M.specProgressWritten(plan.file));
-    if (flags.json) answer(plan.items, true);
+  const plan = planProgress(root, slug, { write: Boolean(flags.write) });
+  if (plan.outcome === "refused") return refuse(plan.reasons);
+  if (!flags.json) for (const line of renderProgress(plan.items).slice(1, -1)) io.out(line);
+  if (!flags.write || plan.current) {
+    if (flags.write) logLine(io, flags)(M.specProgressCurrent(plan.file));
+    if (flags.json) answer(plan.items, false);
     return 0;
-  });
+  }
+  logLine(io, flags)(M.specProgressWriting(plan.file));
+  const written = applyProgress(root, plan);
+  if (written.outcome === "refused") return refuse(written.reasons);
+  logLine(io, flags)(M.specProgressWritten(plan.file));
+  if (flags.json) answer(plan.items, true);
+  return 0;
 }

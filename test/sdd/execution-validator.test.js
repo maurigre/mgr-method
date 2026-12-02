@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { validateExecution } from "../../src/sdd/execution-validator.js";
+import { readLog, validateExecution } from "../../src/sdd/execution-validator.js";
+import { readLocalCopy } from "../../src/sdd/local-copy.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
 
 const LOG = "specs/x/05-execution.md";
@@ -182,4 +183,27 @@ test("should read only the log of the given slug when several features have one"
     writeFileSync(path.join(root, "specs", "y", "05-execution.md"), MARKED_LOG_WITHOUT_BLOCKS);
   });
   assert.deepEqual(validateExecution(repo, { slug: "y" }).files, ["specs/y/05-execution.md"]);
+});
+
+test("should read as ancestor-swapped, not absent, a log whose feature folder was swapped during the read", () => {
+  const repo = repoWith(() => {});
+  const swapThenRead = (root, file) => {
+    renameSync(path.join(root, "specs", "x"), path.join(root, "specs", "x-old"));
+    mkdirSync(path.join(root, "specs", "x"));
+    return readLocalCopy(root, file);
+  };
+  assert.deepEqual(readLog(repo, LOG, swapThenRead), { state: "ancestor-swapped" });
+});
+
+test("should read as ancestor-swapped, not absent, a log whose feature folder was removed during the read", () => {
+  const repo = repoWith(() => {});
+  const removeThenRead = (root, file) => {
+    renameSync(path.join(root, "specs", "x"), path.join(root, "specs", "x-old"));
+    return readLocalCopy(root, file);
+  };
+  assert.deepEqual(readLog(repo, LOG, removeThenRead), { state: "ancestor-swapped" });
+});
+
+test("should read as absent a log that does not exist when no folder was swapped", () => {
+  assert.deepEqual(readLog(repoWith(() => {}), LOG), { state: "absent" });
 });

@@ -7,10 +7,11 @@
 // status line and the block stays byte for byte.
 import { closeSync, fchmodSync, lstatSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { UsageError } from "../core/errors.js";
 import { stripFencedBlocks } from "../core/markdown.js";
 import { locateBlock } from "../install/managed-block.js";
 import { FIELD, FORMAT_MARKER, PLAN_FILE, PROGRESS_CLOSE, PROGRESS_OPEN, STATUS_DONE, parse, progressItems, withoutCr } from "./plan-parser.js";
-import { ACCESS_DENIED, ancestorsOf, lookupUnlessChanged, readLocalCopy } from "./local-copy.js";
+import { ACCESS_DENIED, ancestorsOf, lookupUnlessChanged, readLocalCopy, sameAncestors } from "./local-copy.js";
 import { SPECS_DIR, slugs } from "./artifacts.js";
 import { EXECUTION_FILE, readLog } from "./execution-validator.js";
 import { parse as parseLog } from "./execution-parser.js";
@@ -27,6 +28,7 @@ export const REASONS = Object.freeze({
   noPermission: "no-permission",
   planChanged: "plan-changed",
   writeFailed: "write-failed",
+  blockUnclosed: "progress-block-unclosed",
 });
 
 const TITLE = /^#\s/;
@@ -90,8 +92,9 @@ function birthLine(visible) {
   return marker + 1;
 }
 
-// The block is regenerated in place, or created. A block opened and never closed makes `locateBlock` throw
-// `managedBlockNoClosingLine`: writing over it would duplicate the border.
+// The block is regenerated in place, or created. A block opened and never closed is refused before this
+// (`blockUnclosed`, R1-P6) by the same `locateBlock` call, so the `managedBlockNoClosingLine` it throws is not
+// reached from the commands.
 function placeBlock(lines, visible, block, cr, file) {
   const position = locateBlock(visible, block, file);
   if (position.found) {
@@ -147,6 +150,21 @@ function executionReasons(execution, taskId) {
 
 const refused = (reasons) => ({ outcome: "refused", reasons });
 
+// A block opened and never closed: writing over it would duplicate the border. It is a refusal, never an
+// exception, so `--json` answers it as any other (R1-P6 of the external review). The question goes to the
+// writer's own `locateBlock`, over the same lines `rewrite` gives it: the parser normalizes CRLF first, so a
+// border ending in `\r\r\n` is closed for it and open for the writer, and only the writer's answer is safe.
+const BORDERS = [PROGRESS_OPEN, PROGRESS_CLOSE];
+function unclosedReasons(text, file) {
+  try {
+    locateBlock(stripFencedBlocks(text).split("\n"), BORDERS, file);
+    return [];
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    return [{ code: REASONS.blockUnclosed, file }];
+  }
+}
+
 // The decision of `spec done` over a plan already read as a regular file. `facts` is `{ taskId, text,
 // parsed, execution: { state, file, findings } }`, where `findings` are the `EXEC-*` of the log with the
 // target task treated as `done`. An unknown task is refused alone, as a precondition; the other refusals
@@ -155,7 +173,7 @@ const refused = (reasons) => ({ outcome: "refused", reasons });
 export function decideDone({ taskId, text, parsed, execution, file = PLAN_FILE }) {
   const task = parsed.tasks.find((candidate) => candidate.id === taskId);
   if (!task) return refused([{ code: REASONS.unknownTask, task: taskId }]);
-  const reasons = [...dependencyReasons(parsed, task), ...executionReasons(execution, taskId)];
+  const reasons = [...dependencyReasons(parsed, task), ...executionReasons(execution, taskId), ...unclosedReasons(text, file)];
   if (reasons.length) return refused(reasons);
   const marked = markDone(text, parsed, taskId, { file });
   return marked === text ? { outcome: "unchanged", reasons: [] } : { outcome: "marked", reasons: [], text: marked };
@@ -192,7 +210,7 @@ function readPlan(repo, slug) {
   const copy = readLocalCopy(repo, file);
   if (copy.kind !== "file") return { refused: [refusal(COPY_REFUSALS[copy.kind], slug, file)] };
   const text = copy.content.toString("utf8");
-  return { file, original: copy.content, text, parsed: parse(text) };
+  return { file, ancestors: ancestors.ids, original: copy.content, text, parsed: parse(text) };
 }
 
 // The `EXEC-*` of the target task, with it treated as `done` (DT-3), from the same reading the validator does.
@@ -210,7 +228,7 @@ export function planDone(repo, slug, taskId) {
   const execution = executionFacts(repo, slug, plan.parsed, taskId);
   const decision = decideDone({ taskId, text: plan.text, parsed: plan.parsed, execution, file: plan.file });
   if (decision.outcome !== "marked") return { ...decision, task: taskId, file: plan.file };
-  return { outcome: "marked", task: taskId, reasons: [], file: plan.file, original: plan.original, text: decision.text };
+  return { outcome: "marked", task: taskId, reasons: [], file: plan.file, ancestors: plan.ancestors, original: plan.original, text: decision.text };
 }
 
 // `spec progress`: the list from the status, and with `write` the plan with the block regenerated.
@@ -220,20 +238,23 @@ export function planProgress(repo, slug, { write = false } = {}) {
   const items = progressItems(plan.parsed.tasks);
   const result = { outcome: "listed", reasons: [], file: plan.file, items };
   if (!write) return result;
+  const unclosed = unclosedReasons(plan.text, plan.file);
+  if (unclosed.length) return { outcome: "refused", reasons: unclosed };
   const text = regenerateProgress(plan.text, plan.parsed, { file: plan.file });
-  return { ...result, original: plan.original, text, current: text === plan.text };
+  return { ...result, ancestors: plan.ancestors, original: plan.original, text, current: text === plan.text };
 }
 
 const DISK = { writeFileSync, closeSync, renameSync, rmSync };
 
-// The single write of both commands. The plan is reread and compared byte for byte with the first read
-// (`plan-changed`); the new text goes to a temporary file in the same folder, created exclusively, and
+// The single write of both commands. The plan is reread and compared byte for byte with the first read, and
+// its ancestors by identity with the ones of that read, so a folder swapped for another holding the same
+// bytes is `plan-changed` too (R1-P1 of the external review); the new text goes to a temporary file in the same folder, created exclusively, and
 // enters by `rename`. Declared limit (DT-7 IN-1): a swap between the reread and the `rename` is not detected.
 // `injected` replaces some of the disk calls, only in the tests, to make the write fail.
 function writePlan(repo, plan, injected = {}) {
   const disk = { ...DISK, ...injected };
   const again = readLocalCopy(repo, plan.file);
-  if (again.kind !== "file" || !again.content.equals(plan.original)) {
+  if (again.kind !== "file" || !again.content.equals(plan.original) || !sameAncestors({ ids: plan.ancestors }, repo, plan.file)) {
     return { outcome: "refused", reasons: [{ code: REASONS.planChanged, file: plan.file }] };
   }
   const absolute = path.join(repo, plan.file);
@@ -257,6 +278,9 @@ function writePlan(repo, plan, injected = {}) {
     created = true;
     fchmodSync(descriptor, mode);
     disk.writeFileSync(descriptor, plan.text);
+    // The descriptor leaves the variable BEFORE the close, so a failed close is never retried: Linux
+    // releases it early in the close, and `close(2)` says "Retrying the close() after a failure return is
+    // the wrong thing to do", because the number may already belong to another open (R1-S1, not a leak).
     const opened = descriptor;
     descriptor = undefined;
     disk.closeSync(opened);

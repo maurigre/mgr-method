@@ -154,16 +154,40 @@ test("should answer a refusal with the JSON of the contract and exit 1", () => {
   });
 });
 
-test("should render the unclosed block error with exit 1 and no write, in both commands", () => {
-  const open = PLAN.replace("# Plan\n", "# Plan\n<!-- >>> mgr-progress >>> -->\n");
-  const root = repoWith((dir) => writeFileSync(path.join(dir, PLAN_PATH), open));
-  for (const [command, positional, flags] of [[specDone, ["x", "P0.1"], {}], [specProgress, ["x"], { write: true }]]) {
+const UNCLOSED = PLAN.replace("# Plan\n", "# Plan\n<!-- >>> mgr-progress >>> -->\n");
+const repoWithUnclosed = () => repoWith((dir) => writeFileSync(path.join(dir, PLAN_PATH), UNCLOSED));
+
+test("should refuse the unclosed block with exit 1 and no write, in both commands", () => {
+  const root = repoWithUnclosed();
+  const cases = [
+    [specDone, ["x", "P0.1"], {}, messages.specDoneRefused("x", "P0.1")],
+    [specProgress, ["x"], { write: true }, messages.specProgressRefused("x")],
+  ];
+  for (const [command, positional, flags, header] of cases) {
     const { exitCode, out, err } = run(command, root, positional, flags);
     assert.equal(exitCode, 1);
-    assert.deepEqual(out.filter((line) => !line.startsWith("- [")), []);
-    assert.deepEqual(err, [messages.errorPrefix(messages.managedBlockNoClosingLine(PLAN_PATH))]);
+    assert.deepEqual(out, []);
+    assert.deepEqual(err, [messages.errorPrefix(header), messages.managedBlockNoClosingLine(PLAN_PATH)]);
   }
-  assert.equal(planText(root), open);
+  assert.equal(planText(root), UNCLOSED);
+});
+
+test("should answer the unclosed block as a JSON refusal of spec done", () => {
+  const root = repoWithUnclosed();
+  const { exitCode, out } = run(specDone, root, ["x", "P0.1"], { json: true });
+  assert.equal(exitCode, 1);
+  assert.deepEqual(JSON.parse(out.join("\n")), {
+    schemaVersion: 1, outcome: "refused", task: "P0.1", reasons: [{ code: "progress-block-unclosed", file: PLAN_PATH }],
+  });
+  assert.equal(planText(root), UNCLOSED);
+});
+
+test("should still list the progress of a plan whose block has no closing line when nothing is written", () => {
+  const root = repoWithUnclosed();
+  const { exitCode, out } = run(specProgress, root, ["x"]);
+  assert.equal(exitCode, 0);
+  assert.deepEqual(out, ["- [ ] P0.1 — First", "- [ ] P0.2 — Second"]);
+  assert.equal(planText(root), UNCLOSED);
 });
 
 test("should refuse spec done without the slug and the task, and spec progress without the slug", () => {

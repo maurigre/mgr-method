@@ -11,7 +11,9 @@
 import { stripFencedBlocks } from "../core/markdown.js";
 import { FIELD } from "./plan-parser.js";
 
-const FORMAT_MARKER = /^[ \t]*<!--\s*mgr-execution-format:\s*(\d+)\s*-->[ \t]*$/m;
+// One line only, as the plan marker: `\s` would match a line break and declare a marker spread over
+// several lines (R1-P4 of the external review of task-progress-log).
+const FORMAT_MARKER = /^[ \t]*<!--[ \t]*mgr-execution-format:[ \t]*(\d+)[ \t]*-->[ \t]*$/m;
 const TASK_BLOCK = /^##\s+(P\d+\.\d+)\s+[—-]\s+(.*)$/;
 const COST_SECTION = /^##\s+Custo de comiss[ãa]o\s*$/;
 const COST_ROW = /^\|\s*(P\d+\.\d+(?:\s+a\s+P\d+\.\d+)?)\s*\|/;
@@ -79,9 +81,13 @@ function parseCost(lines) {
     if (SEPARATOR_ROW.test(trimmed) || !COST_ROW.test(trimmed)) return;
     candidates += 1;
     const line = index + 1;
-    const columns = text.split("|").map((column) => column.trim()).filter((column) => column);
-    if (columns.length !== 8) {
-      problems.push({ code: "column-count", line, task: columns[0], count: columns.length });
+    // The cells between the outer borders, an empty one included: dropping every empty cell made a row of
+    // nine physical columns with one empty count as eight (R1-P3). A row of eight cells with an empty one
+    // still reports the count of the filled ones, as before; any other row reports its cells.
+    const cells = trimmed.split("|").map((column) => column.trim()).slice(1, trimmed.endsWith("|") ? -1 : undefined);
+    const columns = cells.filter((column) => column);
+    if (cells.length !== 8 || columns.length !== 8) {
+      problems.push({ code: "column-count", line, task: columns[0], count: cells.length === 8 ? columns.length : cells.length });
       return;
     }
     const parsed = costRow(columns, line);

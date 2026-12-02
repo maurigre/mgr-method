@@ -57,15 +57,17 @@ export function checkConsistency(parsed, file) {
 
 // PLAN-7 — the progress block diverges from the status (RN-19; DT-1 of task-progress-log). Runs only when
 // the block exists: a plan without it changes nothing. A mark that differs from the status, a task
-// missing from the block and a line for a task that does not exist are all divergence.
+// missing from the block, a line for a task that does not exist and a task listed twice (R1-P5) are all
+// divergence.
 function checkProgress(parsed, file, severity) {
   const { progress } = parsed;
   if (!progress?.present) return [];
   const expected = new Map(progressItems(parsed.tasks).map((item) => [item.id, item.done]));
-  const listedIds = new Set(progress.items.map((item) => item.id));
+  const listedIds = new Set();
   const divergent = new Set(progress.closed ? [] : expected.keys());
   for (const item of progress.items) {
-    if (!expected.has(item.id) || expected.get(item.id) !== item.done) divergent.add(item.id);
+    if (listedIds.has(item.id) || expected.get(item.id) !== item.done) divergent.add(item.id);
+    listedIds.add(item.id);
   }
   for (const id of expected.keys()) if (!listedIds.has(id)) divergent.add(id);
   if (divergent.size === 0) return [];

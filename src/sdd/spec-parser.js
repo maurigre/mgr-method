@@ -13,7 +13,8 @@ import { stripFencedBlocks } from "../core/markdown.js";
 
 // Linha inteira, de propósito: `<!-- mgr-spec-format: 1 -->` citado no meio de uma frase
 // é documentação. Só declara o formato quem o põe sozinho numa linha.
-const FORMAT_MARKER = /^[ \t]*<!--\s*mgr-spec-format:\s*(\d+)\s*-->[ \t]*$/m;
+// One line only, as the plan and log markers: `\s` matches a line break (R1-P4 of task-progress-log).
+const FORMAT_MARKER = /^[ \t]*<!--[ \t]*mgr-spec-format:[ \t]*(\d+)[ \t]*-->[ \t]*$/m;
 
 // Casa `**CA-1:**`, `- [ ] **CA-2 (validador):**` e variações com marcador de lista ou checkbox.
 // O rótulo entre parênteses é livre: é prosa do autor, não identidade.

@@ -121,3 +121,10 @@ nenhum dos 11 planos usa `status`.
   `spec-execute`, sem a qual a feature entrega comando sem dado.
 - **Revisit trigger:** reavaliar o vocabulário se aparecer necessidade **medida** de um terceiro
   valor. A rejeição de `blocked` e `doing` é por ausência de evidência hoje, não por princípio.
+
+## Emenda de 2026-12-02 — task-progress-log
+
+O `status` passa a ter um escritor no runtime, `spec done <slug> <taskId>`, sem mudar o vocabulário
+(`todo` e `done`). O plano ganha um bloco de progresso derivado do `status`, parte aditiva do
+`mgr-plan-format: 1`, pelo mesmo critério com que este ADR rejeitou a versão 2. A decisão está no
+ADR-0041.

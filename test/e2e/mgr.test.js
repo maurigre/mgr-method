@@ -730,8 +730,16 @@ test("regressão §2.7: a saída da CLI só muda por decisão deliberada", () =>
   // A fixture abre com linhas de comentário explicando como regenerá-la; só o corpo conta.
   const baseline = arquivo.split("\n").filter((linha) => !linha.startsWith("#")).join("\n");
 
-  assert.equal(atual, baseline,
+  const runtimeFileCountPattern = /\((\d+)(?=\s+arquivos\b)/g;
+  const withoutRuntimeFileCount = (text) => text.replace(runtimeFileCountPattern, "(<N>");
+  assert.equal(withoutRuntimeFileCount(atual), withoutRuntimeFileCount(baseline),
     "install/list/status/update mudaram: se foi deliberado, regenere com `node scripts/capture-cli-baseline.mjs working-tree`");
+  const printedCounts = [...atual.matchAll(runtimeFileCountPattern)].map(([, count]) => count);
+  assert.equal(printedCounts.length, [...baseline.matchAll(runtimeFileCountPattern)].length, "the runtime file count was not found where the baseline has it");
+  assert.ok(printedCounts.length > 0, "the runtime file count was not found in the CLI output");
+  for (const count of printedCounts) {
+    assert.equal(count, String(catalog.RUNTIME_FILES.length + 1), "the printed runtime file count differs from RUNTIME_FILES.length + 1");
+  }
   assert.ok(!existsSync(path.join(repo, "mgr-skills.lock")), "nenhum lockfile criado");
   assert.ok(!existsSync(path.join(repo, ".mgr-core", "config.json")), "nenhum config de registry criado");
   for (const lang of ["en", "pt-BR"]) {

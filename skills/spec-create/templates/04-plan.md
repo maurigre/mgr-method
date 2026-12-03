@@ -6,8 +6,13 @@
      Field KEYS stay in English (they are the parseable identity); the VALUES are written in
      the user's language.
      `status` is optional and its vocabulary is closed: `todo` or `done`, in English, because
-     here the value IS identity. Absent means `todo`. Switch a task to `- **status:** done` as you
-     finish it, and the MGR runtime's `spec next` (see the `spec-create` skill) tells you what to do next instead of guessing.
+     here the value IS identity. Absent means `todo`. Close a task with the MGR runtime's
+     `spec done <slug> <taskId>` instead of editing its status by hand: it sets `- **status:** done`
+     and regenerates the progress block, and the MGR runtime's `spec next` (see the `spec-create` skill)
+     then tells you what to do next instead of guessing.
+     The progress block (the `mgr-progress` borders, one `- [x]`/`- [ ]` line per task) is derived
+     from the status and written only by `spec done` and `spec progress <slug> --write`; never edit
+     it by hand. A plan without it is valid.
      Both examples below start at `todo` on purpose: a template that shipped a task pre-marked
      `done` would make the MGR runtime's `spec next` SKIP work nobody did. -->
 

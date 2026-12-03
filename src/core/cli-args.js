@@ -28,6 +28,7 @@ export const FLAGS = Object.freeze([
   { tokens: ["--reviewer"], key: "reviewer", value: true },
   { tokens: ["--reason"], key: "reason", value: true },
   { tokens: ["--json"], key: "json", value: false },
+  { tokens: ["--write"], key: "write", value: false },
   { tokens: ["--out"], key: "out", value: true },
   { tokens: ["--model"], key: "model", value: true },
   { tokens: ["--effort"], key: "effort", value: true },
@@ -109,6 +110,8 @@ const SHARED_COMMANDS = {
   "spec archive": entry(["date"], { refuses: ["all"] }),
   "spec initials": entry(["json"]),
   "spec initials set": entry([]),
+  "spec done": entry(["json"]),
+  "spec progress": entry(["write", "json"]),
   agents: entry(["json"]),
   "agents set": entry(["model", "effort", "engines"]),
   "agents apply": entry([]),
@@ -155,7 +158,7 @@ export const RUNTIME_COMMANDS = Object.freeze({
 });
 
 const ALIASES = Object.freeze({ "--version": "version", "-v": "version", "--help": "help", "-h": "help" });
-const SPEC_SUBS = Object.freeze(["validate", "next", "status", "archive"]);
+const SPEC_SUBS = Object.freeze(["validate", "next", "status", "archive", "done", "progress"]);
 const SET_ONLY = Object.freeze(["origin", "runtime-versioning"]);
 
 // O nome da entrada pelo comando e pelos posicionais, sem olhar o disco (DT-4). Sem entrada, a borda

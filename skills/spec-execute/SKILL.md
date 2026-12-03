@@ -137,10 +137,18 @@ worst auditor of it. Cost never decides whether the gate runs.
 ## Execution (real-time log in `05-execution.md`)
 
 - Respect the DAG: a task only starts with its `depends_on` completed; order P0 → P1 → P2.
-- **Record the state as you go.** When a task is finished, set `- **status:** done` on it in
-  `04-plan.md`. It is the only mechanical record that the task closed: without it `node {{MGR_RUNTIME}} spec next`
-  can only offer the first task that *can* start, and says so. The vocabulary is closed — `todo`
-  or `done`, in English — and anything else is reported as `PLAN-6`.
+- **Record the state as you go.** When a task is finished, close it with
+  `node {{MGR_RUNTIME}} spec done <slug> <taskId>` instead of editing its `status` by hand: in one write
+  it sets `- **status:** done` and regenerates the progress block of `04-plan.md`, and it refuses
+  (exit 1, plan unchanged) while a dependency is open. The `status` is the only mechanical record that
+  the task closed: without it `node {{MGR_RUNTIME}} spec next` can only offer the first task that *can*
+  start, and says so. The vocabulary is closed — `todo` or `done`, in English — and anything else is
+  reported as `PLAN-6`. After editing the plan by hand, run
+  `node {{MGR_RUNTIME}} spec progress <slug> --write` to regenerate the progress block from the status.
+- **The log block of each task** in `05-execution.md` is `## <taskId> — <title>` with the fields
+  `files`, `decisions`, `tests` and `review`, plus one row of the task in `## Custo de comissão`. With
+  the marker `<!-- mgr-execution-format: 1 -->` on its own line, `spec validate` reports a missing block,
+  review or cost row as `EXEC-1`..`EXEC-3`, and `spec done` refuses the task until they exist.
 - Per task: implement → run tests → **review** (fidelity to the planned artifact; premises
   applied; quality/language idiom per the guide) → fix or, in doubt, ask → record (task,
   files, decisions, premises, result). Test task in a Java project → invoke `junit-clean`
@@ -149,8 +157,11 @@ worst auditor of it. Cost never decides whether the gate runs.
   runs in the validation gate — its own context, reloaded from disk, without the conversation
   that produced the code. The window that wrote an artifact carries the reasoning that
   produced its defect, and is the worst auditor of it. Where the engine cannot isolate the
-  context, review anyway and say so in the log: "reviewed in the authoring context". Declared
+  context, review anyway and say so in the log, as the `review` field: `degraded · reviewed in the authoring context`
+  (a marked log accepts a `review` that starts with `independent` or `degraded`, nothing else). Declared
   degradation is acceptable; silent degradation is the failure.
+- **The per-task review is restricted:** it receives the diff of the task and the spec lines the task
+  cites, not the whole feature. The full review, on both axes, runs once in the closing gate.
 - **Execution checkpoint:** when each priority block completes (P0, then P1), show a
   summary and wait for the user's ok.
 - Every implementation decision traces to the spec, the constitution or the real code;

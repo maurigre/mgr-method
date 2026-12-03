@@ -102,3 +102,9 @@ test("o mesmo vale para o plano: os dois parsers usam a mesma fonte", () => {
   assert.equal(format.declared, false);
   assert.equal(tasks.length, 0);
 });
+
+test("should not declare the spec format from a marker spread over several lines", () => {
+  for (const marker of ["<!--\nmgr-spec-format: 1 -->", "<!-- mgr-spec-format:\n1 -->", "<!-- mgr-spec-format: 1\n-->"]) {
+    assert.equal(parse(`${marker}\n# spec\n`).format.declared, false);
+  }
+});

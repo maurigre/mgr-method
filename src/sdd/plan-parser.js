@@ -10,14 +10,30 @@
 // lado de campos em português, e nenhum deles tem `done_when`.
 
 import { stripFencedBlocks } from "../core/markdown.js";
+import { findBorders, withoutCr } from "../install/managed-block.js";
 
-// Linha inteira, de propósito: `<!-- mgr-plan-format: 1 -->` citado no meio de uma frase
-// é documentação. Só declara o formato quem o põe sozinho numa linha.
-const FORMAT_MARKER = /^[ \t]*<!--\s*mgr-plan-format:\s*(\d+)\s*-->[ \t]*$/m;
+// Whole line, on purpose: `<!-- mgr-plan-format: 1 -->` quoted in the middle of a sentence is
+// documentation. Only a marker alone on one line declares the format, and on one line only: the inner
+// spaces are `[ \t]`, because `\s` matches the line break and accepted a marker spread over several
+// lines (R1-P4 of the external review of task-progress-log).
+export const FORMAT_MARKER = /^[ \t]*<!--[ \t]*mgr-plan-format:[ \t]*(\d+)[ \t]*-->[ \t]*$/m;
 // `### P0.1 — título livre`. O ID é o que identifica; o resto do cabeçalho é prosa do usuário.
-const TASK_HEADER = /^#{2,4}\s+(P\d+\.\d+)\b/;
+// Measured on 2026-10-01: a previous copy of this form in `scripts/measure-cost.mjs` required `###`
+// AND the em dash; a plan written with `##` gave zero done tasks, so its check could not fail (L2.6).
+// That is why the form accepts `##` to `####` and does not require the em dash. The second group is the
+// title, optional so the match is the same as without it; `.*` stops before a `\r`, so a CRLF line still
+// matches (R1-S2: the title form had been written again in a second pattern).
+export const TASK_HEADER = /^#{2,4}\s+(P\d+\.\d+)\b\s*(?:[—-]\s*)?(.*)/;
 // `- **chave:** valor` — só as chaves conhecidas entram; chave desconhecida é ignorada, não é erro.
-const FIELD = /^\s*[-*]\s+\*\*([a-z_]+):\*\*\s*(.*)$/;
+// Exported so the writer of `spec done` (`plan-progress.js`) finds the field lines with this same form.
+export const FIELD = /^\s*[-*]\s+\*\*([a-z_]+):\*\*\s*(.*)$/;
+
+// The progress block (RN-19, DT-1 of task-progress-log): derived from the `status` of each task and
+// written only by the runtime (`spec done`, `spec progress --write`). It is an additive part of format 1,
+// so a plan without it parses exactly as before.
+export const PROGRESS_OPEN = "<!-- >>> mgr-progress >>> -->";
+export const PROGRESS_CLOSE = "<!-- <<< mgr-progress <<< -->";
+const PROGRESS_ITEM = /^\s*-\s+\[( |x)\]\s+(P\d+\.\d+)\s+—\s+(.*)$/;
 
 const KNOWN_FIELDS = new Set(["priority", "depends_on", "files", "artifact", "done_when", "helper_skill", "status"]);
 
@@ -51,17 +67,26 @@ function parseList(raw) {
 }
 
 export function parse(rawText) {
-  const text = stripFencedBlocks(rawText);
-  const linhas = text.split("\n");
+  // The lines are the ones the writer reads (`rewrite` in `plan-progress.js`): the raw text with the fenced
+  // blocks blanked, split on `\n`, each one without its final `\r` by the single `withoutCr` of
+  // `managed-block.js`. A CRLF plan once read as all `todo`, because the field form ends in `$` (P1.19); a
+  // last line ending in a lone `\r` was a field for the writer and not for the parser (class C4, review of
+  // P2.42). `stripFencedBlocks` finds a fence with or without its `\r`, and the line numbers do not change.
+  const raw = stripFencedBlocks(rawText).split("\n");
+  const linhas = raw.map(withoutCr);
+  const text = linhas.join("\n");
+  const progress = parseProgress(linhas, findBorders(raw, PROGRESS_OPEN, PROGRESS_CLOSE));
   const marcador = text.match(FORMAT_MARKER);
   const tasks = [];
   let atual = null;
 
   for (const [indice, linha] of linhas.entries()) {
+    if (insideProgress(progress, indice)) continue;
     const cabecalho = linha.match(TASK_HEADER);
     if (cabecalho) {
       atual = {
         id: cabecalho[1],
+        title: cabecalho[2].trim(),
         line: indice + 1,
         priority: "",
         dependsOn: [],
@@ -104,5 +129,44 @@ export function parse(rawText) {
   return {
     format: marcador ? { declared: true, version: Number(marcador[1]) } : { declared: false, version: 0 },
     tasks,
+    progress,
   };
+}
+
+// The borders come from `findBorders` (`src/install/managed-block.js`), the same match `locateBlock` makes
+// on the write path: `spec validate` and `spec done` must see the same block. A block without its closing
+// line is reported as `closed: false`, its items running to the end, and PLAN-7 treats it as divergent.
+function parseProgress(lines, { start, end }) {
+  if (start === -1) return { present: false, closed: false, line: 0, closingLine: 0, items: [] };
+  const last = end === -1 ? lines.length : end;
+  const items = [];
+  for (let index = start + 1; index < last; index += 1) {
+    const item = PROGRESS_ITEM.exec(lines[index]);
+    if (item) items.push({ id: item[2], done: item[1] === "x", title: item[3].trim(), line: index + 1 });
+  }
+  return { present: true, closed: end !== -1, line: start + 1, closingLine: end + 1, items };
+}
+
+// Whether the 0-based line `index` is in the closed progress block, borders included. Those lines are the
+// runtime's, so they never open a task nor give a field: a task header inside the block became a task, and
+// regenerating the block from it kept a task the plan does not have (R2-P4 of the external review). The
+// writer of `spec done` skips them by this same test.
+export const insideProgress = (progress, index) => progress.closed && index >= progress.line - 1 && index <= progress.closingLine - 1;
+
+// The progress list as the status says it is: the single source the block is derived from.
+export function progressItems(tasks) {
+  return tasks.map((task) => ({ id: task.id, title: task.title, done: task.status === STATUS_DONE }));
+}
+
+// Every task ID written more than once, in the order of its second header: `{ id, line, firstLine }`, where
+// `line` is the second header and `firstLine` the first. The single answer to "is a task ID repeated?": the
+// `PLAN-12` of `spec validate` and the `task-duplicated` refusal of the writers both read it (R3-P5, class C3).
+export function repeatedTasks(tasks) {
+  const firstLine = new Map();
+  const repeated = new Map();
+  for (const task of tasks) {
+    if (!firstLine.has(task.id)) firstLine.set(task.id, task.line);
+    else if (!repeated.has(task.id)) repeated.set(task.id, { id: task.id, line: task.line, firstLine: firstLine.get(task.id) });
+  }
+  return [...repeated.values()];
 }

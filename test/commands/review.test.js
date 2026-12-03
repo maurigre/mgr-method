@@ -7,7 +7,7 @@ import path from "node:path";
 import { Buffer } from "node:buffer";
 import { review } from "../../src/commands/review.js";
 import { createReviewIo, lerArvore, lerBatch, lerRaizECommit, separarPorNulo } from "../../bin/review-io.js";
-import { ACCESS_DENIED, ancestrais, lerArquivoSemSeguir, seNaoMudou } from "../../src/sdd/review-run.js";
+import { ACCESS_DENIED, ancestorsOf as ancestrais, readFileWithoutFollowing as lerArquivoSemSeguir, lookupUnlessChanged as seNaoMudou } from "../../src/sdd/local-copy.js";
 import { getMessages } from "../../src/core/messages.js";
 import { GUIDE_PATH, PROOF_FILE, buildPrompt } from "../../src/sdd/external-review.js";
 import { readExternalReview, readReviewConsent } from "../../src/plugins/registry.js";

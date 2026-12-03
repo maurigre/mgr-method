@@ -7,11 +7,13 @@ import * as planValidator from "../sdd/plan-validator.js";
 import * as specValidator from "../sdd/spec-validator.js";
 import * as provValidator from "../sdd/prov-validator.js";
 import * as docValidator from "../sdd/doc-validator.js";
+import * as executionValidator from "../sdd/execution-validator.js";
 import * as planNext from "../sdd/plan-next.js";
 import * as specStatusModel from "../sdd/spec-status.js";
 import { ARCHIVE_DIR, SPECS_DIR, locate, slugs } from "../sdd/artifacts.js";
 import { REASONS, applyArchive, archivedWithWaivers, isWaivedEntry, planArchive } from "../sdd/archive.js";
 import { gitComLog } from "./review.js";
+import { REASONS as PROGRESS_REASONS, applyDone, applyProgress, planDone, planProgress, renderProgress } from "../sdd/plan-progress.js";
 import { blocking, findingTexts, summarize } from "../sdd/findings.js";
 import { getMessages } from "../core/messages.js";
 import { renderText } from "../core/ui-text.js";
@@ -43,16 +45,17 @@ export function specValidate({ root, cwd, flags, positional, io, M }) {
   const slug = flags.all ? null : (positional[0] || planValidator.slugFromCwd(repo, cwd));
   const recusa = recusaDeArquivada(repo, slug, io, M);
   if (recusa.refused) return recusa.exitCode;
-  // Quatro verificações, um comando: o plano (ADR-0012), a spec (ADR-0013), a proveniência
-  // (ADR-0016) e a documentação declarada no fechamento (ADR-0020). As duas primeiras leem UM
-  // arquivo por feature, a terceira vale para qualquer artefato e a quarta só para o fechamento —
-  // por isso a lista de arquivos é a UNIÃO das quatro, sem repetir quem aparece em mais de uma.
+  // Five checks, one command: the plan (ADR-0012), the spec (ADR-0013), the provenance (ADR-0016), the
+  // documentation declared at closing (ADR-0020) and the execution log (DT-2 of task-progress-log). The
+  // plan, the spec and the log are one file per feature, the provenance covers any artifact and the
+  // documentation only the closing: so the list of files is the UNION of the five, without repeats.
   const planos = planValidator.validatePlans(repo, { slug });
   const specs = specValidator.validateSpecs(repo, { slug });
   const proveniencia = provValidator.validateProvenance(repo, { slug });
   const documentacao = docValidator.validateDocs(repo, { slug });
-  const arquivos = [...new Set([...planos.files, ...specs.files, ...proveniencia.files, ...documentacao.files])];
-  const achados = [...planos.findings, ...specs.findings, ...proveniencia.findings, ...documentacao.findings];
+  const execution = executionValidator.validateExecution(repo, { slug });
+  const arquivos = [...new Set([...planos.files, ...specs.files, ...proveniencia.files, ...documentacao.files, ...execution.files])];
+  const achados = [...planos.findings, ...specs.findings, ...proveniencia.findings, ...documentacao.findings, ...execution.findings];
 
   if (!arquivos.length) {
     io.err(M.errorPrefix(M.specValidateNoSpecs(slug || path.join(repo, SPECS_DIR))));
@@ -319,5 +322,92 @@ export function specArchive({ root, flags, positional, io, M, reviewIo }) {
   // Dispensa nunca é silenciosa (resposta 3c): o aviso sai em destaque, com quem, quando e o motivo.
   if (plano.waived) io.out(io.style.bold(io.style.yellow(M.specArchiveWaived(plano.waived.by, plano.waived.at, plano.waived.reason))));
   if (plano.sddWarnings > 0) io.out(M.specArchiveSddWarnings(plano.sddWarnings));
+  return 0;
+}
+
+// Refusal code of `spec done`/`spec progress` (data, `PROGRESS_REASONS`) → line in the language. The
+// refusals of `spec progress` are a subset of these, so both commands share the table.
+const PROGRESS_REASON_LINE = {
+  [PROGRESS_REASONS.noPlan]: (M, reason) => M.specDoneNoPlan(reason.slug),
+  [PROGRESS_REASONS.unknownTask]: (M, reason) => M.specDoneUnknownTask(reason.task),
+  [PROGRESS_REASONS.dependencyOpen]: (M, reason) => M.specDoneDependencyOpen(reason.ids.join(", ")),
+  [PROGRESS_REASONS.executionFindings]: (M, reason, slug) => M.specDoneExecutionFindings(reason.codes.join(", "), slug),
+  [PROGRESS_REASONS.executionUnreadable]: (M, reason) => M.specDoneExecutionUnreadable(reason.file, reason.state),
+  [PROGRESS_REASONS.notARegularFile]: (M, reason) => M.specDoneNotRegularFile(reason.file),
+  [PROGRESS_REASONS.noPermission]: (M, reason) => M.specDoneNoPermission(reason.file),
+  [PROGRESS_REASONS.planChanged]: (M, reason) => M.specDonePlanChanged(reason.file),
+  [PROGRESS_REASONS.writeFailed]: (M, reason) => M.specDoneWriteFailed(reason.file, reason.error),
+  [PROGRESS_REASONS.blockUnclosed]: (M, reason) => M.managedBlockNoClosingLine(reason.file),
+  [PROGRESS_REASONS.planNotUtf8]: (M, reason) => M.specDonePlanNotUtf8(reason.file),
+  [PROGRESS_REASONS.taskDuplicated]: (M, reason) => M.specDoneTaskDuplicated(reason.file, reason.ids.join(", ")),
+  [PROGRESS_REASONS.blockMalformed]: (M, reason) => M.specDoneBlockMalformed(reason.file),
+};
+
+function printRefusal(io, M, header, reasons, slug) {
+  io.err(M.errorPrefix(header));
+  for (const reason of reasons) io.err(PROGRESS_REASON_LINE[reason.code](M, reason, slug));
+}
+
+// With `--json` the standard output is the JSON alone, so the two LOG-1 lines go to the error output.
+const logLine = (io, flags) => (flags.json ? io.err : io.out);
+
+// `mgr spec done <slug> <taskId>` — marks the task `done` and regenerates the progress block, in one write
+// (RN-19; DT-1, DT-3 of task-progress-log). Flag, text and exit only: the decision and the disk live in
+// `src/sdd/plan-progress.js`, which also refuses `archive`, an archived feature and an unlistable `specs/`
+// (DT-7 IN-1). The slug is always explicit, as in `spec archive`: the command changes the plan.
+export function specDone({ root, flags, positional, io, M }) {
+  const [slug, taskId] = positional;
+  if (!slug || !taskId) {
+    io.err(M.errorPrefix(M.specDoneNeedsArgs));
+    return 1;
+  }
+  const answer = (outcome, reasons) => io.out(JSON.stringify({ schemaVersion: 1, outcome, task: taskId, reasons }, null, 2));
+  const refuse = (reasons) => {
+    if (flags.json) answer("refused", reasons);
+    else printRefusal(io, M, M.specDoneRefused(slug, taskId), reasons, slug);
+    return 1;
+  };
+  const plan = planDone(root, slug, taskId);
+  if (plan.outcome === "refused") return refuse(plan.reasons);
+  if (plan.outcome === "unchanged") {
+    if (flags.json) answer("unchanged", []);
+    else io.out(M.specDoneUnchanged(taskId));
+    return 0;
+  }
+  // LOG-1: one line right before and another right after writing the plan.
+  logLine(io, flags)(M.specDoneMarking(taskId, plan.file));
+  const written = applyDone(root, plan);
+  if (written.outcome === "refused") return refuse(written.reasons);
+  logLine(io, flags)(M.specDoneMarked(taskId, plan.file));
+  if (flags.json) answer("marked", []);
+  return 0;
+}
+
+// `mgr spec progress <slug> [--write]` — the progress list derived from the status; with `--write`, the
+// block of the plan regenerated, and nothing else in the file (RN-19; DT-1 of task-progress-log).
+export function specProgress({ root, flags, positional, io, M }) {
+  const [slug] = positional;
+  if (!slug) {
+    io.err(M.errorPrefix(M.specProgressNeedsSlug));
+    return 1;
+  }
+  const answer = (items, written) => io.out(JSON.stringify({ schemaVersion: 1, tasks: items, written }, null, 2));
+  const refuse = (reasons) => {
+    printRefusal(io, M, M.specProgressRefused(slug), reasons, slug);
+    return 1;
+  };
+  const plan = planProgress(root, slug, { write: Boolean(flags.write) });
+  if (plan.outcome === "refused") return refuse(plan.reasons);
+  if (!flags.json) for (const line of renderProgress(plan.items).slice(1, -1)) io.out(line);
+  if (!flags.write || plan.current) {
+    if (flags.write) logLine(io, flags)(M.specProgressCurrent(plan.file));
+    if (flags.json) answer(plan.items, false);
+    return 0;
+  }
+  logLine(io, flags)(M.specProgressWriting(plan.file));
+  const written = applyProgress(root, plan);
+  if (written.outcome === "refused") return refuse(written.reasons);
+  logLine(io, flags)(M.specProgressWritten(plan.file));
+  if (flags.json) answer(plan.items, true);
   return 0;
 }

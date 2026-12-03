@@ -6,6 +6,7 @@ import path from "node:path";
 import { applyDone, applyProgress, markDone, planDone, planProgress, regenerateProgress } from "../../src/sdd/plan-progress.js";
 import { parse } from "../../src/sdd/plan-parser.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
+import { CHANGES, DENIALS, failingAt } from "../helpers/disk-faults.js";
 
 const PLAN_PATH = "specs/x/04-plan.md";
 const LOG_PATH = "specs/x/05-execution.md";
@@ -307,4 +308,107 @@ test("should list a plan that is not UTF-8 without writing it", () => {
   const repo = repoWithNotUtf8();
   assert.equal(planProgress(repo, "x").outcome, "listed");
   assert.deepEqual(planBytes(repo), NOT_UTF8);
+});
+
+test("should refuse no-permission when a query of the reread is denied, and plan-changed when it finds a change, keeping the plan", () => {
+  const repo = repoWith();
+  const plan = planDone(repo, "x", "P0.1");
+  const clean = failingAt(0, "EACCES");
+  assert.equal(applyDone(repo, { ...plan, text: plan.original.toString("utf8") }, { reads: clean.disk }).outcome, "written");
+  for (let failAt = 1; failAt <= clean.names.length; failAt += 1) {
+    for (const [code, expected] of [["EACCES", "no-permission"], ["EPERM", "no-permission"], ["ENOENT", "plan-changed"], ["ELOOP", "plan-changed"]]) {
+      const result = applyDone(repo, plan, { reads: failingAt(failAt, code).disk });
+      assert.deepEqual(result, { outcome: "refused", reasons: [{ code: expected, file: PLAN_PATH }] }, `${code} at query ${failAt}`);
+      assert.equal(planBytes(repo).toString("utf8"), PLAN);
+    }
+  }
+});
+
+const DUPLICATED = PLAN.replace("### P0.2 — Second", "### P0.1 — Again\n\n### P0.2 — Second");
+
+test("should refuse task-duplicated in spec done and spec progress with write, keeping every byte of the plan", () => {
+  const repo = repoWith((root) => writeFileSync(path.join(root, PLAN_PATH), DUPLICATED));
+  const reasons = [{ code: "task-duplicated", file: PLAN_PATH, ids: ["P0.1"] }];
+  assert.deepEqual(planDone(repo, "x", "P0.2"), { outcome: "refused", task: "P0.2", reasons });
+  assert.deepEqual(planProgress(repo, "x", { write: true }), { outcome: "refused", reasons });
+  assert.equal(planBytes(repo).toString("utf8"), DUPLICATED);
+});
+
+test("should refuse plan-not-utf8 alone when the plan also repeats a task", () => {
+  const repo = repoWith((root) => writeFileSync(path.join(root, PLAN_PATH), Buffer.concat([Buffer.from(DUPLICATED), Buffer.from([0xe9, 0x0a])])));
+  assert.deepEqual(planDone(repo, "x", "P0.2").reasons.map((reason) => reason.code), ["plan-not-utf8"]);
+});
+
+test("should list a plan that repeats a task without writing it", () => {
+  const repo = repoWith((root) => writeFileSync(path.join(root, PLAN_PATH), DUPLICATED));
+  assert.equal(planProgress(repo, "x").outcome, "listed");
+});
+
+test("should refuse progress-block-malformed in spec progress with write and keep every byte of the plan", () => {
+  const text = PLAN.replace("# Plan\n", "# Plan\n<!-- <<< mgr-progress <<< -->\r\r\n");
+  const repo = repoWith((root) => writeFileSync(path.join(root, PLAN_PATH), text));
+  assert.deepEqual(planProgress(repo, "x", { write: true }).reasons, [{ code: "progress-block-malformed", file: PLAN_PATH }]);
+  assert.equal(planBytes(repo).toString("utf8"), text);
+});
+
+const INNER_ANCESTOR_QUERIES = [3, 4];
+
+test("should refuse no-permission when a query of the first read is denied, and a refusal of the plan state when it changed, never an exception", () => {
+  const repo = repoWith();
+  const clean = failingAt(0, "EACCES");
+  assert.equal(planDone(repo, "x", "P0.1", { reads: clean.disk }).outcome, "marked");
+  for (let failAt = 1; failAt <= clean.names.length; failAt += 1) {
+    const where = (code) => `${code} at query ${failAt} (${clean.names[failAt - 1]})`;
+    for (const code of DENIALS) {
+      const { reasons } = planDone(repo, "x", "P0.1", { reads: failingAt(failAt, code).disk });
+      assert.deepEqual(reasons.map((reason) => reason.code), ["no-permission"], where(code));
+    }
+    const expected = INNER_ANCESTOR_QUERIES.includes(failAt) ? "no-plan" : "not-a-regular-file";
+    for (const code of CHANGES) {
+      const { reasons } = planDone(repo, "x", "P0.1", { reads: failingAt(failAt, code).disk });
+      assert.deepEqual(reasons.map((reason) => reason.code), [expected], where(code));
+    }
+  }
+});
+
+test("should refuse plan-changed, not no-permission, when the feature folder is swapped for one that cannot be read before the write", () => {
+  const repo = repoWith();
+  const plan = planDone(repo, "x", "P0.1");
+  renameSync(path.join(repo, "specs", "x"), path.join(repo, "specs", "x-old"));
+  mkdirSync(path.join(repo, "specs", "x"));
+  writeFileSync(path.join(repo, PLAN_PATH), PLAN);
+  chmodSync(path.join(repo, "specs", "x"), 0o000);
+  try {
+    assert.deepEqual(applyDone(repo, plan).reasons, [{ code: "plan-changed", file: PLAN_PATH }]);
+  } finally {
+    chmodSync(path.join(repo, "specs", "x"), 0o700);
+  }
+});
+
+test("should refuse no-permission when the feature folder lost its permission before the write", () => {
+  const repo = repoWith();
+  const plan = planDone(repo, "x", "P0.1");
+  chmodSync(path.join(repo, "specs", "x"), 0o000);
+  try {
+    assert.deepEqual(applyDone(repo, plan).reasons, [{ code: "no-permission", file: PLAN_PATH }]);
+  } finally {
+    chmodSync(path.join(repo, "specs", "x"), 0o700);
+  }
+});
+
+test("should refuse not-a-regular-file when the feature folder is swapped for a link while the plan is read", () => {
+  const repo = repoWith();
+  const feature = path.join(repo, "specs", "x");
+  const { disk } = failingAt(0, "EACCES", (_query, count) => {
+    if (count !== INNER_ANCESTOR_QUERIES[0]) return;
+    renameSync(feature, `${feature}-old`);
+    symlinkSync(`${feature}-old`, feature);
+  });
+  assert.deepEqual(planDone(repo, "x", "P0.1", { reads: disk }).reasons, [{ code: "not-a-regular-file", file: PLAN_PATH }]);
+});
+
+test("should name every repeated task ID, sorted, in the task-duplicated refusal", () => {
+  const twice = PLAN.replace("### P0.2 — Second", "### P0.2 — Twice\n\n### P0.2 — Second\n\n### P0.1 — Again");
+  const repo = repoWith((root) => writeFileSync(path.join(root, PLAN_PATH), twice));
+  assert.deepEqual(planDone(repo, "x", "P0.1").reasons, [{ code: "task-duplicated", file: PLAN_PATH, ids: ["P0.1", "P0.2"] }]);
 });

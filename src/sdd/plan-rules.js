@@ -2,7 +2,7 @@
 //
 // Duas famílias, e a distinção é o que protege quem já tem plano escrito:
 //
-//   CONSISTÊNCIA (PLAN-1, PLAN-2, PLAN-3, PLAN-6, PLAN-7) — rodam SEMPRE, sobre os campos que existirem
+//   CONSISTÊNCIA (PLAN-1, PLAN-2, PLAN-3, PLAN-6, PLAN-7, PLAN-12) — rodam SEMPRE, sobre os campos que existirem
 //   (a PLAN-7, sobre o bloco de progresso, só quando o bloco existe). Um plano
 //   legado que declare `depends_on` ganha verificação de dependência de graça, sem migrar nada.
 //
@@ -10,7 +10,7 @@
 //   ausência de algo que o autor nunca prometeu: 3 dos 9 planos em disco são mistos e nenhum tem
 //   `done_when`; inferir formato os reprovaria 35 vezes.
 import { create } from "./findings.js";
-import { STATUS_VALUES, priorityLevel, progressItems } from "./plan-parser.js";
+import { STATUS_VALUES, priorityLevel, progressItems, repeatedTasks } from "./plan-parser.js";
 import { text } from "../core/ui-text.js";
 
 const MAX_FILES = 3;
@@ -51,8 +51,21 @@ export function checkConsistency(parsed, file) {
 
   findings.push(...detectCycles(parsed, file, gravidade));
   findings.push(...checkStatus(parsed, file));
+  findings.push(...checkDuplicates(parsed, file, gravidade));
   findings.push(...checkProgress(parsed, file, gravidade));
   return findings;
+}
+
+// PLAN-12 — a task ID written more than once (R3-P5 of the external review, class C3). The ID is the identity
+// of a task (ADR-0012): with two headers for one ID, `depends_on`, `spec next` and `spec done` each pick one,
+// and the progress block cannot be derived. One finding per repeated ID, at its second header.
+function checkDuplicates(parsed, file, severity) {
+  return repeatedTasks(parsed.tasks).map(({ id, line, firstLine }) => create({
+    code: "PLAN-12", severity, file, line, task: id,
+    message: text("artifactPlan12Message", id, firstLine),
+    remediation: text("artifactPlan12Remediation"),
+    example: text("artifactPlan12Example"),
+  }));
 }
 
 // PLAN-7 — the progress block diverges from the status (RN-19; DT-1 of task-progress-log). Runs only when

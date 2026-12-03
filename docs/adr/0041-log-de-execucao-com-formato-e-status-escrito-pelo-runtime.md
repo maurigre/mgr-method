@@ -74,3 +74,18 @@ O ADR-0014 fixou o `status` como fonte única do estado da task, com vocabulári
 - **Risco:** o comando seguir um link e gravar fora do repositório. — **Mitigação:** leitura sem seguir
   link em nenhum componente do caminho, e o slug aceito só se estiver em `specs/`. — **proved by:** os
   casos de link, ancestral trocado e slug com `..` em `test/sdd/plan-progress-disk.test.js`.
+
+## Emenda de 2026-12-02 — revisão externa, rodada 3 (task-progress-log, spec §18)
+
+A Decision diz "Plano sem bloco tem os mesmos achados de antes", e a Negative diz que um plano CRLF pode
+ganhar achados que não tinha. As duas frases se contradiziam (R3-S1). Valem assim:
+
+- **Plano sem bloco não ganha `PLAN-7`.** Os achados de um plano sem bloco mudam em três casos: a leitura
+  CRLF, declarada em Negative; a regra nova `PLAN-12` (ID de task escrito mais de uma vez; `PLAN-8` a
+  `PLAN-11` estão reservados pela spec do `process-guardrails`); e o marcador de formato escrito em várias
+  linhas, que deixou de declarar o formato (R1-P4): o plano ganha `PLAN-0`, perde `PLAN-4`, e a
+  consistência passa a aviso.
+- **A escrita recusa, sem gravar, mais estados do plano:** `progress-block-unclosed` (bloco aberto sem
+  fecho), `plan-not-utf8` (bytes que não voltam iguais da decodificação), `task-duplicated` (ID repetido) e
+  `progress-block-malformed` (borda seguida de mais de um `\r`), além dos que a Decision lista.
+- **A releitura distingue permissão de troca:** sem permissão é `no-permission`; trocado é `plan-changed`.

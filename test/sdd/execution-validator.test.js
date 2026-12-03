@@ -4,7 +4,9 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readLog, validateExecution } from "../../src/sdd/execution-validator.js";
-import { readLocalCopy } from "../../src/sdd/local-copy.js";
+import { DISK_QUERIES, readLocalCopy } from "../../src/sdd/local-copy.js";
+import { CHANGES, DENIALS, failingAt } from "../helpers/disk-faults.js";
+import { getMessages } from "../../src/core/messages.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
 
 const LOG = "specs/x/05-execution.md";
@@ -203,7 +205,7 @@ for (const [name, replace] of FOLDER_SWAPS) {
       replace(root);
       return readLocalCopy(root, file);
     };
-    assert.deepEqual(readLog(repo, LOG, swapThenRead), { state: "ancestor-swapped" });
+    assert.deepEqual(readLog(repo, LOG, { read: swapThenRead }), { state: "ancestor-swapped" });
   });
 }
 
@@ -214,4 +216,95 @@ test("should read as regular a log whose folders were not swapped", () => {
 
 test("should read as absent a log that does not exist when no folder was swapped", () => {
   assert.deepEqual(readLog(repoWith(() => {}), LOG), { state: "absent" });
+});
+
+const SPECS_STATES = [
+  ["a link to a folder holding the feature", (repo) => {
+    const target = tempDir("execution-validator-target-");
+    mkdirSync(path.join(target, "x"));
+    writeFileSync(path.join(target, "x", "05-execution.md"), MARKED_LOG_WITHOUT_BLOCKS);
+    symlinkSync(target, path.join(repo, "specs"));
+  }, "ancestor-swapped"],
+  ["a link to an empty folder", (repo) => symlinkSync(tempDir("execution-validator-target-"), path.join(repo, "specs")), "ancestor-swapped"],
+  ["a dangling link", (repo) => symlinkSync(path.join(repo, "nowhere"), path.join(repo, "specs")), "ancestor-swapped"],
+  ["a regular file", (repo) => writeFileSync(path.join(repo, "specs"), "not a folder\n"), "ancestor-swapped"],
+];
+
+for (const [name, prepare, state] of SPECS_STATES) {
+  for (const slug of [null, "x"]) {
+    test(`should warn once with EXEC-0 and ${state}, without reading through it, when specs is ${name} and the slug is ${slug ?? "absent"}`, () => {
+      const repo = tempDir("execution-validator-");
+      prepare(repo);
+      const result = validateExecution(repo, { slug });
+      assert.deepEqual(result.files, [SPECS_PATTERN]);
+      assert.deepEqual(result.findings.map((finding) => [finding.code, finding.file, finding.message.includes(SPECS_PATTERN)]), [["EXEC-0", SPECS_PATTERN, true]]);
+    });
+  }
+}
+
+test("should read as no-permission, not ancestor-swapped, a log whose folder lost its permission during the read", () => {
+  const repo = repoWith((root) => writeFileSync(path.join(root, LOG), MARKED_LOG_WITHOUT_BLOCKS));
+  const readThenLock = (root, file, disk) => {
+    const copy = readLocalCopy(root, file, disk);
+    chmodSync(path.join(root, "specs"), 0o000);
+    return copy;
+  };
+  try {
+    assert.deepEqual(readLog(repo, LOG, { read: readThenLock }), { state: "no-permission" });
+  } finally {
+    chmodSync(path.join(repo, "specs"), 0o700);
+  }
+});
+
+const LOG_STATES = ["regular", "absent", "unexpected-type", "no-permission", "ancestor-swapped"];
+const SPECS_STATE = (code) => (DENIALS.includes(code) ? "no-permission" : "ancestor-swapped");
+
+test("should answer a log state and EXEC findings, never an exception, when any disk query of the validation fails", () => {
+  const repo = repoWith((root) => writeFileSync(path.join(root, LOG), MARKED_LOG_WITHOUT_BLOCKS));
+  const clean = failingAt(0, "EACCES");
+  validateExecution(repo, { disk: clean.disk });
+  assert.deepEqual(clean.names.slice(0, 3), ["lstat", "readdir", "lstat"]);
+  for (let failAt = 1; failAt <= clean.names.length; failAt += 1) {
+    for (const code of [...DENIALS, ...CHANGES]) {
+      const where = `${code} at query ${failAt} (${clean.names[failAt - 1]})`;
+      assert.ok(LOG_STATES.includes(readLog(repo, LOG, { disk: failingAt(failAt, code).disk }).state), where);
+      const { findings } = validateExecution(repo, { disk: failingAt(failAt, code).disk });
+      assert.ok(findings.every((finding) => /^EXEC-[0-3]$/.test(finding.code)), where);
+      if (failAt <= 3) {
+        assert.deepEqual(findings.map((finding) => [finding.code, finding.message]),
+          [["EXEC-0", getMessages("en").artifactExec0Message(SPECS_PATTERN, SPECS_STATE(code))]], where);
+      }
+    }
+  }
+});
+
+test("should warn once with EXEC-0 and ancestor-swapped when specs is swapped for another folder while it is listed", () => {
+  const repo = repoWith((root) => writeFileSync(path.join(root, LOG), MARKED_LOG_WITHOUT_BLOCKS));
+  const swapWhileListing = (folder, options) => {
+    const entries = DISK_QUERIES.readdir(folder, options);
+    renameSync(path.join(repo, "specs"), path.join(repo, "specs-old"));
+    mkdirSync(path.join(repo, "specs", "x"), { recursive: true });
+    return entries;
+  };
+  const result = validateExecution(repo, { disk: { ...DISK_QUERIES, readdir: swapWhileListing } });
+  assert.deepEqual(result.findings.map((finding) => [finding.code, finding.file]), [["EXEC-0", SPECS_PATTERN]]);
+  assert.match(result.findings[0].message, /a folder above it is not a real directory/);
+});
+
+test("should warn once with EXEC-0 and ancestor-swapped when specs is swapped while listed for a link to a folder without permission", () => {
+  const repo = repoWith((root) => writeFileSync(path.join(root, LOG), MARKED_LOG_WITHOUT_BLOCKS));
+  const locked = tempDir("execution-validator-locked-");
+  chmodSync(locked, 0o000);
+  const swapThenList = (folder, options) => {
+    renameSync(path.join(repo, "specs"), path.join(repo, "specs-old"));
+    symlinkSync(locked, path.join(repo, "specs"));
+    return DISK_QUERIES.readdir(folder, options);
+  };
+  try {
+    const result = validateExecution(repo, { disk: { ...DISK_QUERIES, readdir: swapThenList } });
+    assert.deepEqual(result.findings.map((finding) => [finding.code, finding.message]),
+      [["EXEC-0", getMessages("en").artifactExec0Message(SPECS_PATTERN, "ancestor-swapped")]]);
+  } finally {
+    chmodSync(locked, 0o700);
+  }
 });

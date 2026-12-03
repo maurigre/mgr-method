@@ -10,9 +10,9 @@ import { closeSync, fchmodSync, lstatSync, openSync, renameSync, rmSync, writeFi
 import path from "node:path";
 import { UsageError } from "../core/errors.js";
 import { stripFencedBlocks } from "../core/markdown.js";
-import { locateBlock } from "../install/managed-block.js";
-import { FIELD, FORMAT_MARKER, PLAN_FILE, PROGRESS_CLOSE, PROGRESS_OPEN, STATUS_DONE, insideProgress, parse, progressItems, withoutCr } from "./plan-parser.js";
-import { ACCESS_DENIED, ancestorsOf, lookupUnlessChanged, readLocalCopy, sameAncestors } from "./local-copy.js";
+import { locateBlock, withoutCr } from "../install/managed-block.js";
+import { FIELD, FORMAT_MARKER, PLAN_FILE, PROGRESS_CLOSE, PROGRESS_OPEN, STATUS_DONE, insideProgress, parse, progressItems, repeatedTasks } from "./plan-parser.js";
+import { ACCESS_DENIED, DISK_QUERIES, ancestorsChange, lookupUnlessChanged, readLocalCopy, readState } from "./local-copy.js";
 import { SPECS_DIR, slugs } from "./artifacts.js";
 import { EXECUTION_FILE, readLog } from "./execution-validator.js";
 import { parse as parseLog } from "./execution-parser.js";
@@ -31,6 +31,8 @@ export const REASONS = Object.freeze({
   writeFailed: "write-failed",
   blockUnclosed: "progress-block-unclosed",
   planNotUtf8: "plan-not-utf8",
+  taskDuplicated: "task-duplicated",
+  blockMalformed: "progress-block-malformed",
 });
 
 const TITLE = /^#\s/;
@@ -89,7 +91,7 @@ function markStatus(lines, visible, parsed, taskId, cr) {
 // Where a new block is born (DT-1): right after the `# ` title; without a title, right after the format
 // marker; without both, at the top.
 function birthLine(visible) {
-  const title = visible.findIndex((line) => TITLE.test(line));
+  const title = visible.findIndex((line) => TITLE.test(withoutCr(line)));
   if (title !== -1) return title + 1;
   const marker = visible.findIndex((line) => FORMAT_MARKER.test(withoutCr(line)));
   return marker + 1;
@@ -168,6 +170,18 @@ function unclosedReasons(text, file) {
   }
 }
 
+// A line that is a border followed by more than one `\r` is a border for neither the parser nor the writer
+// (R2-S1), so a write would add a new block and leave that line, and the old block, in the plan. It is refused
+// as the unclosed block is (class C4 of the external review).
+const withoutEveryCr = (line) => line.replace(/\r+$/, "");
+const nearBorder = (line) => withoutCr(line) !== withoutEveryCr(line) && BORDERS.includes(withoutEveryCr(line));
+function malformedReasons(text, file) {
+  return stripFencedBlocks(text).split("\n").some(nearBorder) ? [{ code: REASONS.blockMalformed, file }] : [];
+}
+
+// Every reason the block cannot be written over.
+const blockReasons = (text, file) => [...unclosedReasons(text, file), ...malformedReasons(text, file)];
+
 // The decision of `spec done` over a plan already read as a regular file. `facts` is `{ taskId, text,
 // parsed, execution: { state, file, findings } }`, where `findings` are the `EXEC-*` of the log with the
 // target task treated as `done`. An unknown task is refused alone, as a precondition; the other refusals
@@ -176,7 +190,7 @@ function unclosedReasons(text, file) {
 export function decideDone({ taskId, text, parsed, execution, file = PLAN_FILE }) {
   const task = parsed.tasks.find((candidate) => candidate.id === taskId);
   if (!task) return refused([{ code: REASONS.unknownTask, task: taskId }]);
-  const reasons = [...dependencyReasons(parsed, task), ...executionReasons(execution, taskId), ...unclosedReasons(text, file)];
+  const reasons = [...dependencyReasons(parsed, task), ...executionReasons(execution, taskId), ...blockReasons(text, file)];
   if (reasons.length) return refused(reasons);
   const marked = markDone(text, parsed, taskId, { file });
   return marked === text ? { outcome: "unchanged", reasons: [] } : { outcome: "marked", reasons: [], text: marked };
@@ -184,12 +198,12 @@ export function decideDone({ taskId, text, parsed, execution, file = PLAN_FILE }
 
 // ---- Disk (DT-7 IN-1). One read feeds the decision, and the write rereads before it replaces the plan.
 
-// IN-1: each state of the plan on disk becomes a refusal, never an exception.
-const ANCESTOR_REFUSALS = { blocked: REASONS.notARegularFile, denied: REASONS.noPermission, absent: REASONS.noPlan };
-const COPY_REFUSALS = {
-  absent: REASONS.noPlan, directory: REASONS.notARegularFile, link: REASONS.notARegularFile,
-  other: REASONS.notARegularFile, unreadable: REASONS.noPermission,
-};
+// IN-1: each state of the plan on disk becomes a refusal, never an exception: one map, from the single
+// vocabulary of the reader (`readState`).
+const STATE_REFUSALS = Object.freeze({
+  absent: REASONS.noPlan, "unexpected-type": REASONS.notARegularFile,
+  "ancestor-swapped": REASONS.notARegularFile, "no-permission": REASONS.noPermission,
+});
 
 function refusal(code, slug, file) {
   return code === REASONS.noPlan ? { code, slug } : { code, file };
@@ -203,17 +217,19 @@ function slugRefusals(repo, slug) {
   return Array.isArray(known) && known.includes(slug) ? [] : [{ code: REASONS.noPlan, slug }];
 }
 
-// The plan read as in the execution validator (P1.7): ancestors first, then the file without following a link.
-function readPlan(repo, slug) {
+// The plan read by `readState`, as the log (P1.7) and the provenance: ancestors first, then the file without
+// following a link, then the ancestors confirmed by identity, so a folder swapped in between is
+// `not-a-regular-file` (DT-7 IN-1, `ancestor-swapped`) and one that lost its permission is `no-permission`
+// (class C1 of the external review, reviews of P2.46 and P2.50). `reads` replaces the disk queries only in the
+// tests.
+function readPlan(repo, slug, reads) {
   const refusals = slugRefusals(repo, slug);
   if (refusals.length) return { refused: refusals };
   const file = path.posix.join(SPECS_DIR, slug, PLAN_FILE);
-  const ancestors = ancestorsOf(repo, file);
-  if (ancestors.state !== "clear") return { refused: [refusal(ANCESTOR_REFUSALS[ancestors.state], slug, file)] };
-  const copy = readLocalCopy(repo, file);
-  if (copy.kind !== "file") return { refused: [refusal(COPY_REFUSALS[copy.kind], slug, file)] };
-  const text = copy.content.toString("utf8");
-  return { file, ancestors: ancestors.ids, original: copy.content, text, parsed: parse(text) };
+  const read = readState(repo, file, { disk: reads });
+  if (read.state !== "regular") return { refused: [refusal(STATE_REFUSALS[read.state], slug, file)] };
+  const text = read.content.toString("utf8");
+  return { file, ancestors: read.ancestors, original: read.content, text, parsed: parse(text) };
 }
 
 // Both commands write the plan from its text, so bytes that are not UTF-8 would come back as `EF BF BD`
@@ -221,6 +237,21 @@ function readPlan(repo, slug) {
 // check of its content, in both commands, with the file untouched; listing it without writing is not refused.
 function encodingRefusals(plan) {
   return Buffer.from(plan.text, "utf8").equals(plan.original) ? [] : [{ code: REASONS.planNotUtf8, file: plan.file }];
+}
+
+// A task ID written twice makes the plan ambiguous for both commands: `spec done` marked one header and
+// derived the block from both, and the block came out with two lines and `PLAN-7` (R3-P5, class C3). Such a
+// plan is refused alone, after the encoding, before any other check of its content.
+function duplicateRefusals(plan) {
+  const ids = repeatedTasks(plan.parsed.tasks).map((repeated) => repeated.id).sort();
+  return ids.length ? [{ code: REASONS.taskDuplicated, file: plan.file, ids }] : [];
+}
+
+// The plan can be written only when its bytes are UTF-8 (they come back as they are) and its task IDs are
+// unique (otherwise the task to mark and the block are ambiguous).
+function contentRefusals(plan) {
+  const encoding = encodingRefusals(plan);
+  return encoding.length ? encoding : duplicateRefusals(plan);
 }
 
 // The `EXEC-*` of the target task, with it treated as `done` (DT-3), from the same reading the validator does.
@@ -232,11 +263,11 @@ function executionFacts(repo, slug, parsed, taskId) {
   return { state: log.state, file, findings: check(execParsed, plan, file, { readState: log.state }) };
 }
 
-export function planDone(repo, slug, taskId) {
-  const plan = readPlan(repo, slug);
+export function planDone(repo, slug, taskId, { reads = DISK_QUERIES } = {}) {
+  const plan = readPlan(repo, slug, reads);
   if (plan.refused) return { outcome: "refused", task: taskId, reasons: plan.refused };
-  const encoding = encodingRefusals(plan);
-  if (encoding.length) return { outcome: "refused", task: taskId, reasons: encoding };
+  const content = contentRefusals(plan);
+  if (content.length) return { outcome: "refused", task: taskId, reasons: content };
   const execution = executionFacts(repo, slug, plan.parsed, taskId);
   const decision = decideDone({ taskId, text: plan.text, parsed: plan.parsed, execution, file: plan.file });
   if (decision.outcome !== "marked") return { ...decision, task: taskId, file: plan.file };
@@ -244,16 +275,16 @@ export function planDone(repo, slug, taskId) {
 }
 
 // `spec progress`: the list from the status, and with `write` the plan with the block regenerated.
-export function planProgress(repo, slug, { write = false } = {}) {
-  const plan = readPlan(repo, slug);
+export function planProgress(repo, slug, { write = false, reads = DISK_QUERIES } = {}) {
+  const plan = readPlan(repo, slug, reads);
   if (plan.refused) return { outcome: "refused", reasons: plan.refused };
   const items = progressItems(plan.parsed.tasks);
   const result = { outcome: "listed", reasons: [], file: plan.file, items };
   if (!write) return result;
-  const encoding = encodingRefusals(plan);
-  if (encoding.length) return { outcome: "refused", reasons: encoding };
-  const unclosed = unclosedReasons(plan.text, plan.file);
-  if (unclosed.length) return { outcome: "refused", reasons: unclosed };
+  const content = contentRefusals(plan);
+  if (content.length) return { outcome: "refused", reasons: content };
+  const blocked = blockReasons(plan.text, plan.file);
+  if (blocked.length) return { outcome: "refused", reasons: blocked };
   const text = regenerateProgress(plan.text, plan.parsed, { file: plan.file });
   return { ...result, ancestors: plan.ancestors, original: plan.original, text, current: text === plan.text };
 }
@@ -264,13 +295,19 @@ const DISK = { writeFileSync, closeSync, renameSync, rmSync };
 // its ancestors by identity with the ones of that read, so a folder swapped for another holding the same
 // bytes is `plan-changed` too (R1-P1 of the external review); the new text goes to a temporary file in the same folder, created exclusively, and
 // enters by `rename`. Declared limit (DT-7 IN-1): a swap between the reread and the `rename` is not detected.
-// `injected` replaces some of the disk calls, only in the tests, to make the write fail.
+// `injected` replaces some of the disk calls, only in the tests, to make the write fail; `injected.reads`
+// replaces the queries of the reread, to make one of them fail. A swap of the ancestors is checked first and is
+// `plan-changed`, whatever the swapped folder holds; then a reread the permission denies is `no-permission`
+// (DT-7 IN-1): the plan may be unchanged, it just cannot be confirmed (class C1, reviews of P2.32 and P2.46).
 function writePlan(repo, plan, injected = {}) {
   const disk = { ...DISK, ...injected };
-  const again = readLocalCopy(repo, plan.file);
-  if (again.kind !== "file" || !again.content.equals(plan.original) || !sameAncestors({ ids: plan.ancestors }, repo, plan.file)) {
-    return { outcome: "refused", reasons: [{ code: REASONS.planChanged, file: plan.file }] };
-  }
+  const reads = injected.reads ?? DISK_QUERIES;
+  const again = readLocalCopy(repo, plan.file, reads);
+  const change = ancestorsChange({ ids: plan.ancestors }, repo, plan.file, reads);
+  const changed = { outcome: "refused", reasons: [{ code: REASONS.planChanged, file: plan.file }] };
+  if (change === "changed") return changed;
+  if (change === "denied" || again.kind === "unreadable") return { outcome: "refused", reasons: [{ code: REASONS.noPermission, file: plan.file }] };
+  if (again.kind !== "file" || !again.content.equals(plan.original)) return changed;
   const absolute = path.join(repo, plan.file);
   const temporary = path.join(path.dirname(absolute), `.${PLAN_FILE}.${process.pid}.${Date.now()}.tmp`);
   const failed = (error) => ({ outcome: "refused", reasons: [{ code: REASONS.writeFailed, file: plan.file, error: error.code ?? "UNKNOWN" }] });

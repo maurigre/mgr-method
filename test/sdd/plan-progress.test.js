@@ -119,7 +119,9 @@ test("should refuse a closing border in a second carriage return, which neither 
   const closing = `${CLOSE}\r\r\n`;
   const text = PLAN.replace("Intro.\n", `${OPEN}\n- [ ] P0.1 — First\n- [ ] P0.2 — Second\n${closing}`);
   assert.equal(parse(text).progress.closed, false);
-  assert.deepEqual(decide(text, "P0.1").reasons, [{ code: "progress-block-unclosed", file: "04-plan.md" }]);
+  assert.deepEqual(decide(text, "P0.1").reasons, [
+    { code: "progress-block-unclosed", file: "04-plan.md" }, { code: "progress-block-malformed", file: "04-plan.md" },
+  ]);
 });
 
 test("should refuse with unknown-task when the plan has no such task", () => {
@@ -181,6 +183,8 @@ const REASON_KEYS = {
   "write-failed": ["specDoneWriteFailed", ["specs/x/04-plan.md", "EACCES"]],
   "progress-block-unclosed": ["managedBlockNoClosingLine", ["specs/x/04-plan.md"]],
   "plan-not-utf8": ["specDonePlanNotUtf8", ["specs/x/04-plan.md"]],
+  "task-duplicated": ["specDoneTaskDuplicated", ["specs/x/04-plan.md", "P0.1"]],
+  "progress-block-malformed": ["specDoneBlockMalformed", ["specs/x/04-plan.md"]],
 };
 
 test("should have one message key for every refusal code, and no key for a code that does not exist", () => {
@@ -266,4 +270,41 @@ test("should add the status line of a task outside the block when a status field
   const marked = parse(markedPlan(text, "P0.2"));
   assert.equal(marked.tasks.find((task) => task.id === "P0.2").status, "done");
   assert.deepEqual(parse(text).tasks.find((task) => task.id === "P0.2").dependsOn, ["P0.1"]);
+});
+
+for (const [name, border] of [["opening", OPEN], ["closing", CLOSE]]) {
+  test(`should refuse progress-block-malformed for an ${name} border followed by more than one carriage return`, () => {
+    for (const ending of ["\r\r", "\r\r\r"]) {
+      const text = PLAN.replace("Intro.\n", `${border}${ending}\n`);
+      assert.ok(decide(text, "P0.1").reasons.some((reason) => reason.code === "progress-block-malformed"), JSON.stringify(ending));
+    }
+  });
+}
+
+test("should accept a border followed by a single carriage return, as in a CRLF plan", () => {
+  const text = PLAN.replaceAll("\n", "\r\n").replace("Intro.\r\n", `${OPEN}\r\n- [ ] P0.1 — First\r\n- [ ] P0.2 — Second\r\n${CLOSE}\r\n`);
+  assert.equal(decide(text, "P0.1").outcome, "marked");
+});
+
+const LINE_ENDINGS = [
+  ["LF", (text) => text],
+  ["CRLF", (text) => text.replaceAll("\n", "\r\n")],
+  ["a lone carriage return at the end of the file", (text) => text.replace(/\n$/, "\r")],
+  ["a prose line ending in two carriage returns", (text) => text.replace("Intro.\n", "Intro.\r\r\n")],
+];
+
+for (const [name, withEnding] of LINE_ENDINGS) {
+  test(`should give a plan with ${name} that the parser reads back with the task done and the block equal to the status`, () => {
+    const text = withEnding(PLAN.replace("- **depends_on:** [P0.1]\n", "- **depends_on:** [P0.1]\n- **status:** todo\n"));
+    const marked = markedPlan(text, "P0.2");
+    const reparsed = parse(marked);
+    assert.equal(reparsed.tasks.find((task) => task.id === "P0.2").status, "done");
+    assert.equal(reparsed.progress.closed, true);
+    assert.deepEqual(reparsed.progress.items.map(({ id, done, title }) => ({ id, title, done })), progressItems(reparsed.tasks));
+    assert.equal(markedPlan(marked, "P0.2"), marked);
+  });
+}
+
+test("should accept, not refuse as malformed, a prose line that ends in more than one carriage return", () => {
+  assert.equal(decide(PLAN.replace("Intro.\n", "Intro.\r\r\n"), "P0.1").outcome, "marked");
 });

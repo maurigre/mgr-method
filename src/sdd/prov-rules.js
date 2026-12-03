@@ -8,6 +8,8 @@
 // Nenhuma regra roda fora de POSIÇÃO DE MARCA. Etiqueta citada em prosa é citação, não asserção, e
 // essa é a única definição sob a qual nenhum artefato existente é reprovado (invariante 3 da spec).
 import { create } from "./findings.js";
+import { UNREADABLE_STATES } from "./local-copy.js";
+import { InvariantError } from "../core/errors.js";
 import {
   checkPointer, POINTER_ESCAPES_ROOT, POINTER_NO_FILE, POINTER_NO_LINE,
 } from "./provenance.js";
@@ -63,6 +65,22 @@ function pendenciaEmFeatureFechada(mark, file) {
     message: text("artifactProv3Message", mark.form),
     remediation: text("artifactProv3Remediation"),
     example: text("artifactProv3Example"),
+  });
+}
+
+// PROV-0: a canonical artifact the status lists as present that cannot be read as a regular file (link,
+// directory, FIFO, no permission, a folder above swapped). Before task-progress-log it was read through the
+// link and checked; reading without following it must not turn that into silence (R3-P6 of the external
+// review, class C1). A warning with the path and the state, as `EXEC-0` is for the log.
+// The state must be one of `UNREADABLE_STATES`, the vocabulary of the reader: any other has no sentence, and
+// the finding is refused before it exists (DES-2), as `create` refuses one with no message.
+export function unreadableArtifact(file, state) {
+  if (!UNREADABLE_STATES.includes(state)) throw new InvariantError("invariantFindingNoMessage", ["PROV-0"]);
+  return create({
+    code: "PROV-0", severity: "warning", file,
+    message: text("artifactProv0Message", file, state),
+    remediation: text("artifactProv0Remediation"),
+    example: text("artifactProv0Example"),
   });
 }
 

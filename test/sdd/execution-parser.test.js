@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { NOT_RETURNED, parse } from "../../src/sdd/execution-parser.js";
+import { NOT_RETURNED, ROW_PROBLEM_CODES, parse } from "../../src/sdd/execution-parser.js";
 
 const HEADER = "| task | agente | modelo | esforço | tokens | chamadas | determinado | linhas |\n|---|---|---|---|---|---|---|---|";
 
@@ -85,7 +85,6 @@ test("should accept the em dash in tokens and calls only as a pair, and in deliv
   assert.deepEqual(problems, [{ code: "tokens-invalid", line: 6, task: "P0.2", value: "—" }]);
 });
 
-
 const CRLF_SOURCE = [
   "<!-- mgr-execution-format: 1 -->",
   "## P0.1 — First",
@@ -150,12 +149,89 @@ test("should end the task block at a level-2 heading separated by a tab", () => 
   assert.deepEqual(blocks.map((block) => block.fields), [{ files: "a.js" }]);
 });
 
-test("should end the task block at a bare level-2 heading", () => {
-  const { blocks } = parse("## P0.1 — First task\n##\n- **review:** independent\n");
-  assert.deepEqual(blocks[0].fields, {});
+const ENDS_THE_BLOCK = ["# Title", "#", "#\tTitle", "## Notes", "##\tNotes", "##", " ## Notes", "  ## Notes", "   ## Notes", "   # Title"];
+const STAYS_IN_THE_BLOCK = ["### Notes", "#### Notes", "##### Notes", "###### Notes", "    ## Notes", "\t## Notes", "##Notes", "#Title", "## Notes", "# Title"];
+
+for (const heading of ENDS_THE_BLOCK) {
+  test(`should end the task block at the heading ${JSON.stringify(heading)}`, () => {
+    const { blocks } = parse(`## P0.1 — First task\n${heading}\n- **review:** independent\n`);
+    assert.deepEqual(blocks[0].fields, {});
+  });
+}
+
+for (const heading of STAYS_IN_THE_BLOCK) {
+  test(`should keep the task block open across the line ${JSON.stringify(heading)}`, () => {
+    const { blocks } = parse(`## P0.1 — First task\n${heading}\n- **review:** independent\n`);
+    assert.deepEqual(blocks[0].fields, { review: "independent" });
+  });
+}
+
+const OPENS_A_BLOCK = [["## P0.1 — Title", "Title"], ["##\tP0.1\t—\tTitle", "Title"]];
+const OPENS_NO_BLOCK = ["## P0.1 - Title", "### P0.1 — Title", " ## P0.1 — Title", "## P0.1 — Title", "## P0.1 — Title", "##P0.1 — Title", "# P0.1 — Title", "## P0.1 — Title", "## P0.1— Title", "## P0.1 —Title"];
+
+for (const [header, title] of OPENS_A_BLOCK) {
+  test(`should open a task block at the header ${JSON.stringify(header)}`, () => {
+    assert.deepEqual(parse(`${header}\n`).blocks.map((block) => [block.task, block.title]), [["P0.1", title]]);
+  });
+}
+
+for (const header of OPENS_NO_BLOCK) {
+  test(`should open no task block at the header ${JSON.stringify(header)}`, () => {
+    assert.deepEqual(parse(`${header}\n`).blocks, []);
+  });
+}
+
+const COST_SECTIONS = ["## Custo de comissão", "##\tCusto de comissao", "   ## Custo de comissão", "## Custo de comissão  ", "## Custo de comissão\t"];
+
+for (const heading of COST_SECTIONS) {
+  test(`should find the cost section at ${JSON.stringify(heading)}`, () => {
+    assert.deepEqual(parse(`${heading}\n\n${HEADER}\n| P0.1 | orquestrador | opus | — | — | — | decisao | 18 |\n`).costRows.map((row) => row.task), ["P0.1"]);
+  });
+}
+
+for (const heading of ["### Custo de comissão", "    ## Custo de comissão", "## Custo de comissão", "# Custo de comissão", "\t## Custo de comissão", "##Custo de comissão", "## Custo de comissão "]) {
+  test(`should not take ${JSON.stringify(heading)} for the cost section`, () => {
+    assert.deepEqual(parse(`${heading}\n\n${HEADER}\n| P0.1 | orquestrador | opus | — | — | — | decisao | 18 |\n`).problems, [{ code: "cost-section-missing" }]);
+  });
+}
+
+const VALID_ROW = "| P0.1 | orquestrador | opus | — | — | — | decisao | 18 |";
+const EIGHTH_BORDER = [...VALID_ROW].reduce((found, char, index) => (char === "|" ? [...found, index] : found), [])[7];
+
+test("should report every cut of a cost row through its first seven cells, even next to a valid row of the task", () => {
+  for (let end = "| P0.1".length; end <= EIGHTH_BORDER + 1; end += 1) {
+    const cut = VALID_ROW.slice(0, end);
+    const parsed = parse(`## Custo de comissão\n\n${HEADER}\n${VALID_ROW}\n${cut}\n`);
+    assert.deepEqual(parsed.problems.map((problem) => [problem.code, problem.task]), [["column-count", "P0.1"]], JSON.stringify(cut));
+    assert.equal(parsed.costRows.length, 1);
+  }
 });
 
-test("should keep the task block open across a level-3 heading", () => {
-  const { blocks } = parse("## P0.1 — First task\n### Notes\n- **review:** independent\n");
+test("should name every row problem code the parser can report", () => {
+  const rows = [
+    "| P0.1 | orquestrador | opus |",
+    "| P0.1 | orquestrador | opus | — | — | — | outro | 18 |",
+    "| P0.1 | orquestrador | opus | — | x | 1 | decisao | 18 |",
+    "| P0.1 | orquestrador | opus | — | 1 | x | decisao | 18 |",
+    "| P0.1 | orquestrador | opus | — | — | — | decisao | x |",
+  ];
+  const codes = parse(`## Custo de comissão\n\n${HEADER}\n${rows.join("\n")}\n`).problems.map((problem) => problem.code);
+  assert.deepEqual(codes, [...ROW_PROBLEM_CODES]);
+});
+
+for (const [name, space] of [["a space", " "], ["a tab", "\t"], ["a no-break space", "\u00a0"], ["no space", ""]]) {
+  test(`should report a cut cost row whose ID is surrounded by ${name}, next to a valid row of the task`, () => {
+    const cut = `|${space}P0.1${space}| orquestrador | opus |`;
+    const parsed = parse(`## Custo de comissão\n\n${HEADER}\n${VALID_ROW}\n${cut}\n`);
+    assert.deepEqual(parsed.problems.map((problem) => [problem.code, problem.task]), [["column-count", "P0.1"]]);
+  });
+}
+
+test("should read a review field on the last line ending in a lone carriage return", () => {
+  const { blocks } = parse("## P0.1 — First task\n- **review:** independent\r");
   assert.deepEqual(blocks[0].fields, { review: "independent" });
+});
+
+test("should read a task header on the last line ending in a lone carriage return", () => {
+  assert.deepEqual(parse("## P0.1 — First task\r").blocks.map((block) => [block.task, block.title]), [["P0.1", "First task"]]);
 });

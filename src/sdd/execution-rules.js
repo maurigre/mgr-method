@@ -9,15 +9,18 @@
 // with its path and state. It is not exempt from `--strict`, because it is a read failure and not a
 // legacy format. An absent log produces nothing.
 import { create } from "./findings.js";
+import { UNREADABLE_STATES } from "./local-copy.js";
 import { STATUS_DONE } from "./plan-parser.js";
 import { text } from "../core/ui-text.js";
 
 // The log states in which it cannot be read (Q-1): `EXEC-0` here, and the `execution-unreadable` refusal of
-// `spec done` (`plan-progress.js`), read this single list.
-export const UNREADABLE_STATES = ["unexpected-type", "no-permission", "ancestor-swapped"];
+// `spec done` (`plan-progress.js`), read this single list, which lives with the reader (`local-copy.js`).
+export { UNREADABLE_STATES };
 const SUPPORTED_VERSION = 1;
 const REVIEW_KINDS = ["independent", "degraded"];
-const MISSING_COST_ROW = "missing";
+// The code of a task with no cost row at all, next to the row problems of the parser (`ROW_PROBLEM_CODES`):
+// together, every code `EXEC-3` names.
+export const MISSING_COST_ROW = "missing";
 
 const isMarked = (execParsed) => Boolean(execParsed?.declared) && execParsed.version === SUPPORTED_VERSION;
 
@@ -64,7 +67,7 @@ function checkCost(execParsed, task, file) {
     : [{ code: MISSING_COST_ROW, line: null }];
   return reported.map((problem) => create({
     code: "EXEC-3", severity: "error", file, line: problem.line, task: task.id,
-    message: text("artifactExec3Message", task.id, problem.code),
+    message: text("artifactExec3Message", task.id, problem.code, problem.line),
     remediation: text("artifactExec3Remediation"),
     example: text("artifactExec3Example"),
   }));

@@ -10,7 +10,7 @@
 // lado de campos em português, e nenhum deles tem `done_when`.
 
 import { stripFencedBlocks } from "../core/markdown.js";
-import { findBorders } from "../install/managed-block.js";
+import { findBorders, withoutCr } from "../install/managed-block.js";
 
 // Whole line, on purpose: `<!-- mgr-plan-format: 1 -->` quoted in the middle of a sentence is
 // documentation. Only a marker alone on one line declares the format, and on one line only: the inner
@@ -67,16 +67,15 @@ function parseList(raw) {
 }
 
 export function parse(rawText) {
-  // A CRLF plan is read as LF: the field form ends in `$` (the title form did too at 6a232a9), and the `\r`
-  // before it made them fail to match, so a CRLF plan read as all `todo` with empty titles; the marker matched already, because its form
-  // has the `m` flag (measured on 2026-12-02 against 6a232a9, P1.19 and gate of task-progress-log). Line
-  // numbers do not change.
-  const text = stripFencedBlocks(rawText.replaceAll("\r\n", "\n"));
-  const linhas = text.split("\n");
-  // The borders are found on the lines the writer reads (`rewrite` in `plan-progress.js`): the raw text with
-  // the fenced blocks blanked. Replacing `\r\n` with `\n` keeps the line count, and `stripFencedBlocks` finds
-  // a fence with or without its `\r`, so the indices are the same in both.
-  const progress = parseProgress(linhas, findBorders(stripFencedBlocks(rawText).split("\n"), PROGRESS_OPEN, PROGRESS_CLOSE));
+  // The lines are the ones the writer reads (`rewrite` in `plan-progress.js`): the raw text with the fenced
+  // blocks blanked, split on `\n`, each one without its final `\r` by the single `withoutCr` of
+  // `managed-block.js`. A CRLF plan once read as all `todo`, because the field form ends in `$` (P1.19); a
+  // last line ending in a lone `\r` was a field for the writer and not for the parser (class C4, review of
+  // P2.42). `stripFencedBlocks` finds a fence with or without its `\r`, and the line numbers do not change.
+  const raw = stripFencedBlocks(rawText).split("\n");
+  const linhas = raw.map(withoutCr);
+  const text = linhas.join("\n");
+  const progress = parseProgress(linhas, findBorders(raw, PROGRESS_OPEN, PROGRESS_CLOSE));
   const marcador = text.match(FORMAT_MARKER);
   const tasks = [];
   let atual = null;
@@ -134,8 +133,6 @@ export function parse(rawText) {
   };
 }
 
-export const withoutCr = (line) => line.replace(/\r$/, "");
-
 // The borders come from `findBorders` (`src/install/managed-block.js`), the same match `locateBlock` makes
 // on the write path: `spec validate` and `spec done` must see the same block. A block without its closing
 // line is reported as `closed: false`, its items running to the end, and PLAN-7 treats it as divergent.
@@ -159,4 +156,17 @@ export const insideProgress = (progress, index) => progress.closed && index >= p
 // The progress list as the status says it is: the single source the block is derived from.
 export function progressItems(tasks) {
   return tasks.map((task) => ({ id: task.id, title: task.title, done: task.status === STATUS_DONE }));
+}
+
+// Every task ID written more than once, in the order of its second header: `{ id, line, firstLine }`, where
+// `line` is the second header and `firstLine` the first. The single answer to "is a task ID repeated?": the
+// `PLAN-12` of `spec validate` and the `task-duplicated` refusal of the writers both read it (R3-P5, class C3).
+export function repeatedTasks(tasks) {
+  const firstLine = new Map();
+  const repeated = new Map();
+  for (const task of tasks) {
+    if (!firstLine.has(task.id)) firstLine.set(task.id, task.line);
+    else if (!repeated.has(task.id)) repeated.set(task.id, { id: task.id, line: task.line, firstLine: firstLine.get(task.id) });
+  }
+  return [...repeated.values()];
 }

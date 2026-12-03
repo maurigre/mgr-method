@@ -8,8 +8,10 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import path from "node:path";
 import { UsageError } from "../core/errors.js";
 
-// CRLF não muda a comparação: a marca é reconhecida com ou sem o `\r` do fim da linha.
-const semCr = (linha) => linha.replace(/\r$/, "");
+// CRLF não muda a comparação: a marca é reconhecida com ou sem o `\r` do fim da linha. Exported as the single
+// form of "a line without its final `\r`": the plan parser and the writer of `spec done` use this one, so the
+// reader and the writer cannot diverge on a line with more than one `\r` (R3-S2, class C4).
+export const withoutCr = (line) => line.replace(/\r$/, "");
 
 const lerTexto = (file) => (existsSync(file) ? readFileSync(file, "utf8") : null);
 
@@ -26,8 +28,8 @@ const terminadorDoFecho = (linhas, end) => (linhas[end].endsWith("\r") ? "\r\n" 
 // `\r`. It is the single form of the match: the plan parser reads the progress block with it, so the reader
 // and the writer agree on a border in `\r\r\n` (R2-S1 of the external review of task-progress-log).
 export function findBorders(lines, opening, closing) {
-  const start = lines.findIndex((line) => semCr(line) === opening);
-  const end = start === -1 ? -1 : lines.findIndex((line, i) => i > start && semCr(line) === closing);
+  const start = lines.findIndex((line) => withoutCr(line) === opening);
+  const end = start === -1 ? -1 : lines.findIndex((line, i) => i > start && withoutCr(line) === closing);
   return { start, end };
 }
 
@@ -57,7 +59,7 @@ export function inspectBlock(file, block) {
   if (texto === null) return { state: "no-file", lines: [] };
 
   const linhas = texto.split("\n");
-  const lines = linhas.map(semCr);
+  const lines = linhas.map(withoutCr);
   const posicao = locateBlock(linhas, block, file);
   if (!posicao.found) return { state: "absent", lines };
 

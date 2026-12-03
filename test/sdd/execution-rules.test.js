@@ -53,10 +53,10 @@ test("should report EXEC-2 when the block has no review line or a review outside
 
 test("should report EXEC-3 with the problem of each missing or malformed cost row", () => {
   const cases = [
-    [[], "no row for this task"],
+    [[], "has no row in the cost table"],
     [[row("P0.1", "a | b | c | 1 | 2")], "does not have 8 columns"],
     [[row("P0.1", "a | b | c | 1 | 2 | x | 3")], "not forma nor decisao"],
-    [[row("P0.1", "a | b | c | 1.200 | 2 | forma | 3")], "tokens is not an integer"],
+    [[row("P0.1", "a | b | c | 1.200 | 2 | forma | 3")], "has tokens that are not an integer; — counts only when"],
   ];
   for (const [rows, reason] of cases) {
     const result = findings(log({ blocks: [block("P0.1")], rows }), { "P0.1": "done" });

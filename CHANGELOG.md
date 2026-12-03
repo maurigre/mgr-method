@@ -6,14 +6,18 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
 ### Adicionado
 - **`spec done <slug> <taskId>` e `spec progress <slug> [--write]`** (fatia `task-progress-log`), na CLI do
   pacote e no runtime do projeto (CA-10). O `spec done` marca a task `done` e regenera o bloco de progresso
-  do `04-plan.md` numa gravação só (CA-3), e recusa com exit 1, sem mudar o plano, com dependência aberta,
-  registro faltando no log marcado, plano que não é arquivo comum, sem permissão, alterado no meio ou
-  gravação que falha (CA-4). O `spec progress` imprime a lista derivada do `status` e, com `--write`,
-  regenera só o bloco (CA-7). A skill `spec-execute` passa a fechar cada task pelo `spec done` (provado por
+  do `04-plan.md` numa gravação só (CA-3), e recusa com exit 1, sem mudar o plano (CA-4), com um destes
+  códigos: `no-plan`, `unknown-task`, `dependency-open`, `execution-findings`, `execution-unreadable`,
+  `not-a-regular-file`, `no-permission`, `plan-changed`, `write-failed`, `plan-not-utf8` (bytes que não são
+  UTF-8), `task-duplicated` (ID de task repetido), `progress-block-unclosed` (bloco sem fecho) e
+  `progress-block-malformed` (borda seguida de mais de um `\r`). O `spec progress` imprime a lista derivada
+  do `status` e, com `--write`, regenera só o bloco (CA-7), com as mesmas recusas do plano; a listagem sem
+  `--write` não recusa `plan-not-utf8`, `task-duplicated` nem as duas do bloco. A skill `spec-execute` passa a fechar cada task pelo `spec done` (provado por
   `test/conteudo/task-progress-log.test.js`).
 - **Bloco `mgr-progress` no plano e `PLAN-7`** (CA-2): o bloco é parte aditiva do `mgr-plan-format: 1`,
-  sem versão nova; quando existe, a divergência com o `status` é `PLAN-7`. Plano sem bloco tem os mesmos
-  achados de antes.
+  sem versão nova; quando existe, a divergência com o `status` é `PLAN-7`. Plano sem bloco não ganha
+  `PLAN-7`; a regra nova `PLAN-12` acusa o ID de task escrito mais de uma vez, e um plano CRLF passa a ter os
+  campos lidos e pode ganhar achados que não tinha.
 - **Log de execução com formato declarado** (`<!-- mgr-execution-format: 1 -->`) e as regras `EXEC-1` a
   `EXEC-3` no `spec validate` (CA-5); `EXEC-0` é aviso quando o log não pode ser lido (CA-6). Sem o
   marcador, nada muda. O template `05-execution.md` já nasce no formato (CA-12).

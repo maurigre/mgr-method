@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parse, progressItems } from "../../src/sdd/plan-parser.js";
 import { checkConsistency } from "../../src/sdd/plan-rules.js";
+import { getMessages } from "../../src/core/messages.js";
 
 const PLAN = (marker, block) => [
   marker ? "<!-- mgr-plan-format: 1 -->" : "",
@@ -82,4 +83,29 @@ test("should flag a task listed twice with the same mark as its status", () => {
   const [finding] = plan7(PLAN(true, ["- [x] P0.1 — First", "- [ ] P0.2 — Second", "- [ ] P0.2 — Second"]));
   assert.ok(finding.message.includes("P0.2"));
   assert.ok(!finding.message.includes("P0.1"));
+});
+
+const plan12 = (text) => checkConsistency(parse(text), "04-plan.md").filter((finding) => finding.code === "PLAN-12");
+const REPEATED = (marker) => [
+  marker ? "<!-- mgr-plan-format: 1 -->" : "", "# Plan", "### P0.1 — First", "### P0.2 — Second", "### P0.1 — Again", "### P0.1 — Third",
+].join("\n");
+
+test("should flag a repeated task ID once, at its second header, as an error with the marker", () => {
+  assert.deepEqual(plan12(REPEATED(true)).map((finding) => [finding.severity, finding.task, finding.line]), [["error", "P0.1", 5]]);
+});
+
+test("should flag a repeated task ID as a warning without the marker", () => {
+  assert.deepEqual(plan12(REPEATED(false)).map((finding) => finding.severity), ["warning"]);
+});
+
+test("should not flag a plan whose task IDs are all different", () => {
+  assert.deepEqual(plan12(PLAN(true, null)), []);
+});
+
+test("should flag each repeated task ID once, at its own second header, naming the line of its first", () => {
+  const text = ["<!-- mgr-plan-format: 1 -->", "# Plan", "### P0.1 — A", "### P0.2 — B", "### P0.1 — C", "### P0.2 — D"].join("\n");
+  assert.deepEqual(plan12(text).map((finding) => [finding.task, finding.line, finding.message]), [
+    ["P0.1", 5, getMessages("en").artifactPlan12Message("P0.1", 3)],
+    ["P0.2", 6, getMessages("en").artifactPlan12Message("P0.2", 4)],
+  ]);
 });

@@ -1,10 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { validateProvenance } from "../../src/sdd/prov-validator.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
+import { getMessages } from "../../src/core/messages.js";
+import { UNREADABLE_STATES } from "../../src/sdd/local-copy.js";
+import { unreadableArtifact } from "../../src/sdd/prov-rules.js";
+import { CHANGES, DENIALS, failingAt } from "../helpers/disk-faults.js";
 
 const diretorioTemporario = () => tempDir("mgr-prov-");
 
@@ -78,21 +82,22 @@ test("o caminho do achado é relativo à raiz — nenhum caminho absoluto da má
   assert.ok(!JSON.stringify(findings).includes(repo));
 });
 
-const ADVERSE_LOGS = [
-  ["a directory", (log) => mkdirSync(log)],
-  ["a FIFO", (log) => execFileSync("mkfifo", [log])],
-  ["a link to a file outside the repository", (log) => {
-    const outside = path.join(tempDir("mgr-prov-outside-"), "log.md");
+const ADVERSE_FILES = [
+  ["a directory", (file) => mkdirSync(file), "unexpected-type"],
+  ["a FIFO", (file) => execFileSync("mkfifo", [file]), "unexpected-type"],
+  ["a link to a file outside the repository", (file) => {
+    const outside = path.join(tempDir("mgr-prov-outside-"), "artifact.md");
     writeFileSync(outside, "outside [code:src/a.js:1]\n");
-    symlinkSync(outside, log);
-  }],
-  ["a file without read permission", (log) => {
-    writeFileSync(log, "closed [code:src/a.js:1]\n");
-    chmodSync(log, 0o000);
-  }],
+    symlinkSync(outside, file);
+  }, "unexpected-type"],
+  ["a dangling link", (file) => symlinkSync(path.join(path.dirname(file), "nowhere.md"), file), "unexpected-type"],
+  ["a file without read permission", (file) => {
+    writeFileSync(file, "closed [code:src/a.js:1]\n");
+    chmodSync(file, 0o000);
+  }, "no-permission"],
 ];
 
-for (const [description, prepare] of ADVERSE_LOGS) {
+for (const [description, prepare] of ADVERSE_FILES) {
   test(`should skip the execution log without throwing nor blocking when it is ${description}`, () => {
     const repo = feature(diretorioTemporario(), "demo", { "01-brief.md": "here [code:src/a.js:1]\n" });
     prepare(path.join(repo, "specs", "demo", "05-execution.md"));
@@ -101,3 +106,89 @@ for (const [description, prepare] of ADVERSE_LOGS) {
     assert.deepEqual(findings.map((finding) => [finding.code, finding.file]), [["PROV-2", "specs/demo/01-brief.md"]]);
   });
 }
+
+const en = getMessages("en");
+const prov0 = (file, state) => ["PROV-0", "warning", file, en.artifactProv0Message(file, state)];
+const summaryOf = (findings) => findings.map((finding) => [finding.code, finding.severity, finding.file, finding.message]);
+
+for (const artifact of ["01-brief.md", "02-prd.md", "03-spec.md", "04-plan.md", "06-completion.md"]) {
+  for (const [description, prepare, state] of ADVERSE_FILES) {
+    test(`should list ${artifact} and warn with PROV-0 and ${state} when it is ${description}`, () => {
+      const repo = feature(diretorioTemporario(), "demo", { "01-brief.md": "fine\n" });
+      const file = `specs/demo/${artifact}`;
+      if (artifact === "01-brief.md") rmSync(path.join(repo, file));
+      prepare(path.join(repo, file));
+      const { files, findings } = validateProvenance(repo, { slug: "demo" });
+      assert.ok(files.includes(file));
+      assert.deepEqual(summaryOf(findings), [prov0(file, state)]);
+    });
+  }
+}
+
+test("should warn with PROV-0 and no-permission on every canonical artifact but the log when the feature folder cannot be searched", () => {
+  const repo = feature(diretorioTemporario(), "demo", { "01-brief.md": "fine\n" });
+  chmodSync(path.join(repo, "specs", "demo"), 0o600);
+  try {
+    const { findings } = validateProvenance(repo, { slug: "demo" });
+    assert.deepEqual(summaryOf(findings), ["01-brief.md", "02-prd.md", "03-spec.md", "04-plan.md", "06-completion.md"]
+      .map((artifact) => prov0(`specs/demo/${artifact}`, "no-permission")));
+  } finally {
+    chmodSync(path.join(repo, "specs", "demo"), 0o700);
+  }
+});
+
+test("should neither list nor report an artifact removed between the listing and the read", () => {
+  const repo = feature(diretorioTemporario(), "demo", { "01-brief.md": "here [code:src/a.js:1]\n" });
+  const brief = path.join(repo, "specs", "demo", "01-brief.md");
+  const { disk } = failingAt(0, "EACCES", (query) => {
+    if (query === "lstat") rmSync(brief, { force: true });
+  });
+  assert.deepEqual(validateProvenance(repo, { slug: "demo", disk }), validateProvenance(feature(diretorioTemporario(), "demo", {}), { slug: "demo" }));
+});
+
+test("should warn with PROV-0 and ancestor-swapped when the feature folder is swapped for a link while an artifact is read", () => {
+  const repo = feature(diretorioTemporario(), "demo", { "01-brief.md": "here [code:src/a.js:1]\n" });
+  const folder = path.join(repo, "specs", "demo");
+  const { disk } = failingAt(0, "EACCES", (query, count) => {
+    if (count !== 4) return;
+    renameSync(folder, `${folder}-old`);
+    symlinkSync(`${folder}-old`, folder);
+  });
+  const { findings } = validateProvenance(repo, { slug: "demo", disk });
+  assert.deepEqual(summaryOf(findings)[0], prov0("specs/demo/01-brief.md", "ancestor-swapped"));
+});
+
+test("should have a whole and distinct PROV-0 sentence for each unreadable state in both languages", () => {
+  const ptBR = getMessages("pt-BR");
+  for (const messages of [en, ptBR]) {
+    const sentences = UNREADABLE_STATES.map((state) => messages.artifactProv0Message("specs/demo/01-brief.md", state));
+    for (const sentence of sentences) assert.equal(typeof sentence, "string");
+    assert.equal(new Set(sentences).size, sentences.length);
+  }
+  for (const state of UNREADABLE_STATES) {
+    assert.notEqual(en.artifactProv0Message("f", state), ptBR.artifactProv0Message("f", state), state);
+  }
+});
+
+test("should refuse to build PROV-0 for a state that has no sentence", () => {
+  assert.throws(() => unreadableArtifact("specs/demo/01-brief.md", "absent"), { key: "invariantFindingNoMessage" });
+});
+
+test("should warn with PROV-0 and no-permission only, never an exception, when any disk query of the provenance is denied or changes", () => {
+  const repo = feature(diretorioTemporario(), "demo", { "01-brief.md": "here [code:src/a.js:1]\n", "02-prd.md": "fine\n" });
+  const clean = failingAt(0, "EACCES");
+  validateProvenance(repo, { slug: "demo", disk: clean.disk });
+  for (let failAt = 1; failAt <= clean.names.length; failAt += 1) {
+    const where = (code) => `${code} at query ${failAt} (${clean.names[failAt - 1]})`;
+    for (const code of DENIALS) {
+      const prov0s = validateProvenance(repo, { slug: "demo", disk: failingAt(failAt, code).disk }).findings.filter((finding) => finding.code === "PROV-0");
+      assert.ok(prov0s.length <= 1, where(code));
+      assert.ok(prov0s.every((finding) => finding.message === en.artifactProv0Message(finding.file, "no-permission")), where(code));
+    }
+    for (const code of CHANGES) {
+      const { findings } = validateProvenance(repo, { slug: "demo", disk: failingAt(failAt, code).disk });
+      assert.ok(findings.every((finding) => /^PROV-[0-4]$/.test(finding.code)), where(code));
+      assert.ok(!findings.some((finding) => finding.message === en.artifactProv0Message(finding.file, "no-permission")), where(code));
+    }
+  }
+});

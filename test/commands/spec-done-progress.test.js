@@ -6,7 +6,8 @@ import path from "node:path";
 import { specDone, specProgress, specValidate } from "../../src/commands/spec.js";
 import { getMessages } from "../../src/core/messages.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
-import { UNREADABLE_STATES } from "../../src/sdd/execution-rules.js";
+import { MISSING_COST_ROW, UNREADABLE_STATES } from "../../src/sdd/execution-rules.js";
+import { ROW_PROBLEM_CODES } from "../../src/sdd/execution-parser.js";
 
 const messages = getMessages("en");
 const PLAN_PATH = "specs/x/04-plan.md";
@@ -352,15 +353,85 @@ test("should answer plan-not-utf8 as a JSON refusal of spec done", () => {
   assert.deepEqual(planBytes(root), NOT_UTF8);
 });
 
-const COST_PROBLEMS = ["missing", "column-count", "determined-invalid", "tokens-invalid", "calls-invalid", "lines-invalid"];
+const COST_PROBLEMS = [MISSING_COST_ROW, ...ROW_PROBLEM_CODES];
 
 test("should have a distinct sentence for each unreadable log state and each cost row problem in both languages", () => {
   for (const languageMessages of [messages, getMessages("pt-BR")]) {
     const sentences = [
       ...UNREADABLE_STATES.flatMap((state) => [languageMessages.specDoneExecutionUnreadable(LOG_PATH, state), languageMessages.artifactExec0Message(LOG_PATH, state)]),
-      ...COST_PROBLEMS.map((problem) => languageMessages.artifactExec3Message("P0.1", problem)),
+      ...COST_PROBLEMS.map((problem) => languageMessages.artifactExec3Message("P0.1", problem, 7)),
     ];
     for (const sentence of sentences) assert.equal(typeof sentence, "string");
     assert.equal(new Set(sentences).size, sentences.length);
   }
+  const ptBR = getMessages("pt-BR");
+  for (const problem of COST_PROBLEMS) assert.notEqual(messages.artifactExec3Message("P0.1", problem, 7), ptBR.artifactExec3Message("P0.1", problem, 7), problem);
+});
+
+test("should say the line of a malformed cost row, not that the task has no valid row, when the task also has a valid one", () => {
+  const log = COMPLETE_LOG.replace(/\n$/, "") + "\n| P0.1 | orquestrador | opus |\n";
+  const root = repoWith((dir) => {
+    writeFileSync(path.join(dir, LOG_PATH), log);
+    writeFileSync(path.join(dir, PLAN_PATH), PLAN.replace("- **status:** todo", "- **status:** done"));
+  });
+  const { findings } = JSON.parse(run(specValidate, root, ["x"], { json: true }).out.join("\n"));
+  const line = log.split("\n").indexOf("| P0.1 | orquestrador | opus |") + 1;
+  const exec3 = findings.filter((finding) => finding.code === "EXEC-3");
+  assert.deepEqual(exec3.map((finding) => finding.message), [messages.artifactExec3Message("P0.1", "column-count", line)]);
+  assert.equal(exec3[0].line, line);
+  assert.ok(exec3[0].message.includes(`line ${line}`));
+  assert.ok(!exec3[0].message.includes("no valid"));
+});
+
+for (const [problem, cells] of [["tokens-invalid", "— | 2"], ["calls-invalid", "5 | —"]]) {
+  test(`should say the pair rule of — when a cost row has ${problem} with — on one side only`, () => {
+    const log = COMPLETE_LOG.replace(/\| P0\.1 \|.*\n/, `| P0.1 | orquestrador | opus | — | ${cells} | decisao | 18 |\n`);
+    const root = repoWith((dir) => {
+      writeFileSync(path.join(dir, LOG_PATH), log);
+      writeFileSync(path.join(dir, PLAN_PATH), PLAN.replace("- **status:** todo", "- **status:** done"));
+    });
+    const { findings } = JSON.parse(run(specValidate, root, ["x"], { json: true }).out.join("\n"));
+    const [finding] = findings.filter((candidate) => candidate.code === "EXEC-3");
+    assert.equal(finding.message, messages.artifactExec3Message("P0.1", problem, finding.line));
+    assert.match(finding.message, /— counts only when tokens and calls are both —/);
+  });
+}
+
+const DUPLICATED = PLAN.replace("### P0.2 — Second", "### P0.1 — Again\n\n### P0.2 — Second");
+
+test("should refuse task-duplicated with exit 1 and no write, in both commands and both languages, and in the JSON", () => {
+  const root = repoWith((dir) => writeFileSync(path.join(dir, PLAN_PATH), DUPLICATED));
+  for (const languageMessages of [messages, getMessages("pt-BR")]) {
+    const cases = [
+      [specDone, ["x", "P0.2"], {}, languageMessages.specDoneRefused("x", "P0.2")],
+      [specProgress, ["x"], { write: true }, languageMessages.specProgressRefused("x")],
+    ];
+    for (const [command, positional, flags, header] of cases) {
+      const { exitCode, out, err } = run(command, root, positional, flags, () => {}, languageMessages);
+      assert.equal(exitCode, 1);
+      assert.deepEqual(out, []);
+      assert.deepEqual(err, [languageMessages.errorPrefix(header), languageMessages.specDoneTaskDuplicated(PLAN_PATH, "P0.1")]);
+    }
+  }
+  const { out } = run(specDone, root, ["x", "P0.2"], { json: true });
+  assert.deepEqual(JSON.parse(out.join("\n")).reasons, [{ code: "task-duplicated", file: PLAN_PATH, ids: ["P0.1"] }]);
+  assert.equal(planText(root), DUPLICATED);
+});
+
+const NEAR_BORDER = PLAN.replace("# Plan\n", "# Plan\n<!-- >>> mgr-progress >>> -->\r\r\n");
+
+test("should refuse progress-block-malformed with exit 1 and no write, in both commands and both languages", () => {
+  const root = repoWith((dir) => writeFileSync(path.join(dir, PLAN_PATH), NEAR_BORDER));
+  for (const languageMessages of [messages, getMessages("pt-BR")]) {
+    const cases = [
+      [specDone, ["x", "P0.1"], {}, languageMessages.specDoneRefused("x", "P0.1")],
+      [specProgress, ["x"], { write: true }, languageMessages.specProgressRefused("x")],
+    ];
+    for (const [command, positional, flags, header] of cases) {
+      const { exitCode, err } = run(command, root, positional, flags, () => {}, languageMessages);
+      assert.equal(exitCode, 1);
+      assert.deepEqual(err, [languageMessages.errorPrefix(header), languageMessages.specDoneBlockMalformed(PLAN_PATH)]);
+    }
+  }
+  assert.equal(planText(root), NEAR_BORDER);
 });

@@ -13,8 +13,8 @@ import { get as reviewerOf } from "../reviewers/index.js";
 import { SPECS_DIR, artifactFiles, locate } from "./artifacts.js";
 import { ACCESS_DENIED, ancestorsOf, lookupUnlessChanged, readLocalCopy } from "./local-copy.js";
 import {
-  GUIDE_PATH, PROOF_FILE, REVIEW_REASONS, appendEntry, blobOids, buildPrompt, caminhoSeguro, checkCitations, classifyPaths, decodePaths,
-  fileHashes, lastDecisive, nextRound, parseProof, reviewedPaths, staleFiles, validateResponse, worktreeDivergence,
+  GUIDE_PATH, PROOF_FILE, REVIEW_REASONS, appendEntry, blobOids, buildPrompt, caminhoSeguro, checkCitations, classifyPaths,
+  fileHashes, lastDecisive, nextRound, parseProof, reviewableNames, reviewedPaths, staleFiles, validateResponse, worktreeDivergence,
 } from "./external-review.js";
 
 // A lista PERMITIDA de fontes do eixo Spec (DT-8): os artefatos da fatia, por `artifactFiles`.
@@ -82,16 +82,14 @@ export function planReview(repo, { slug, flags, coreDir, git }) {
   const head = git.head(repo);
   const sujos = git.dirty(repo);
   if (!head.found || !sujos.ok) return recusa(REVIEW_REASONS.notAGitRepo);
-  const sujosForaDaSpec = reviewedPaths(sujos.files);
+  const sujosForaDaSpec = reviewedPaths(sujos.files.map((name) => name.toString("utf8")));
   if (sujosForaDaSpec.length) return recusa(REVIEW_REASONS.dirtyWorktree, { paths: sujosForaDaSpec });
   const mudados = git.changedFiles(repo, base.commit);
   if (!mudados.ok) return recusa(REVIEW_REASONS.baseUnknown, { ref: flags.base });
   // O nome que não é UTF-8 não cabe na prova (R4-P2; resposta Q-1): recusado, nomeado como o git o mostra.
   // Só entre os caminhos revisados: um nome assim em `specs/`, que nunca é revisado, não recusa nada.
-  const revisaveis = mudados.files.filter((nome) => reviewedPaths([nome.toString("utf8")]).length > 0);
-  const nomes = decodePaths(revisaveis);
-  if (nomes.notUtf8.length) return recusa(REVIEW_REASONS.pathNotUtf8, { paths: nomes.notUtf8 });
-  const paths = reviewedPaths(nomes.paths);
+  const { paths, notUtf8 } = reviewableNames(mudados.files);
+  if (notUtf8.length) return recusa(REVIEW_REASONS.pathNotUtf8, { paths: notUtf8 });
   // O caminho vem do git, que é de fora (SEC-2): validado antes de compor o caminho local da leitura.
   const inseguros = paths.filter((caminho) => !caminhoSeguro(caminho));
   if (inseguros.length) return recusa(REVIEW_REASONS.pathUnsafe, { paths: inseguros.map((caminho) => JSON.stringify(caminho)) });
@@ -181,7 +179,7 @@ export function judgeExec(reviewer, resultado, specSources) {
 export function unchangedSince(repo, plano, git) {
   const head = git.head(repo);
   const sujos = git.dirty(repo);
-  if (!head.found || !sujos.ok || head.commit !== plano.head || reviewedPaths(sujos.files).length) {
+  if (!head.found || !sujos.ok || head.commit !== plano.head || reviewedPaths(sujos.files.map((name) => name.toString("utf8"))).length) {
     return { ok: false, code: REVIEW_REASONS.changedDuringReview };
   }
   // A mesma conferência byte a byte de antes da chamada (RN-6): pega a edição que o índice esconde.

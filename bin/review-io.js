@@ -147,7 +147,7 @@ export const separarPorNulo = (saida) => {
 // `git status --porcelain=v1 -z --no-renames`: each entry is `XY <path>\0`, with two status characters,
 // one space and a non-empty path. Output that does not close in this format is `null`, never a list
 // that looks complete (QUAL-2).
-const STATUS_ENTRY = /^(?<xy>..) (?<path>.+)$/s;
+const STATUS_PREFIX = /^(?<xy>..) $/;
 
 // The XY pairs `git status --porcelain=v1` emits, from the table in git-status(1) (git 2.43,
 // /usr/share/man/man1/git-status.1.gz, lines 434-459). Renames and copies (R, C) are left out because the
@@ -160,14 +160,17 @@ const STATUS_PAIRS = new Set([
   "??",
 ]);
 
+// The path comes back as raw bytes, as `changedFiles` does: a name that is not UTF-8 is the caller's to
+// decide. Only the ASCII prefix `XY ` is read as text; a record with no path after it is refused.
 export function parseStatusPaths(output) {
   const records = separarPorNulo(output);
   if (records === null) return null;
   const paths = [];
   for (const record of records) {
-    const entry = STATUS_ENTRY.exec(record.toString("utf8"));
-    if (entry === null || !STATUS_PAIRS.has(entry.groups.xy)) return null;
-    paths.push(entry.groups.path);
+    if (record.length <= 3) return null;
+    const prefix = STATUS_PREFIX.exec(record.subarray(0, 3).toString("latin1"));
+    if (prefix === null || !STATUS_PAIRS.has(prefix.groups.xy)) return null;
+    paths.push(Buffer.from(record.subarray(3)));
   }
   return paths;
 }

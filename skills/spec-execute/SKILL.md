@@ -117,13 +117,17 @@ Say in the log which of the two paths you used. **The agent cannot see this conv
 decision taken out loud and never written to disk does not reach it. This is the same rule L2.1
 already states; here it has teeth.
 
-**When the plan does NOT declare the exact artifact, the task is not closed work** — the premise
-above fails, and the agent is being asked to decide rather than to build. Either sharpen the plan
-until it declares the artifact, or do the task here and say so in the log. **In doubt, commission**:
-commissioning too little costs reasoning, commissioning too much costs tokens, and reasoning is the
-one thing this method will not trade away.
+**When the plan does NOT declare the exact artifact, the task is a `decisao` task** — the agent is
+asked to decide rather than to build. A `decisao` task is commissioned to `mgr-task` by default, and
+the model stays the one of the `execution` intent. It runs here, in the orchestrator, only when the
+engine cannot commission it (the agent does not exist, or the engine has no agent). Then its cost row
+carries `orquestrador` with `—` in the four measured columns, and the reason goes in the `decisions`
+field of the task's log block. Sharpening the plan until it declares the artifact is still allowed.
+**In doubt, commission**: commissioning too little costs reasoning, commissioning too much costs
+tokens, and reasoning is the one thing this method will not trade away.
 
-**Write down which of the two it was, in the plan, before you commission.** The commission is
+**Write down which of the two it was, in the plan, before you commission.** The class goes in the
+task's `determined` field. The commission is
 `forma` when the plan gives that task's exact artifact — the exact text, signature or line — and
 `decisao` when a choice is left open, and the cost record carries that column next to the tokens. Declaring it at planning
 time is what makes it evidence: the same call made afterwards, by whoever wants the answer, is not
@@ -147,8 +151,8 @@ worst auditor of it. Cost never decides whether the gate runs.
   `node {{MGR_RUNTIME}} spec progress <slug> --write` to regenerate the progress block from the status.
 - **The log block of each task** in `05-execution.md` is `## <taskId> — <title>` with the fields
   `files`, `decisions`, `tests` and `review`, plus one row of the task in `## Custo de comissão`. With
-  the marker `<!-- mgr-execution-format: 1 -->` on its own line, `spec validate` reports a missing block,
-  review or cost row as `EXEC-1`..`EXEC-3`, and `spec done` refuses the task until they exist.
+  the marker `<!-- mgr-execution-format: N -->` on its own line, with `N` 1 or 2, `spec validate` reports a
+  missing block, review or cost row as `EXEC-1`..`EXEC-3`, and `spec done` refuses the task until they exist.
 - Per task: implement → run tests → **review** (fidelity to the planned artifact; premises
   applied; quality/language idiom per the guide) → fix or, in doubt, ask → record (task,
   files, decisions, premises, result). Test task in a Java project → invoke `junit-clean`
@@ -160,8 +164,25 @@ worst auditor of it. Cost never decides whether the gate runs.
   context, review anyway and say so in the log, as the `review` field: `degraded · reviewed in the authoring context`
   (a marked log accepts a `review` that starts with `independent` or `degraded`, nothing else). Declared
   degradation is acceptable; silent degradation is the failure.
-- **The per-task review is restricted:** it receives the diff of the task and the spec lines the task
-  cites, not the whole feature. The full review, on both axes, runs once in the closing gate.
+- **The per-task review runs from a review pack, not on the whole feature.** Build it with
+  `node {{MGR_RUNTIME}} spec review-pack <slug> <taskId> --json` **before** the task's own `spec done`
+  (after it, the snapshot belongs to the task itself and the pack refuses with `snapshot-invalid`):
+  exit 0 writes `.specs-cache/<slug>/review/<taskId>.md`; exit 1 with `"outcome": "refused"` is a
+  refusal, and its `reasons` carry the codes. The commission prompt
+  has exactly 2 lines and nothing else: line 1 is the marker (see "Record what each commission cost"),
+  line 2 is `review-pack: <path>`, the path of that file. The `code-analyzer` then reviews in its pack
+  mode ("Per-task review from a review pack"): the diff of the task and the spec lines it cites,
+  reading more from disk when the diff touches what they do not cover. The pack is a reading aid, never
+  a source of rules, so the full guide and spec stay the authority.
+- **No pack, no skipped review.** If `spec review-pack` is unknown (an old runtime: exit 1 with no
+  `"outcome": "refused"` JSON) or refuses, commission the review in the full mode: line 1 is the
+  marker, and in place of the `review-pack:` line name the paths the task changed and the diff of the
+  task, as the review received before the pack. Write the `review` field as
+  `independent · no review pack (<reason>)` (the reason is the first refusal `code` in `reasons`, or
+  `not in this runtime` when the runtime does not know the subcommand).
+  The log accepts that value because it starts with `independent`. The review is never skipped.
+- **The closing gate is commissioned without a pack:** the full review, on both axes, whole guide and
+  whole spec, runs once there.
 - **Execution checkpoint:** when each priority block completes (P0, then P1), show a
   summary and wait for the user's ok.
 - Every implementation decision traces to the spec, the constitution or the real code;
@@ -184,32 +205,69 @@ worst auditor of it. Cost never decides whether the gate runs.
 - Edit **fragments** instead of rewriting whole files; objective answers.
 - Do not repeat context already on disk; **one** log block per task, structured (no long
   prose).
-- **Record what each commission cost.** The harness returns the token count and the number of tool
-  calls when a commissioned agent finishes; that number reaches the orchestrator and nowhere else, so
-  it dies in the conversation unless it is written down. Append it to `05-execution.md` under a
-  `## Custo de comissão` heading, one row per commission, integers with no thousands separator:
+- **Record what each commission cost.** The consumption of a commissioned agent is in its own
+  transcript, and it dies with the conversation unless it is written down. Open **every** commission of
+  a task or of a review with this marker alone on line 1 of the prompt:
 
-  ```markdown
-  | task | agente | modelo | esforço | tokens | chamadas | determinado | linhas |
-  |---|---|---|---|---|---|---|---|
-  | P0.1 | mgr-task | haiku | low | 39242 | 22 | forma | 28 |
-  | P1.1 | orquestrador | opus | — | — | — | decisao | 11 |
+  ```text
+  mgr-commission: <slug> <taskId> <role> <round>
   ```
 
-  A task marked `done` with no row is a gap, not a zero. When a task was done in the orchestrator
-  rather than commissioned, the harness returns no number for it: write an em dash (`—`) in **both**
-  `tokens` and `chamadas` — that is the declaration of absence, and the row still counts as present.
-  A `0` there would claim it was free. This records a number you already received; it adds no
-  requirement about what a task does.
+  `role` is `task` or `review`; `round` is an integer from 1, with no leading zero. The marker is how
+  the runtime finds the subagent transcript, so a commission without it cannot be measured. A new
+  commission of the same task and role takes the **next** round number (2, then 3), never a number
+  already used: after an interrupted commission, redo it with the next round, because two transcripts
+  with the same marker make the command refuse with `commission-ambiguous`.
 
-  `determinado` is `forma` when the plan gave that task's exact artifact and `decisao` when a
+  When the commission ends, record its cost with the runtime instead of copying a number:
+
+  ```text
+  node {{MGR_RUNTIME}} spec cost <slug> <taskId> --role <task|review> [--round <n>] [--determined <forma|decisao>] [--lines <n>] --write
+  ```
+
+  `--round` defaults to 1 and must be the round of the marker: a round no commission carries is
+  refused with `commission-not-found`, and a round another commission carries measures that other one. `--determined` is needed when the plan task has no
+  valid `determined` value, that is, the field is absent or holds a value outside `forma` and `decisao`
+  (an invalid plan value counts as absent). When both exist, they must agree. `--lines` is the size the
+  task delivered; without it the cell is `—`. Without `--write` the command only prints the row it
+  measured. It refuses, and writes nothing, when the marker is found in no subagent transcript
+  (`commission-not-found`), when it is found in more than one (`commission-ambiguous`), when there is no
+  `determined` from either source (`determined-missing`) or the two differ (`determined-mismatch`), when
+  the log is not in format 2, and when there is no log. When the measurement is `unavailable` — the engine
+  records no token usage (`engine-without-usage`), the subagent transcript has no usage record
+  (`no-usage-record`), or the transcript cannot be read (`transcript-unreadable`) — the command prints the
+  declaration of that degradation, with or without `--write`. With `--write`, the row is written with `—`
+  in the four measured columns: the row stays, and no substitute value is ever written. `--json` prints
+  the result as JSON.
+
+  The row has ten columns, and the four measured ones are separate counts that are never summed:
+
+  ```markdown
+  | task | agent | model | effort | turns | cache read | cache created | output | determined | lines |
+  |---|---|---|---|---|---|---|---|---|---|
+  | P0.1 | mgr-task | haiku | low | 22 | 1840213 | 61450 | 9120 | forma | 28 |
+  | P1.1 | orquestrador | opus | — | — | — | — | — | decisao | 11 |
+  ```
+
+  A task marked `done` with no row is a gap, not a zero. The orchestrator's own row is **not** made by
+  `spec cost`: write it by hand, with an em dash (`—`) in all four measured columns — that is the
+  declaration of absence, and the row still counts as present. The four are all integers or all `—`;
+  a mix is reported (`EXEC-3`). A `0` there would claim it was free. This records a number the
+  runtime measured; it adds no requirement about what a task does.
+
+  **A log in format 1** (`<!-- mgr-execution-format: 1 -->`, the table with `tokens` and `chamadas`)
+  is refused by `spec cost --write`. To migrate, change that marker to `2` by hand: the old rows stay
+  valid as legacy rows (reported as a warning, since their number is the final context, not the
+  consumption), and the rows written from then on take the ten columns.
+
+  `determined` is `forma` when the plan gave that task's exact artifact and `decisao` when a
   choice was left open. **It is closed vocabulary, and it is decided in the plan, before the task
   runs** — it takes no em dash, because every task has one of the two answers, and deciding
   afterwards, once the cost is known, measures the classifier instead of the task. **A value
   outside the two is reported, never accepted**, and so is a row that still carries the old
   six-column shape.
 
-  `linhas` is the size the task delivered, written when it closes — any integer, or an em dash
+  `lines` is the size the task delivered, written when it closes — any integer, or an em dash
   when there is none. It is the competing variable, and without it the first column explains
   nothing.
 
@@ -217,8 +275,15 @@ worst auditor of it. Cost never decides whether the gate runs.
 
 Execution laws (binding — they take precedence over this file's prose): {{MGR_LAWS}}
 This skill's role is **Executor**. Context control is **L3.1–L3.8**: mandatory tiers, archiving
-at 75% with the size estimate, hand-off at ~95%, the ANTI-COMPACTION hard rule, and the rule that
+and hand-off on the FIRST of three triggers (the end of a priority block, the runtime ceiling
+reported by `spec done`, or the window percentage: archive at 75%, hand-off at ~95% or still >75%
+after archiving), archiving by event (the end of each priority block and every N tasks, `L3.8`) when
+neither the runtime nor the tool gives a real count, the ANTI-COMPACTION hard rule, and the rule that
 a resumption loads only S/A/B(pending)/D — never archived E/F.
+
+Both `block-end` and `ceiling` wait for the task that just closed to be recorded, never a task in the
+middle; `block-end` also comes after the block checkpoint, which stays blocking. The window-percentage
+trigger writes the hand-off as soon as it is reached, even in the middle of a task.
 
 ## Closing
 

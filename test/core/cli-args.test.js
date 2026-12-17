@@ -214,17 +214,22 @@ test("should read --date value from the next argument", () => {
   assert.equal(flags.date, "2026-01-15");
 });
 
-for (const [flag, chave] of [["--base", "base"], ["--reviewer", "reviewer"], ["--reason", "reason"]]) {
+const VALUE_FLAGS = [
+  ["--base", "base"], ["--reviewer", "reviewer"], ["--reason", "reason"],
+  ["--role", "role"], ["--round", "round"], ["--determined", "determined"], ["--lines", "lines"],
+];
+
+for (const [flag, key] of VALUE_FLAGS) {
   test(`should read ${flag} value from the next argument`, () => {
-    const { flags, positional } = parseArgs(["review", flag, "valor com espaço", "x"], { engines: ENGINES });
-    assert.equal(flags[chave], "valor com espaço");
+    const { flags, positional } = parseArgs(["review", flag, "value with a space", "x"], { engines: ENGINES });
+    assert.equal(flags[key], "value with a space");
     assert.deepEqual(positional, ["review", "x"]);
   });
 
-  test(`should create the ${chave} key with undefined when ${flag} is the last argument`, () => {
+  test(`should create the ${key} key with undefined when ${flag} is the last argument`, () => {
     const { flags } = parseArgs([flag], { engines: ENGINES });
-    assert.equal(Object.hasOwn(flags, chave), true);
-    assert.equal(flags[chave], undefined);
+    assert.equal(Object.hasOwn(flags, key), true);
+    assert.equal(flags[key], undefined);
   });
 }
 
@@ -235,9 +240,16 @@ test("should create the date key with undefined when --date is the last argument
 });
 
 test("should report a value flag at the end of the line as missing its value", () => {
-  for (const flag of ["--effort-review", "--base", "--reviewer", "--reason", "--date"]) {
+  for (const flag of ["--effort-review", "--base", "--reviewer", "--reason", "--date", "--role", "--round", "--determined", "--lines"]) {
     assert.equal(parseArgs([flag], { engines: ENGINES }).missingValue, flag);
   }
+});
+
+test("should refuse a cost value flag followed by another flag as missing its value", () => {
+  const { flags, missingValue } = parseArgs(["spec", "cost", "x", "--round", "--json"], { engines: ENGINES });
+  assert.equal(missingValue, "--round");
+  assert.equal(flags.round, undefined);
+  assert.equal(flags.json, true);
 });
 
 test("should not consume the next flag as the value of a value flag", () => {
@@ -307,6 +319,8 @@ test("should resolve each command line to its entry name or to none", () => {
     [["spec", "initials", "set"], "spec initials set"],
     [["spec", "initials", "x"], null],
     [["spec", "foo"], null],
+    [["spec", "review-pack"], "spec review-pack"],
+    [["spec", "cost"], "spec cost"],
     [["agents", "drafting"], "agents"],
     [["agents", "set"], "agents set"],
     [["agents", "apply"], "agents apply"],
@@ -423,6 +437,20 @@ test("should return empty acceptedBy and lifecycle false when no table accepts t
     flag: "--dry-run",
     entry: "origin set",
     acceptedBy: [],
+    lifecycle: false,
+  });
+});
+
+test("should accept the cost value flags and json on spec cost", () => {
+  assert.deepEqual(judge(PACKAGE_COMMANDS, null, ["spec", "cost", "x", "--role", "task", "--round", "2", "--determined", "forma", "--lines", "40", "--write", "--json"]), { ok: true });
+});
+
+test("should refuse --role on spec review-pack naming spec cost as the acceptor", () => {
+  assert.deepEqual(judge(PACKAGE_COMMANDS, null, ["spec", "review-pack", "x", "--role", "task"]), {
+    ok: false,
+    flag: "--role",
+    entry: "spec review-pack",
+    acceptedBy: ["spec cost"],
     lifecycle: false,
   });
 });

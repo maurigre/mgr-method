@@ -86,13 +86,19 @@ for (const parser of PARSERS) {
 }
 
 test("should return the paths of a complete status output", () => {
-  assert.deepEqual(parseStatusPaths(Buffer.from(" M a.js\x00?? dir/b c.js\x00")), ["a.js", "dir/b c.js"]);
+  assert.deepEqual(parseStatusPaths(Buffer.from(" M a.js\x00?? dir/b c.js\x00")), [Buffer.from("a.js"), Buffer.from("dir/b c.js")]);
+});
+
+test("should return the raw bytes of a status path that is not valid UTF-8", () => {
+  const name = Buffer.from([0x61, 0xff, 0xfe, 0x62]);
+  const output = Buffer.concat([Buffer.from(" M "), name, Buffer.from([0x00])]);
+  assert.deepEqual(parseStatusPaths(output), [name]);
 });
 
 test("should accept every XY pair git-status documents for porcelain v1 without renames nor ignored files", () => {
   const pairs = [" A", " M", " D", " T", "M ", "MM", "MT", "MD", "T ", "TM", "TT", "TD", "A ", "AM", "AT", "AD", "D ",
     "DD", "AU", "UD", "UA", "DU", "AA", "UU", "??"];
-  for (const pair of pairs) assert.deepEqual(parseStatusPaths(Buffer.from(`${pair} a.js\x00`)), ["a.js"], pair);
+  for (const pair of pairs) assert.deepEqual(parseStatusPaths(Buffer.from(`${pair} a.js\x00`)), [Buffer.from("a.js")], pair);
 });
 
 test("should drop exactly the variables the installed git lists as local to a repository", () => {

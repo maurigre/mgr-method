@@ -2366,9 +2366,9 @@ test("agentDeclares devolve nulo para arquivo ausente, e o campo ausente vira nu
 });
 
 // `mgr update` deixa de reescrever o agente em silêncio (ADR-0017, P1.9).
-const rodarUpdate = (repo) => {
+const rodarUpdate = (repo, ...extra) => {
   const bin = fileURLToPath(new URL("../../bin/mgr.js", import.meta.url));
-  return execFileSync("node", [bin, "update", repo], ptBR(repo));
+  return execFileSync("node", [bin, "update", repo, ...extra], ptBR(repo));
 };
 const instalarPelaCli = (repo) => {
   const bin = fileURLToPath(new URL("../../bin/mgr.js", import.meta.url));
@@ -2384,6 +2384,54 @@ test("update sem mudança nenhuma NÃO inventa linha sobre agente", () => {
     assert.ok(!stdout.includes(`${catalog.AGENTS[intent].agent} (claude-code)`),
       `${intent}: relatar o que ficou igual encheria a saída de linha sem informação`);
   }
+});
+
+test("should announce, write .specs-cache/ and keep the lines outside the block on update of an old gitignore block", () => {
+  const repo = diretorioTemporario();
+  instalarPelaCli(repo);
+  const gitignore = path.join(repo, ".gitignore");
+  writeFileSync(gitignore, [
+    "node_modules/",
+    "# >>> mgr-method (managed block: mgr uninstall removes it) >>>",
+    ".mgr-core/config.local.json",
+    ".mgr-core/.env",
+    "# <<< mgr-method <<<",
+    "dist/",
+    "",
+  ].join("\n"), "utf8");
+  const stdout = rodarUpdate(repo, "-y");
+  const content = readFileSync(gitignore, "utf8");
+
+  assert.ok(stdout.includes(getMessages("pt-BR").planGitignore), "the update announces the managed block migration");
+  assert.ok(content.includes("\n.specs-cache/\n# <<< mgr-method <<<\n"), "the new line goes inside the managed block");
+  assert.equal(content.split("# >>> mgr-method").length - 1, 1, "the managed block is not duplicated");
+  assert.ok(content.startsWith("node_modules/\n"), "the user line before the block stays as it was");
+  assert.ok(content.endsWith("# <<< mgr-method <<<\ndist/\n"), "the user line after the block stays as it was");
+  assert.equal(content, [
+    "node_modules/",
+    "# >>> mgr-method (managed block: mgr uninstall removes it) >>>",
+    ".mgr-core/config.local.json",
+    ".mgr-core/.env",
+    ".specs-cache/",
+    "# <<< mgr-method <<<",
+    "dist/",
+    "",
+  ].join("\n"), "the whole .gitignore is the expected text, byte for byte");
+});
+
+test("should write a managed block with .specs-cache/ on a fresh install -y", () => {
+  const repo = diretorioTemporario();
+  instalarPelaCli(repo);
+  const content = readFileSync(path.join(repo, ".gitignore"), "utf8");
+
+  assert.ok(content.includes([
+    "# >>> mgr-method (managed block: mgr uninstall removes it) >>>",
+    ".mgr-core/config.local.json",
+    ".mgr-core/.env",
+    ".specs-cache/",
+    "# <<< mgr-method <<<",
+    "",
+  ].join("\n")), "the managed block of a new install lists .specs-cache/");
 });
 
 test("update depois de mudar o config diz o que mudou, campo a campo", () => {

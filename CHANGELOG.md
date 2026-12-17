@@ -18,9 +18,32 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
   sem versão nova; quando existe, a divergência com o `status` é `PLAN-7`. Plano sem bloco não ganha
   `PLAN-7`; a regra nova `PLAN-12` acusa o ID de task escrito mais de uma vez, e um plano CRLF passa a ter os
   campos lidos e pode ganhar achados que não tinha.
+- **`spec cost <slug> <taskId> --role task|review [--round n] [--determined forma|decisao] [--lines n]
+  [--write] [--json]`** (fatia `process-token-economy`): mede o
+  consumo de uma comissão no transcript do motor e, com `--write`, grava a linha no log de execução. A
+  comissão é identificada pela marca `mgr-commission: <slug> <taskId> <role> <round>`. Recusa com exit 1,
+  sem gravar, com um destes códigos: `no-plan`, `unknown-task`, `commission-not-found`,
+  `commission-ambiguous`, `determined-missing`, `determined-mismatch`, `no-execution-log`,
+  `execution-format-1`, `log-changed`, `no-permission`, `write-failed`, `not-a-regular-file` e
+  `cost-row-not-visible`. Quando o motor não dá a medida, o resultado é `unavailable`, com o motivo
+  `engine-without-usage`, `no-usage-record` ou `transcript-unreadable`, e a linha leva `—`.
+- **`spec review-pack <slug> <taskId> [--json]`**: grava o pacote de revisão da task em
+  `.specs-cache/<slug>/review/<taskId>.md` (procedência com sha256, seção da task, diff de cada arquivo
+  mudado, linhas citadas e o índice do guia). A revisão por task parte dele e lê o disco quando o
+  pacote não basta; o gate de fechamento continua completo, sem pacote. Recusa com exit 1, sem gravar, com
+  um destes códigos: `no-plan`, `not-a-regular-file`, `no-permission`, `unknown-task`, `not-a-git-repo`, `not-repo-root`,
+  `path-unsafe`, `write-failed`, `git-failed`, `path-not-regular`, `path-not-utf8` e `snapshot-invalid`.
+- **Log de execução no formato 2** (`<!-- mgr-execution-format: 2 -->`): colunas `turnos`, `lidos`,
+  `gravados` e `saída`, medidas por comissão. A linha do formato 1 mede o contexto final, não o consumo.
+  As quatro são todas inteiras ou todas `—`; a mistura é `EXEC-3`, com o problema `measured-invalid`.
+- **`PLAN-13`**: acusa o campo `determined` com valor fora do vocabulário fechado (`forma`, `decisao`).
+  **`EXEC-4`** (aviso): linha do formato 1 mantida num log do formato 2; o número dela é o contexto
+  final, não o consumo, e ela não precisa ser reescrita.
+- **`spec next --json` traz `determined` e `determinedDeclared` em cada task**: o valor lido do plano e se
+  o plano o declarou.
 - **Log de execução com formato declarado** (`<!-- mgr-execution-format: 1 -->`) e as regras `EXEC-1` a
   `EXEC-3` no `spec validate` (CA-5); `EXEC-0` é aviso quando o log não pode ser lido (CA-6). Sem o
-  marcador, nada muda. O template `05-execution.md` já nasce no formato (CA-12).
+  marcador, nada muda. O template `05-execution.md` nasce marcado, hoje no formato 2 (acima).
 
 ### Planejado
 - **Quatro motores novos, decididos em 2026-09-12**, ao lado do claude-code e do copilot:
@@ -34,6 +57,19 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
 - Modo scaffold (geração de estrutura de código no greenfield).
 
 ### Modificado
+- **Gatilho do hand-off e do arquivamento (`L3.3`, `L3.4`, `L3.8`):** passam a valer no primeiro de três
+  gatilhos — o fim de um bloco, o teto do runtime que o `spec done` informa, ou o percentual da janela
+  (75% para o arquivamento, ~95% para o hand-off). Sem contagem real, vale o evento (`L3.8`).
+- **Revisão por task a partir de um pacote:** a skill `spec-execute` pede o `spec review-pack` antes do
+  `spec done` e o `code-analyzer` revisa o pacote; sem o comando (runtime antigo), a revisão não é pulada.
+- **Task `decisao` comissionada por padrão:** a task com `determined: decisao` vai para a comissão, em vez
+  de ficar fora dela.
+- **Migração do `.gitignore` (E-5):** o bloco gerenciado ganha a terceira linha, `.specs-cache/`. Quem
+  recusou o bloco passa a ver essa linha na lista do que ignorar por conta própria, e o `update` anuncia
+  a mudança.
+- **Migração do log de execução (DT-10):** o `spec cost --write` recusa o log do formato 1. Para migrar,
+  troque à mão o marcador de `<!-- mgr-execution-format: 1 -->` para `2`; as linhas antigas ficam e são
+  rotuladas como contexto final (legado). O log sem marcador precisa ganhar a linha do marcador.
 - **Quebra de contrato (ADR-0040):** todo comando das duas CLIs, a do pacote e a do runtime do projeto,
   recusa a flag conhecida que ele não usa, com exit 1 e antes de escrever qualquer coisa, do mesmo jeito
   que já recusava a flag desconhecida. Antes, a flag era aceita e ignorada sem aviso, com exit 0:
@@ -59,6 +95,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
 
 
 ### Corrigido
+- O `mgr-runtime spec` com um nome herdado de todo objeto, como `toString` ou `constructor`, quebrava
+  com o stack do Node: o despacho passa a aceitar só os subcomandos próprios e responde "comando
+  desconhecido".
 - O `spec validate` travava com o `05-execution.md` como FIFO e lançava erro com ele como diretório: a
   proveniência passa a ler sem seguir link e pula o que não é arquivo comum (CA-6).
 - O parser do plano lê plano com fim de linha CRLF: antes, num plano CRLF o marcador era reconhecido, mas

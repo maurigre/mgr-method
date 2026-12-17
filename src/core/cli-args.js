@@ -39,6 +39,10 @@ export const FLAGS = Object.freeze([
   { tokens: ["--model-execution"], key: "modelExecution", value: true },
   { tokens: ["--model-review"], key: "modelReview", value: true },
   { tokens: ["--origin"], key: "origin", value: true },
+  { tokens: ["--role"], key: "role", value: true },
+  { tokens: ["--round"], key: "round", value: true },
+  { tokens: ["--determined"], key: "determined", value: true },
+  { tokens: ["--lines"], key: "lines", value: true },
 ].map((flag) => Object.freeze({ ...flag, tokens: Object.freeze([...flag.tokens]) })));
 
 const FLAG_BY_TOKEN = new Map(FLAGS.flatMap((flag) => flag.tokens.map((token) => [token, flag])));
@@ -90,7 +94,8 @@ const INSTALL_READS = [
 
 // O que cada entrada aceita (ADR-0040). `reads`: lida com efeito. `refuses`: lida só para recusar com
 // mensagem própria, e por isso nunca aparece como "aceita por". `hookMode`: com `--hook` vale o contrato
-// do hook. `requiresHook`: sem `--hook` a entrada não existe (o `detect` do runtime recusa por conta própria). Cada linha vem do `arquivo:linha` registrado na spec da fatia flag-nao-usada-pelo-comando.
+// do hook. `requiresHook`: sem `--hook` a entrada não existe (o `detect` do runtime recusa por conta própria). Cada linha vem do `arquivo:linha` registrado na spec da fatia flag-nao-usada-pelo-comando;
+// the lines of `spec cost` and `spec review-pack` come from contract 4 of process-token-economy.
 function entry(reads, extra = {}) {
   return Object.freeze({
     reads: Object.freeze(reads),
@@ -112,6 +117,8 @@ const SHARED_COMMANDS = {
   "spec initials set": entry([]),
   "spec done": entry(["json"]),
   "spec progress": entry(["write", "json"]),
+  "spec review-pack": entry(["json"]),
+  "spec cost": entry(["role", "round", "determined", "lines", "write", "json"]),
   agents: entry(["json"]),
   "agents set": entry(["model", "effort", "engines"]),
   "agents apply": entry([]),
@@ -158,7 +165,7 @@ export const RUNTIME_COMMANDS = Object.freeze({
 });
 
 const ALIASES = Object.freeze({ "--version": "version", "-v": "version", "--help": "help", "-h": "help" });
-const SPEC_SUBS = Object.freeze(["validate", "next", "status", "archive", "done", "progress"]);
+const SPEC_SUBS = Object.freeze(["validate", "next", "status", "archive", "done", "progress", "review-pack", "cost"]);
 const SET_ONLY = Object.freeze(["origin", "runtime-versioning"]);
 
 // O nome da entrada pelo comando e pelos posicionais, sem olhar o disco (DT-4). Sem entrada, a borda

@@ -1290,9 +1290,9 @@ const IGUAIS_POR_DESENHO = new Map([
   ["instructionsStateLine", "layout only"], ["artifactSpec0Example", "code example"],
   ["artifactSpec4Example", "code example"], ["artifactPlan0Example", "code example"],
   ["artifactPlan1Example", "code example"], ["artifactPlan3Example", "code example"],
-  ["artifactPlan6Example", "code example"], ["installIntro", "command name"],
+  ["artifactPlan6Example", "code example"], ["artifactPlan13Example", "code example"], ["installIntro", "command name"],
   ["artifactExec0Example", "code example"], ["artifactExec2Example", "code example"], ["artifactProv0Example", "code example"],
-  ["artifactExec3Example", "code example"],
+  ["artifactExec3Example", "code example"], ["artifactExec3Format2Example", "code example"], ["artifactExec4Example", "code example"],
   ["addIntro", "command name"], ["versionLine", "product name and version"],
   ["existingSkillsLine", "layout with a technical term"], ["statusInstallSummary", "product name and version"],
 ]);

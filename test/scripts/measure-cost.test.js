@@ -7,6 +7,7 @@ import {
   estimateTokens,
   main,
   measureArtifacts,
+  parseCostRecord,
   parseCostTable,
   readSliceArtifacts,
   resolveSlugPath,
@@ -502,4 +503,119 @@ test("shouldLogBeforeAndAfterTheSubprocess", () => {
   assert.equal(registradas.length, 2);
   assert.match(registradas[0], /resolvendo caminhos de metodo-mede-o-custo via mgr spec status/);
   assert.match(registradas[1], /mgr spec status devolveu status \d+/);
+});
+
+const PLAN_P01 = "<!-- mgr-plan-format: 1 -->\n## P0.1 — primeira\n- **status:** done\n";
+const pad = (width) => " ".repeat(width);
+
+const FORMAT_TWO_HEADER = `<!-- mgr-execution-format: 2 -->
+## Custo de comissão
+
+| task | agente | modelo | esforço | turnos | lidos do cache | gravados no cache | saída | determinado | linhas |
+|---|---|---|---|---|---|---|---|---|---|
+`;
+
+const printedOutput = (prefix, record) => {
+  const base = montaFatia(prefix, PLAN_P01, record);
+  try {
+    const printed = [];
+    const code = main(["fatia-montada"], (line) => printed.push(line), base);
+    const names = ["01-brief.md", "04-plan.md", "05-execution.md"];
+    const { artefatos } = readSliceArtifacts(names.map((name) => path.join(base, "fatia-montada", name)));
+    return { code, printed, artifacts: measureArtifacts(artefatos) };
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+};
+
+const expectedArtifacts = (artifacts) => {
+  const rows = artifacts.artefatos.map(
+    (artifact) => `  ${artifact.nome.padEnd(26)}${String(artifact.linhas).padStart(6)}${String(artifact.tokens).padStart(13)}\n`,
+  );
+  const total = `  ${"TOTAL".padEnd(26)}${String(artifacts.totalLinhas).padStart(6)}${String(artifacts.totalTokens).padStart(13)}\n\n`;
+  return `  artefato                  linhas   tokens (estimado)\n${rows.join("")}${total}`;
+};
+
+for (const [label, marker] of [["without a marker", ""], ["with the format 1 marker", "<!-- mgr-execution-format: 1 -->\n"]]) {
+  test(`should keep the output of a log ${label} byte for byte`, () => {
+    const { printed, artifacts } = printedOutput("mc-f1-", `${marker}## Custo de comissão
+
+| task | agente | modelo | esforço | tokens | chamadas | determinado | linhas |
+|---|---|---|---|---|---|---|---|
+| P0.1 | mgr-task | haiku | low | 1000 | 5 | forma | 40 |
+| P0.2 | orquestrador | opus | — | — | — | decisao | — |
+`);
+    const ratio = ((artifacts.totalTokens / 1000) * 100).toFixed(1).replace(".", ",");
+    assert.equal(printed[0], `measure:cost — fatia-montada  (caminhos via layout literal)\n\n${expectedArtifacts(artifacts)}`
+      + "  custo de comissao (do registro em 05-execution.md)\n"
+      + "  task      agente        modelo  esforco   tokens chamadas  determinado  linhas\n"
+      + `  P0.1${pad(6)}mgr-task${pad(6)}haiku${pad(3)}low${pad(9)}1000${pad(8)}5  forma${pad(12)}40\n`
+      + `  P0.2${pad(6)}orquestrador  opus${pad(4)}—${pad(14)}—${pad(8)}—  decisao${pad(11)}—\n`
+      + `  TOTAL${pad(39)}1000${pad(8)}5${pad(19)}40\n`
+      + "  1 linha(s) com custo NAO DEVOLVIDO, fora do total (task feita no orquestrador)\n"
+      + "  1 linha(s) sem tamanho entregue, fora do total de linhas\n\n"
+      + `  artefato / comissao: ${ratio}%\n\n`
+      + "  NAO medido: a janela do orquestrador, o retrabalho de comissao que voltou\n"
+      + "  errada, e as idas e voltas com o autor. Isto e o custo das COMISSOES, nunca\n"
+      + "  o custo da sessao.\n\n"
+      + "  tokens sao ESTIMADOS pela L3.3 (0,25/caractere + 20%); contagem real exigiria\n"
+      + "  chamada de API, que este metodo nao faz.\n");
+  });
+}
+
+const FORMAT_TWO_RECORD = `${FORMAT_TWO_HEADER}| P0.1 | mgr-task | haiku | low | 4 | 1000 | 200 | 50 | forma | 40 |
+| P0.2 | mgr-task | haiku | low | 6 | 3000 | 300 | 70 | decisao | 10 |
+| P0.3 | mgr-task | haiku | low | 30717 | 12 | forma | 5 |
+`;
+
+test("shouldPrintFormatTwoCategoriesTotalledApartAndLegacyRowsSeparately", () => {
+  const { code, printed } = printedOutput("mc-f2-", FORMAT_TWO_RECORD);
+  const [output] = printed;
+  const legacyStart = output.indexOf("contexto final (legado)");
+  assert.equal(code, 0);
+  assert.match(output, /formato 2/);
+  assert.match(output, new RegExp(`TOTAL${pad(41)}10${pad(8)}4000${pad(9)}500${pad(7)}120${pad(19)}50\n`));
+  assert.match(output, /contexto final \(legado\): 1 linha\(s\), fora dos totais/);
+  assert.match(output.slice(legacyStart), /P0\.3 .* 30717 {7}12 /);
+  assert.doesNotMatch(output.slice(0, legacyStart), /P0\.3/);
+  assert.doesNotMatch(output, /NAO DEVOLVIDA|sem tamanho entregue/);
+});
+
+test("shouldNotComputeTheArtifactRatioInFormatTwoAndSayWhy", () => {
+  const { printed } = printedOutput("mc-f2-razao-", FORMAT_TWO_RECORD);
+  assert.match(printed[0], /artefato \/ comissao: nao calculada \(somaria categorias de peso diferente/);
+  assert.doesNotMatch(printed[0], /artefato \/ comissao: \d/);
+});
+
+test("shouldTotalOnlyTheMeasuredRowsWhenTheFormatTwoLogMixesThemWithUnmeasuredOnes", () => {
+  const { printed } = printedOutput("mc-f2-mista-", `${FORMAT_TWO_HEADER}| P0.1 | mgr-task | haiku | low | 4 | 1000 | 200 | 50 | forma | 40 |
+| P0.2 | orquestrador | opus | — | — | — | — | — | decisao | 11 |
+| P0.3 | mgr-task | haiku | low | 6 | 3000 | 300 | 70 | forma | — |
+`);
+  assert.match(printed[0], new RegExp(`TOTAL${pad(41)}10${pad(8)}4000${pad(9)}500${pad(7)}120${pad(19)}51\n`));
+  assert.match(printed[0], /1 linha\(s\) com medida NAO DEVOLVIDA, fora dos totais/);
+  assert.match(printed[0], /1 linha\(s\) sem tamanho entregue, fora do total de linhas/);
+});
+
+test("shouldDeclareFormatTwoRowsWithoutMeasureAndKeepThemOutOfTheTotals", () => {
+  const { printed } = printedOutput("mc-f2-semmedida-", `${FORMAT_TWO_HEADER}| P0.1 | mgr-task | haiku | low | — | — | — | — | forma | 40 |
+`);
+  assert.match(printed[0], new RegExp(`TOTAL${pad(67)}nao medido${pad(19)}40\n`));
+  assert.match(printed[0], /1 linha\(s\) com medida NAO DEVOLVIDA, fora dos totais/);
+  assert.match(printed[0], /contexto final \(legado\): 0 linha\(s\)/);
+});
+
+test("shouldGiveASentenceToTheMeasuredInvalidCodeAndTheFormatTwoColumnCount", () => {
+  const record = `<!-- mgr-execution-format: 2 -->
+## Custo de comissão
+
+| task | agente | modelo | esforço | turnos | lidos do cache | gravados no cache | saída | determinado | linhas |
+|---|---|---|---|---|---|---|---|---|---|
+| P0.1 | mgr-task | haiku | low | 4 | — | 200 | 50 | forma | 40 |
+| P0.2 | mgr-task | haiku | low | 4 | forma | 40 |
+`;
+  const { problemas } = parseCostRecord(record);
+  assert.equal(problemas.length, 2);
+  assert.match(problemas[0], /turnos, lidos, gravados e saida devem ser todos inteiros ou todos/);
+  assert.match(problemas[1], /esperadas 10 colunas \(ou 8, legado\), obteve 7/);
 });

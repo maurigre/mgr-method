@@ -79,6 +79,15 @@ test("should exit 1 on an unknown spec subcommand", comProjeto((dir) => {
   assert.match(subRun.stderr, /unknown command: spec zzz/);
 }));
 
+test("should exit 1 as unknown spec subcommand when the name is inherited from Object.prototype", comProjeto((dir) => {
+  for (const inherited of ["toString", "constructor", "hasOwnProperty", "__proto__"]) {
+    const subRun = runIn(dir, "spec", inherited);
+    assert.equal(subRun.status, 1);
+    assert.match(subRun.stderr, new RegExp(`unknown command: spec ${inherited}`));
+    assert.doesNotMatch(subRun.stderr, /TypeError/);
+  }
+}));
+
 test("should exit 1 on detect without --hook", comProjeto((dir) => {
   const detectRun = runIn(dir, "detect");
   assert.equal(detectRun.status, 1);

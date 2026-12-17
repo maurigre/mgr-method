@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { NOT_RETURNED, ROW_PROBLEM_CODES, parse } from "../../src/sdd/execution-parser.js";
 
 const HEADER = "| task | agente | modelo | esforço | tokens | chamadas | determinado | linhas |\n|---|---|---|---|---|---|---|---|";
+const FORMAT_2_MARKER = "<!-- mgr-execution-format: 2 -->";
+const measuredLog = (rows) => `${FORMAT_2_MARKER}\n## Custo de comissão\n\n${HEADER}\n${rows.join("\n")}\n`;
 
 const LOG_WITH_REAL_SHAPES = [
   "<!-- mgr-execution-format: 1 -->",
@@ -214,8 +216,9 @@ test("should name every row problem code the parser can report", () => {
     "| P0.1 | orquestrador | opus | — | x | 1 | decisao | 18 |",
     "| P0.1 | orquestrador | opus | — | 1 | x | decisao | 18 |",
     "| P0.1 | orquestrador | opus | — | — | — | decisao | x |",
+    "| P0.1 | orquestrador | opus | — | 1 | — | — | — | decisao | 18 |",
   ];
-  const codes = parse(`## Custo de comissão\n\n${HEADER}\n${rows.join("\n")}\n`).problems.map((problem) => problem.code);
+  const codes = parse(measuredLog(rows)).problems.map((problem) => problem.code);
   assert.deepEqual(codes, [...ROW_PROBLEM_CODES]);
 });
 
@@ -234,4 +237,58 @@ test("should read a review field on the last line ending in a lone carriage retu
 
 test("should read a task header on the last line ending in a lone carriage return", () => {
   assert.deepEqual(parse("## P0.1 — First task\r").blocks.map((block) => [block.task, block.title]), [["P0.1", "First task"]]);
+});
+
+test("should read a ten-column row of format 2 with its four measured cells as integers, not legacy", () => {
+  const { costRows, problems } = parse(measuredLog(["| P0.1 | a | b | c | 3 | 120 | 40 | 900 | forma | 18 |"]));
+  assert.deepEqual(problems, []);
+  assert.deepEqual(costRows.map((row) => [row.task, row.turns, row.cacheRead, row.cacheCreate, row.output, row.delivered, row.legacy]), [["P0.1", 3, 120, 40, 900, 18, false]]);
+});
+
+test("should read the four measured cells of a format 2 row as not returned when all are em dashes", () => {
+  const [row] = parse(measuredLog(["| P0.1 | a | b | c | — | — | — | — | forma | — |"])).costRows;
+  assert.deepEqual([row.turns, row.cacheRead, row.cacheCreate, row.output, row.delivered], [NOT_RETURNED, NOT_RETURNED, NOT_RETURNED, NOT_RETURNED, NOT_RETURNED]);
+});
+
+for (const measured of [["3", "—", "40", "900"], ["3", "120", "40", "x"], ["x", "x", "x", "x"]]) {
+  test(`should report the measured cells ${JSON.stringify(measured)} of a format 2 row as measured-invalid`, () => {
+    const { costRows, problems } = parse(measuredLog([`| P0.1 | a | b | c | ${measured.join(" | ")} | forma | 18 |`]));
+    assert.deepEqual(problems, [{ code: "measured-invalid", line: 6, task: "P0.1" }]);
+    assert.deepEqual(costRows, []);
+  });
+}
+
+test("should read an eight-column row of a format 2 log as legacy, validated like format 1", () => {
+  const { costRows, problems } = parse(measuredLog(["| P0.1 | a | b | c | 1 | 2 | forma | 3 |", "| P0.2 | a | b | c | 1 | x | forma | 3 |"]));
+  assert.deepEqual(costRows.map((row) => [row.task, row.tokens, row.calls, row.legacy]), [["P0.1", 1, 2, true]]);
+  assert.deepEqual(problems, [{ code: "calls-invalid", line: 7, task: "P0.2", value: "x" }]);
+});
+
+test("should report a row of a format 2 log that is neither eight nor ten columns with the expected count of ten", () => {
+  const { problems } = parse(measuredLog(["| P0.1 | a | b | c | 1 | 2 | 3 | forma | 18 |"]));
+  assert.deepEqual(problems, [{ code: "column-count", line: 6, task: "P0.1", count: 9, expected: 10 }]);
+});
+
+test("should report only the first problem of a row in the check order of each format", () => {
+  const legacyText = `## Custo de comissão\n\n${HEADER}\n| P0.1 | a | b | c | 1.200 | 2 | talvez | 3 |\n`;
+  assert.deepEqual(parse(legacyText).problems, [{ code: "determined-invalid", line: 5, task: "P0.1", value: "talvez" }]);
+  const { problems } = parse(
+    measuredLog(["| P0.1 | a | b | c | 3 | — | 40 | 900 | forma | x |", "| P0.2 | a | b | c | 3 | — | 40 | 900 | outro | 18 |"]),
+  );
+  assert.deepEqual(problems, [
+    { code: "measured-invalid", line: 6, task: "P0.1" },
+    { code: "determined-invalid", line: 7, task: "P0.2", value: "outro" },
+  ]);
+});
+
+test("should report a ten-column row of a format 2 log with an unknown determined value as determined-invalid", () => {
+  const { costRows, problems } = parse(measuredLog(["| P0.1 | a | b | c | 3 | 120 | 40 | 900 | outro | 18 |"]));
+  assert.deepEqual(problems, [{ code: "determined-invalid", line: 6, task: "P0.1", value: "outro" }]);
+  assert.deepEqual(costRows, []);
+});
+
+test("should report a ten-column row of a format 2 log with valid measures and lines x as lines-invalid", () => {
+  const { costRows, problems } = parse(measuredLog(["| P0.1 | a | b | c | 3 | 120 | 40 | 900 | forma | x |"]));
+  assert.deepEqual(problems, [{ code: "lines-invalid", line: 6, task: "P0.1", value: "x" }]);
+  assert.deepEqual(costRows, []);
 });

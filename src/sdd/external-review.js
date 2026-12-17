@@ -172,26 +172,32 @@ const rebaixar = (reason) => ({ confirmed: false, reason });
 const INICIO_DO_ITEM = /^\s*\d+\.\s+\((?<id>[^)\s]+)\)/;
 const FIM_DO_ITEM = /^\s*$|^\s{0,3}#|^\s{0,3}>/;
 
-// Os itens do guia (R2-P3; resposta Q-7), lidos numa análise só e agrupados por ID: cada ocorrência com
-// a linha (base 1) em que começa e o texto. O item começa na linha `N. (ID)` e vai até uma linha em
-// branco, um cabeçalho, uma citação em bloco ou o próximo item. Só esse formato é reconhecido; um ID que
-// aparece só em prosa não é regra citável. A citação (`citacaoDoGuia`) e o aviso do `sdd-check`
-// (`duplicateRuleIds`) leem o mesmo resultado (QUAL-6).
-function itensPorId(texto) {
-  const porId = new Map();
-  let atual = null;
-  texto.split("\n").forEach((linha, indice) => {
-    const inicio = INICIO_DO_ITEM.exec(linha);
-    if (inicio) {
-      atual = { line: indice + 1, linhas: [linha] };
-      porId.set(inicio.groups.id, [...(porId.get(inicio.groups.id) ?? []), atual]);
-    } else if (atual && !FIM_DO_ITEM.test(linha)) {
-      atual.linhas.push(linha);
+// Every item of the guide (R2-P3; answer Q-7) in text order: its id, the line (base 1) where it starts and its lines. An item starts
+// at the `N. (ID)` line and ends before a blank line, a heading, a block quote or the next item. Only that shape
+// is recognised: an ID that appears only in prose is not a citable rule. Text outside any item is ignored.
+function textItems(text) {
+  const items = [];
+  let current = null;
+  text.split("\n").forEach((line, index) => {
+    const start = INICIO_DO_ITEM.exec(line);
+    if (start) {
+      current = { id: start.groups.id, line: index + 1, linhas: [line] };
+      items.push(current);
+    } else if (current && !FIM_DO_ITEM.test(line)) {
+      current.linhas.push(line);
     } else {
-      atual = null;
+      current = null;
     }
   });
-  return porId;
+  return items;
+}
+
+// The items grouped by id, read once: `ruleItems` (the citation) and `duplicateRuleIds` (the sdd-check) both
+// read this same result (QUAL-6).
+function itensPorId(text) {
+  const byId = new Map();
+  for (const item of textItems(text)) byId.set(item.id, [...(byId.get(item.id) ?? []), item]);
+  return byId;
 }
 
 // O texto de cada regra, por ID; o mesmo ID em dois itens guarda os dois textos, e quem cita decide o que
@@ -203,6 +209,41 @@ export function ruleItems(texto) {
 // Os IDs que começam mais de um item do guia, com as linhas de cada início, na ordem do texto.
 export function duplicateRuleIds(texto) {
   return [...itensPorId(texto)].filter(([, itens]) => itens.length > 1).map(([id, itens]) => ({ id, lines: itens.map((item) => item.line) }));
+}
+
+// Heading of level 1 to 3 per CommonMark ATX: up to 3 spaces of indent, then 1 to 3 `#`, then the end of the line
+// or at least one space or tab (not `\s`, which would accept a no-break space). A bare `#` is an empty heading.
+const HEADING = /^ {0,3}(#{1,3})(?:[ \t]+(.*?))?[ \t]*\r?$/;
+// A closing sequence of `#` leaves the title only when a space or tab comes before it.
+const CLOSING_SEQUENCE = /(?:^|[ \t]+)#+$/;
+
+// Index of the guide by section: each heading runs to the line before the next heading of any level, or to the end
+// of the text. Lines before the first heading form a level-0 section without title, when there are any. Each item
+// keeps only its id and its line range (base 1), not the rule body (DT-7.6).
+export function guideIndex(text) {
+  const lines = text.split("\n");
+  const last = text === "" || text.endsWith("\n") ? lines.length - 1 : lines.length;
+  const headings = [];
+  lines.forEach((line, index) => {
+    const heading = HEADING.exec(line);
+    if (heading) {
+      headings.push({ level: heading[1].length, title: (heading[2] ?? "").replace(CLOSING_SEQUENCE, ""), start: index + 1 });
+    }
+  });
+  const items = textItems(text);
+  const itemsBetween = (start, end) => items
+    .filter((item) => item.line >= start && item.line <= end)
+    .map((item) => ({ id: item.id, start: item.line, end: item.line + item.linhas.length - 1 }));
+  const sections = headings.map((heading, position) => {
+    const next = headings[position + 1];
+    const end = next ? next.start - 1 : last;
+    return { ...heading, end, items: itemsBetween(heading.start, end) };
+  });
+  const preambleEnd = headings.length ? headings[0].start - 1 : last;
+  const preamble = preambleEnd >= 1
+    ? [{ level: 0, title: "", start: 1, end: preambleEnd, items: itemsBetween(1, preambleEnd) }]
+    : [];
+  return { sections: [...preamble, ...sections] };
 }
 
 // A citação tem de estar no item da regra citada (§3.1): a de outra regra, ou de fora de qualquer item,
@@ -319,6 +360,15 @@ export function classifyPaths(paths, entries, { lossy = false } = {}) {
 // Os oids cujo conteúdo a prova precisa (só arquivo tem conteúdo).
 export const blobOids = (classificados) => classificados.filter((item) => item.state === "present").map((item) => item.oid);
 
+// The reviewed paths among the names the git port returns as bytes: a name outside the reviewed set (`specs/`)
+// is never decoded, so a name that is not UTF-8 there refuses nothing; the others split into decoded paths and
+// the quoted names that are not UTF-8.
+export function reviewableNames(names) {
+  const reviewable = names.filter((name) => reviewedPaths([name.toString("utf8")]).length > 0);
+  const decoded = decodePaths(reviewable);
+  return { paths: reviewedPaths(decoded.paths), notUtf8: decoded.notUtf8 };
+}
+
 const conteudoPorOid = (objetos) => new Map(objetos.filter((objeto) => objeto.found).map((objeto) => [objeto.oid, objeto.content]));
 
 // O registro da prova para cada caminho: arquivo pelo sha256 do conteúdo, submódulo pelo commit apontado.
@@ -365,7 +415,7 @@ export function staleFiles(revisados, atuais) {
 
 const ENTRY_KINDS = ["review", "failure", "waiver"];
 const HEX64 = /^[0-9a-f]{64}$/;
-const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+export const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const textoNaoVazio = (valor) => typeof valor === "string" && valor !== "";
 
 function arquivoValido(arquivo) {

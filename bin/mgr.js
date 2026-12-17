@@ -8,7 +8,7 @@ import * as bundle from "../src/core/bundle.js";
 import * as installer from "../src/install/installer.js";
 import * as catalogo from "../src/core/catalog.js";
 import { agents } from "../src/commands/agents.js";
-import { specArchive, specDone, specNext, specProgress, specStatus, specValidate } from "../src/commands/spec.js";
+import { specArchive, specCost, specDone, specNext, specProgress, specReviewPack, specStatus, specValidate } from "../src/commands/spec.js";
 import { review } from "../src/commands/review.js";
 import { isEnabled } from "../src/sdd/review-run.js";
 import { createReviewIo } from "./review-io.js";
@@ -31,7 +31,7 @@ import {
 import { buildRuntime, gateSummary, inheritingModel, runtimeIgnoreEffect, runtimeIgnoreState } from "../src/install/builder.js";
 import { validateAll } from "../src/plugins/validator.js";
 import { printBanner } from "../src/core/banner.js";
-import { PERSONAL_LINES, planGitignore, removeGitignoreBlock, writeGitignoreBlock } from "../src/install/gitignore.js";
+import { BLOCK_LINES, planGitignore, removeGitignoreBlock, writeGitignoreBlock } from "../src/install/gitignore.js";
 import { GITIGNORE_DECLINE, GITIGNORE_WRITE, askRuntimeVersioning, confirmInTerminal, consentEach, consentToGitignore, consentToBlock, BLOCK_WRITE, BLOCK_DECLINE, updateOutcome, consentToRemove, detectUserLanguage, removalMode, replacementMode, removalOutcome, CANCELLED, OUTCOME_KEPT_BY_CHOICE, OUTCOME_KEPT_NO_CONSENT, OUTCOME_REMOVED, REMOVE, promptsNoIdioma } from "../src/install/prompts.js";
 import { getMessages } from "../src/core/messages.js";
 import { renderError } from "../src/core/errors.js";
@@ -403,7 +403,7 @@ async function cmdInstall(flags, positional) {
   if (motoresComHook.includes("copilot")) p.log.warn(M.hookCopilotTrust);
 
   if (decisaoGitignore === GITIGNORE_WRITE) p.log.success(M.gitignoreWritten(path.relative(plan.repo, writeGitignoreBlock(plan.repo))));
-  else if (decisaoGitignore === GITIGNORE_DECLINE) p.log.info(M.gitignoreDeclined(PERSONAL_LINES.join(", ")));
+  else if (decisaoGitignore === GITIGNORE_DECLINE) p.log.info(M.gitignoreDeclined(BLOCK_LINES.join(", ")));
   for (const { item, decisao: decisaoBloco } of decisoesInstr) {
     if (decisaoBloco === BLOCK_WRITE) {
       writeInstructionBlock(plan.repo, item.engine);
@@ -845,8 +845,10 @@ function cmdSpec(flags, positional) {
   if (sub === "status") return cmdSpecStatus(flags, positional.slice(1));
   if (sub === "initials") return initials(commandIo(flags, positional.slice(1)));
   if (sub === "archive") return specArchive({ ...commandIo(flags, positional.slice(1)), reviewIo: createReviewIo() });
-  if (sub === "done") return specDone(commandIo(flags, positional.slice(1)));
+  if (sub === "done") return specDone({ ...commandIo(flags, positional.slice(1)), reviewIo: createReviewIo() });
   if (sub === "progress") return specProgress(commandIo(flags, positional.slice(1)));
+  if (sub === "cost") return specCost(commandIo(flags, positional.slice(1)));
+  if (sub === "review-pack") return specReviewPack({ ...commandIo(flags, positional.slice(1)), reviewIo: createReviewIo() });
   console.error(M.errorPrefix(M.unknownCommand(`${COMANDO_SPEC} ${sub || ""}`.trim())));
   return 1;
 }
@@ -1066,7 +1068,7 @@ async function cmdUpdate(flags, positional) {
   }
   if (confiancaCopilot) console.log(M.hookCopilotTrust);
   if (decisaoGitignore === GITIGNORE_WRITE) console.log(pc.dim(M.gitignoreWritten(path.relative(repo, writeGitignoreBlock(repo)))));
-  else if (decisaoGitignore === GITIGNORE_DECLINE) console.log(pc.dim(M.gitignoreDeclined(PERSONAL_LINES.join(", "))));
+  else if (decisaoGitignore === GITIGNORE_DECLINE) console.log(pc.dim(M.gitignoreDeclined(BLOCK_LINES.join(", "))));
   for (const { item, decisao: decisaoBloco } of decisoesInstr) {
     if (decisaoBloco === BLOCK_WRITE) {
       writeInstructionBlock(repo, item.engine);

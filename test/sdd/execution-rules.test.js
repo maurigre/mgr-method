@@ -4,8 +4,10 @@ import { parse as parsePlan } from "../../src/sdd/plan-parser.js";
 import { parse as parseLog } from "../../src/sdd/execution-parser.js";
 import { check } from "../../src/sdd/execution-rules.js";
 import { blocking } from "../../src/sdd/findings.js";
+import { getMessages } from "../../src/core/messages.js";
 
 const MARKER = "<!-- mgr-execution-format: 1 -->";
+const FORMAT_2_MARKER = "<!-- mgr-execution-format: 2 -->";
 const HEADER = "| task | agente | modelo | esforço | tokens | chamadas | determinado | linhas |\n|---|---|---|---|---|---|---|---|";
 const REVIEW = "independent · mgr-review · 0 standards · 0 spec";
 const FILE = "specs/x/05-execution.md";
@@ -95,8 +97,36 @@ test("should produce no EXEC-1 to EXEC-3 when the log has no marker or a malform
   }
 });
 
-test("should produce no EXEC-1 to EXEC-3 when the log declares a version other than 1", () => {
-  assert.deepEqual(findings(log({ marker: "<!-- mgr-execution-format: 2 -->" }), { "P0.1": "done" }), []);
+test("should produce no EXEC-1 to EXEC-3 when the log declares a version other than 1 or 2", () => {
+  assert.deepEqual(findings(log({ marker: "<!-- mgr-execution-format: 3 -->" }), { "P0.1": "done" }), []);
+});
+
+test("should warn with EXEC-4 when a format 2 log keeps a format 1 cost row", () => {
+  const text = log({ marker: FORMAT_2_MARKER, blocks: [block("P0.1")], rows: [row("P0.1")] });
+  const result = findings(text, { "P0.1": "done" });
+  assert.deepEqual(summary(result), [["EXEC-4", "P0.1", "warning"]]);
+  assert.match(result[0].message, /format 1: the number is the final context, not the consumption/);
+});
+
+test("should warn with EXEC-4 only for the task whose cost row is legacy in a format 2 log", () => {
+  const text = log({ marker: FORMAT_2_MARKER, blocks: [block("P0.1"), block("P0.2")], rows: [row("P0.1"), row("P0.2", "orquestrador | opus | — | — | — | — | — | decisao | 10")] });
+  assert.deepEqual(summary(findings(text, { "P0.1": "done", "P0.2": "done" })), [["EXEC-4", "P0.1", "warning"]]);
+});
+
+test("should not produce EXEC-4 when a format 1 log has a cost row with 8 columns", () => {
+  assert.deepEqual(findings(log({ blocks: [block("P0.1")], rows: [row("P0.1")] }), { "P0.1": "done" }), []);
+});
+
+test("should accept a valid 10-column cost row in a format 2 log", () => {
+  const text = log({ marker: FORMAT_2_MARKER, blocks: [block("P0.1")], rows: [row("P0.1", "orquestrador | opus | — | — | — | — | — | decisao | 10")] });
+  assert.deepEqual(findings(text, { "P0.1": "done" }), []);
+});
+
+test("should report EXEC-3 naming 10 columns when a format 2 cost row has 9 columns", () => {
+  const text = log({ marker: FORMAT_2_MARKER, blocks: [block("P0.1")], rows: [row("P0.1", "b | c | 1 | 2 | 3 | 4 | decisao | 10")] });
+  const result = findings(text, { "P0.1": "done" });
+  assert.deepEqual(summary(result), [["EXEC-3", "P0.1", "error"]]);
+  assert.match(result[0].message, /does not have 10 columns/);
 });
 
 test("should warn with EXEC-0 naming the path and the state when the log cannot be read", () => {
@@ -132,4 +162,38 @@ test("should charge a malformed cost row only to the task it names", () => {
 test("should judge only the first token of the review line", () => {
   const text = log({ blocks: [block("P0.1", "degraded no diff to review")], rows: [row("P0.1")] });
   assert.deepEqual(findings(text, { "P0.1": "done" }), []);
+});
+
+test("should give EXEC-3 in a format 2 log the 10-column remediation and example", () => {
+  const logText = log({ marker: FORMAT_2_MARKER, blocks: [block("P0.1")], rows: [row("P0.1", "b | c | 1 | 2 | 3 | 4 | decisao | 10")] });
+  const [finding] = findings(logText, { "P0.1": "done" });
+  assert.equal(finding.code, "EXEC-3");
+  assert.deepEqual(finding.remediation, getMessages("en").artifactExec3Format2Remediation);
+  assert.deepEqual(finding.example, getMessages("en").artifactExec3Format2Example);
+});
+
+test("should keep the 8-column remediation and example of EXEC-3 in a format 1 log", () => {
+  const [finding] = findings(log({ blocks: [block("P0.1")], rows: [row("P0.1", "a | b | c | 1 | 2")] }), { "P0.1": "done" });
+  assert.equal(finding.code, "EXEC-3");
+  assert.deepEqual(finding.remediation, getMessages("en").artifactExec3Remediation);
+  assert.deepEqual(finding.example, getMessages("en").artifactExec3Example);
+});
+
+test("should give EXEC-4 a conforming example with 10 columns", () => {
+  const [finding] = findings(log({ marker: FORMAT_2_MARKER, blocks: [block("P0.1")], rows: [row("P0.1")] }), { "P0.1": "done" });
+  assert.equal(finding.code, "EXEC-4");
+  assert.deepEqual(finding.example, getMessages("en").artifactExec4Example);
+  assert.deepEqual(finding.remediation, getMessages("en").artifactExec4Remediation);
+});
+
+test("should accept the format 2 example of EXEC-3 and EXEC-4 as a conforming row", () => {
+  const examples = ["en", "pt-BR"].flatMap((language) => [
+    getMessages(language).artifactExec3Format2Example,
+    getMessages(language).artifactExec4Example,
+  ]);
+  for (const example of examples) {
+    const logText = log({ marker: FORMAT_2_MARKER, blocks: [block("P0.1")], rows: [example] });
+    assert.deepEqual(parseLog(logText).costRows.map((costRow) => costRow.legacy), [false]);
+    assert.deepEqual(findings(logText, { "P0.1": "done" }), []);
+  }
 });

@@ -2,7 +2,7 @@
 //
 // Duas famílias, e a distinção é o que protege quem já tem plano escrito:
 //
-//   CONSISTÊNCIA (PLAN-1, PLAN-2, PLAN-3, PLAN-6, PLAN-7, PLAN-12) — rodam SEMPRE, sobre os campos que existirem
+//   CONSISTÊNCIA (PLAN-1, PLAN-2, PLAN-3, PLAN-6, PLAN-7, PLAN-12, PLAN-13) — rodam SEMPRE, sobre os campos que existirem
 //   (a PLAN-7, sobre o bloco de progresso, só quando o bloco existe). Um plano
 //   legado que declare `depends_on` ganha verificação de dependência de graça, sem migrar nada.
 //
@@ -11,6 +11,7 @@
 //   `done_when`; inferir formato os reprovaria 35 vezes.
 import { create } from "./findings.js";
 import { STATUS_VALUES, priorityLevel, progressItems, repeatedTasks } from "./plan-parser.js";
+import { DETERMINED_VALUES } from "./determined-values.js";
 import { text } from "../core/ui-text.js";
 
 const MAX_FILES = 3;
@@ -53,7 +54,21 @@ export function checkConsistency(parsed, file) {
   findings.push(...checkStatus(parsed, file));
   findings.push(...checkDuplicates(parsed, file, gravidade));
   findings.push(...checkProgress(parsed, file, gravidade));
+  findings.push(...checkDetermined(parsed, file, gravidade));
   return findings;
+}
+
+// PLAN-13 — `determined` declared with a value outside the closed vocabulary (DT-5). The field is
+// optional: a plan without it has no finding. Severity follows the plan marker, like the rest of the family.
+function checkDetermined(parsed, file, severity) {
+  return parsed.tasks
+    .filter((task) => task.determinedDeclared && !DETERMINED_VALUES.includes(task.determined))
+    .map((task) => create({
+      code: "PLAN-13", severity, file, line: task.line, task: task.id,
+      message: text("artifactPlan13Message", task.determined, DETERMINED_VALUES),
+      remediation: text("artifactPlan13Remediation", DETERMINED_VALUES),
+      example: text("artifactPlan13Example"),
+    }));
 }
 
 // PLAN-12 — a task ID written more than once (R3-P5 of the external review, class C3). The ID is the identity

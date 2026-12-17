@@ -11,6 +11,11 @@ const CHANGED = new Set(["ENOENT", "ENOTDIR", "ELOOP", "EINVAL", "ENXIO"]);
 // as `unreadable` instead of ending the review with an exception.
 export const ACCESS_DENIED = Symbol("access-denied");
 const DENIED = new Set(["EACCES", "EPERM"]);
+export const isAccessDenied = (error) => DENIED.has(error?.code);
+
+// A read error of the filesystem carries the `syscall` that failed (H-18 item 14, H-19 of process-token-economy).
+// Any other error is a defect and goes up.
+export const isDiskError = (error) => typeof error?.syscall === "string";
 
 // Every call the readers of this slice make to the disk: this module's, and the `readdir` with which the
 // discovery of the execution logs lists `specs/`. The readers take the whole set as an optional last argument
@@ -28,7 +33,7 @@ export function lookupUnlessChanged(query) {
     return query();
   } catch (error) {
     if (CHANGED.has(error.code)) return null;
-    if (DENIED.has(error.code)) return ACCESS_DENIED;
+    if (isAccessDenied(error)) return ACCESS_DENIED;
     throw error;
   }
 }

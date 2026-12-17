@@ -138,6 +138,7 @@ export const RUNTIME_FILES = [
   "src/reviewers/index.js",
   "src/sdd/archive.js",
   "src/sdd/artifacts.js",
+  "src/sdd/determined-values.js",
   "src/sdd/doc-rules.js",
   "src/sdd/doc-validator.js",
   "src/sdd/execution-parser.js",
@@ -155,14 +156,20 @@ export const RUNTIME_FILES = [
   "src/sdd/prov-rules.js",
   "src/sdd/prov-validator.js",
   "src/sdd/provenance.js",
+  "src/sdd/replace-file.js",
+  "src/sdd/review-pack.js",
   "src/sdd/review-run.js",
   "src/sdd/sdd-check.js",
   "src/sdd/spec-parser.js",
   "src/sdd/spec-rules.js",
   "src/sdd/spec-status.js",
   "src/sdd/spec-validator.js",
+  "src/sdd/text-diff.js",
   "src/session/context-manifest.js",
+  "src/session/cost-record.js",
+  "src/session/measuring-engines.js",
   "src/session/precompact.js",
+  "src/session/transcript-usage.js",
 ];
 
 // Escolha do time sobre versionar o runtime (DT-1, DT-2). Ausente na config vale o padrao.

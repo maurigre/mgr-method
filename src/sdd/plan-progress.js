@@ -1,18 +1,19 @@
 // `spec done` and `spec progress` (RN-19; DT-1, DT-3 of task-progress-log). This part is pure: the text of
-// the plan goes in, the decision and the new text come out. Reading and writing the disk come later, in the
-// same module, in the mold of `archive.js` (`decide` pure, `planArchive`/`applyArchive` with the IO).
+// the plan goes in, the decision and the new text come out. Reading the disk comes later, in the same module,
+// in the mold of `archive.js` (`decide` pure, `planArchive`/`applyArchive` with the IO); the write goes through
+// the shared replacement of `replace-file.js`.
 //
 // The `status` of each task is the single source; the progress block is derived from it and is never
 // edited by itself. Both edits are made on the lines of the text as they are: everything outside the
 // status line and the block stays byte for byte.
 import { Buffer } from "node:buffer";
-import { closeSync, fchmodSync, lstatSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { UsageError } from "../core/errors.js";
+import { InvariantError, UsageError } from "../core/errors.js";
 import { stripFencedBlocks } from "../core/markdown.js";
 import { locateBlock, withoutCr } from "../install/managed-block.js";
-import { FIELD, FORMAT_MARKER, PLAN_FILE, PROGRESS_CLOSE, PROGRESS_OPEN, STATUS_DONE, insideProgress, parse, progressItems, repeatedTasks } from "./plan-parser.js";
-import { ACCESS_DENIED, DISK_QUERIES, ancestorsChange, lookupUnlessChanged, readLocalCopy, readState } from "./local-copy.js";
+import { FIELD, FORMAT_MARKER, PLAN_FILE, PROGRESS_CLOSE, PROGRESS_OPEN, STATUS_DONE, insideProgress, parse, priorityLevel, progressItems, repeatedTasks } from "./plan-parser.js";
+import { ACCESS_DENIED, DISK_QUERIES, lookupUnlessChanged, readState } from "./local-copy.js";
+import { replaceFile } from "./replace-file.js";
 import { SPECS_DIR, slugs } from "./artifacts.js";
 import { EXECUTION_FILE, readLog } from "./execution-validator.js";
 import { parse as parseLog } from "./execution-parser.js";
@@ -138,6 +139,27 @@ export function regenerateProgress(text, parsed, { file = PLAN_FILE } = {}) {
   return rewrite(text, parsed.tasks, file);
 }
 
+// DT-4: the block of `taskId` is closed when every task with the same priority level is `done`, as `parsed`
+// reads them. The block is named by its level, `P<n>`. An unknown task is a caller error, thrown: when its level
+// has no task at all, `every` over an empty list would report the block closed.
+export function blockClosed(parsed, taskId) {
+  if (!parsed.tasks.some((task) => task.id === taskId)) throw new InvariantError("specDoneUnknownTask", [taskId]);
+  const level = priorityLevel(taskId);
+  const sameBlock = parsed.tasks.filter((task) => priorityLevel(task.id) === level);
+  return { closed: sameBlock.every((task) => task.status === STATUS_DONE), block: `P${level}` };
+}
+
+// DT-4 of process-token-economy: the hand-off is due at the end of a block (`block-end`) and when the measured
+// context reached the ceiling (`ceiling`), in this order. Only a `measured` context can reach the ceiling; any other
+// state gives no reason. `block` is set only with `block-end`. `planText` must already carry the task marked `done`,
+// so the block is judged on the status the command just wrote.
+export function handoffDecision({ planText, taskId, context }) {
+  const { closed, block } = blockClosed(parse(planText), taskId);
+  const atCeiling = context.state === "measured" && context.tokens >= context.ceiling;
+  const reasons = [...(closed ? ["block-end"] : []), ...(atCeiling ? ["ceiling"] : [])];
+  return { due: reasons.length > 0, reasons, ...(closed ? { block } : {}) };
+}
+
 function dependencyReasons(parsed, task) {
   const done = new Set(parsed.tasks.filter((other) => other.status === STATUS_DONE).map((other) => other.id));
   const open = task.dependsOn.filter((id) => !done.has(id));
@@ -222,7 +244,7 @@ function slugRefusals(repo, slug) {
 // `not-a-regular-file` (DT-7 IN-1, `ancestor-swapped`) and one that lost its permission is `no-permission`
 // (class C1 of the external review, reviews of P2.46 and P2.50). `reads` replaces the disk queries only in the
 // tests.
-function readPlan(repo, slug, reads) {
+export function readPlan(repo, slug, reads) {
   const refusals = slugRefusals(repo, slug);
   if (refusals.length) return { refused: refusals };
   const file = path.posix.join(SPECS_DIR, slug, PLAN_FILE);
@@ -289,72 +311,19 @@ export function planProgress(repo, slug, { write = false, reads = DISK_QUERIES }
   return { ...result, ancestors: plan.ancestors, original: plan.original, text, current: text === plan.text };
 }
 
-const DISK = { writeFileSync, closeSync, renameSync, rmSync };
+// The plan's refusal for each neutral cause of `replaceFile` (DT-4 of review-proof-by-hash).
+const CAUSE_REFUSALS = Object.freeze({
+  changed: REASONS.planChanged, "no-permission": REASONS.noPermission, "write-failed": REASONS.writeFailed,
+});
 
-// The single write of both commands. The plan is reread and compared byte for byte with the first read, and
-// its ancestors by identity with the ones of that read, so a folder swapped for another holding the same
-// bytes is `plan-changed` too (R1-P1 of the external review); the new text goes to a temporary file in the same folder, created exclusively, and
-// enters by `rename`. Declared limit (DT-7 IN-1): a swap between the reread and the `rename` is not detected.
-// `injected` replaces some of the disk calls, only in the tests, to make the write fail; `injected.reads`
-// replaces the queries of the reread, to make one of them fail. A swap of the ancestors is checked first and is
-// `plan-changed`, whatever the swapped folder holds; then a reread the permission denies is `no-permission`
-// (DT-7 IN-1): the plan may be unchanged, it just cannot be confirmed (class C1, reviews of P2.32 and P2.46).
+// The single write of both commands, through the shared replacement of `replace-file.js` (DT-4):
+// the reread, the comparison of the ancestors and the `rename` live there. `injected` passes through, only in
+// the tests, to make the write or the reread fail.
 function writePlan(repo, plan, injected = {}) {
-  const disk = { ...DISK, ...injected };
-  const reads = injected.reads ?? DISK_QUERIES;
-  const again = readLocalCopy(repo, plan.file, reads);
-  const change = ancestorsChange({ ids: plan.ancestors }, repo, plan.file, reads);
-  const changed = { outcome: "refused", reasons: [{ code: REASONS.planChanged, file: plan.file }] };
-  if (change === "changed") return changed;
-  if (change === "denied" || again.kind === "unreadable") return { outcome: "refused", reasons: [{ code: REASONS.noPermission, file: plan.file }] };
-  if (again.kind !== "file" || !again.content.equals(plan.original)) return changed;
-  const absolute = path.join(repo, plan.file);
-  const temporary = path.join(path.dirname(absolute), `.${PLAN_FILE}.${process.pid}.${Date.now()}.tmp`);
-  const failed = (error) => ({ outcome: "refused", reasons: [{ code: REASONS.writeFailed, file: plan.file, error: error.code ?? "UNKNOWN" }] });
-  // Best effort, as in `archive.js`: the failure reported is the write's, never the cleanup's.
-  const removeTemporary = () => {
-    try {
-      disk.rmSync(temporary, { force: true });
-    } catch {
-      // The folder became read-only or vanished: nothing left to undo here.
-    }
-  };
-  let descriptor;
-  let created = false;
-  try {
-    const mode = lstatSync(absolute).mode & 0o777;
-    // Exclusive create, which never follows a link; the bits go through the descriptor, because the `mode`
-    // of the open goes through the umask and a path could be swapped for a link in between.
-    descriptor = openSync(temporary, "wx", mode);
-    created = true;
-    fchmodSync(descriptor, mode);
-    disk.writeFileSync(descriptor, plan.text);
-    // The descriptor leaves the variable BEFORE the close, so a failed close is never retried: Linux
-    // releases it early in the close, and `close(2)` says "Retrying the close() after a failure return is
-    // the wrong thing to do", because the number may already belong to another open (R1-S1, not a leak).
-    const opened = descriptor;
-    descriptor = undefined;
-    disk.closeSync(opened);
-  } catch (error) {
-    // Only the temporary file this call created is removed: a failed `lstat` or an `EEXIST` from the
-    // exclusive open created nothing of ours; any later failure, the close included, leaves ours half written.
-    if (descriptor !== undefined) {
-      try {
-        closeSync(descriptor);
-      } catch {
-        // The failure reported is the write's; the descriptor is released by the process either way.
-      }
-    }
-    if (created) removeTemporary();
-    return failed(error);
-  }
-  try {
-    disk.renameSync(temporary, absolute);
-    return { outcome: "written", file: plan.file };
-  } catch (error) {
-    removeTemporary();
-    return failed(error);
-  }
+  const replaced = replaceFile(repo, { file: plan.file, ancestors: plan.ancestors, original: plan.original, text: plan.text }, injected);
+  if (replaced.outcome === "written") return { outcome: "written", file: plan.file };
+  const reason = { code: CAUSE_REFUSALS[replaced.cause], file: plan.file };
+  return { outcome: "refused", reasons: [replaced.error === undefined ? reason : { ...reason, error: replaced.error }] };
 }
 
 export const applyDone = writePlan;

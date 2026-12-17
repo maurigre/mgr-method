@@ -165,6 +165,8 @@ test("should refuse a value flag without its value in both CLIs without writing 
     ["pacote", ["build", "--out"], "--out"],
     ["runtime", ["instructions", "write", "--engine"], "--engine"],
     ["runtime", ["review", "external", "x", "--base"], "--base"],
+    ["runtime", ["spec", "cost", "x", "P0.1", "--role"], "--role"],
+    ["runtime", ["spec", "cost", "x", "P0.1", "--round", "--write"], "--round"],
   ];
   for (const [cli, argv, flag] of casos) recusaSemEfeito(cli, argv, mensagens.flagNeedsValue(flag));
 });

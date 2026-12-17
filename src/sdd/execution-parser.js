@@ -11,6 +11,7 @@
 import { stripFencedBlocks } from "../core/markdown.js";
 import { withoutCr } from "../install/managed-block.js";
 import { FIELD } from "./plan-parser.js";
+import { DETERMINED_VALUES } from "./determined-values.js";
 
 // One line only, as the plan marker: `\s` would match a line break and declare a marker spread over
 // several lines (R1-P4 of the external review of task-progress-log).
@@ -28,8 +29,8 @@ const HEADING_SPACE = "[ \\t]";
 const TASK_BLOCK = new RegExp(`^##${HEADING_SPACE}+(P\\d+\\.\\d+)${HEADING_SPACE}+—${HEADING_SPACE}+(.*)$`);
 // Any heading of level 1 or 2 ends the block of a task, so the fields of another section never count for
 // the task before it; a level 3 to 6 heading is a part of the block.
-const SECTION_HEADING = new RegExp(`^${HEADING_INDENT}#{1,2}(?:${HEADING_SPACE}|$)`);
-const COST_SECTION = new RegExp(`^${HEADING_INDENT}##${HEADING_SPACE}+Custo de comiss[ãa]o${HEADING_SPACE}*$`);
+export const SECTION_HEADING = new RegExp(`^${HEADING_INDENT}#{1,2}(?:${HEADING_SPACE}|$)`);
+export const COST_SECTION = new RegExp(`^${HEADING_INDENT}##${HEADING_SPACE}+Custo de comiss[ãa]o${HEADING_SPACE}*$`);
 // A row of a task is any table line whose first cell is a task ID (or a range), with the cell closed by `|` or
 // by the end of the line: requiring the closing `|` let a row cut right after the ID escape the column count,
 // so a task with another valid row passed (R3-P4, class C2). Inside a row, the space around a cell is any
@@ -38,18 +39,23 @@ const COST_SECTION = new RegExp(`^${HEADING_INDENT}##${HEADING_SPACE}+Custo de c
 // P2.37).
 const COST_ROW = /^\|\s*(P\d+\.\d+(?:\s+a\s+P\d+\.\d+)?)\s*(?:\||$)/;
 // The problems a cost row of a task can have, declared once: the parser emits these names, and the text layer
-// gives a sentence to each code of the list, in the order they are checked (class C6; review of P2.37).
+// gives a sentence to each code of the list. The list is not the order of the checks: a format 2 row checks the
+// measures before the lines, while `measuredInvalid` is listed after `linesInvalid`. The list keeps this order,
+// which a test asserts (class C6; review of P2.37).
 const ROW_PROBLEM = Object.freeze({
   columnCount: "column-count", determinedInvalid: "determined-invalid", tokensInvalid: "tokens-invalid",
-  callsInvalid: "calls-invalid", linesInvalid: "lines-invalid",
+  callsInvalid: "calls-invalid", linesInvalid: "lines-invalid", measuredInvalid: "measured-invalid",
 });
 export const ROW_PROBLEM_CODES = Object.freeze(Object.values(ROW_PROBLEM));
-const TABLE_ROW = /^\s*\|/;
+export const TABLE_ROW = /^\s*\|/;
 const SEPARATOR_ROW = /^\|(\s*-+\s*\|)+\s*$/;
 
 export const NOT_RETURNED = "—";
-const DETERMINED_VALUES = ["forma", "decisao"];
 const INTEGER = /^\d+$/;
+// The log version that carries the four measured columns (DT-10), and the width of each version's row.
+export const MEASURED_FORMAT = 2;
+const LEGACY_WIDTH = 8;
+const MEASURED_WIDTH = 10;
 
 function parseBlocks(lines) {
   const blocks = [];
@@ -71,32 +77,83 @@ function parseBlocks(lines) {
   return blocks;
 }
 
+const isInteger = (cell) => INTEGER.test(cell);
+const isNotReturned = (cell) => cell === NOT_RETURNED;
+const cellValue = (cell) => (isNotReturned(cell) ? NOT_RETURNED : Number(cell));
+
+const valueProblem = (code, line, task, value) => ({ code, line, task, value });
+// A check gives no problem or one: the empty list is the valid cell, never a null sentinel (DES-1).
+const problemsUnless = (valid, problem) => (valid ? [] : [problem]);
+const baseRow = (columns, line) => {
+  const [task, agent, model, effort] = columns;
+  return { task, line, columns, agent, model, effort };
+};
+// The two checks both formats share. Each format lists its checks in its own order, and the first problem wins.
+const determinedProblems = (line, task, determined) =>
+  problemsUnless(DETERMINED_VALUES.includes(determined), valueProblem(ROW_PROBLEM.determinedInvalid, line, task, determined));
+const linesProblems = (line, task, delivered) =>
+  problemsUnless(isNotReturned(delivered) || isInteger(delivered), valueProblem(ROW_PROBLEM.linesInvalid, line, task, delivered));
+
+// Format 1: determined, then the token and call pair, then lines.
 function costRow(columns, line) {
-  const [task, agent, model, effort, tokens, calls, determined, delivered] = columns;
-  if (!DETERMINED_VALUES.includes(determined)) return { problem: { code: ROW_PROBLEM.determinedInvalid, line, task, value: determined } };
+  const [task, , , , tokens, calls, determined, delivered] = columns;
   const notReturned = tokens === NOT_RETURNED && calls === NOT_RETURNED;
-  if (!notReturned && !INTEGER.test(tokens ?? "")) return { problem: { code: ROW_PROBLEM.tokensInvalid, line, task, value: tokens } };
-  if (!notReturned && !INTEGER.test(calls ?? "")) return { problem: { code: ROW_PROBLEM.callsInvalid, line, task, value: calls } };
-  if (delivered !== NOT_RETURNED && !INTEGER.test(delivered)) return { problem: { code: ROW_PROBLEM.linesInvalid, line, task, value: delivered } };
+  const problems = [
+    ...determinedProblems(line, task, determined),
+    ...problemsUnless(notReturned || isInteger(tokens), valueProblem(ROW_PROBLEM.tokensInvalid, line, task, tokens)),
+    ...problemsUnless(notReturned || isInteger(calls), valueProblem(ROW_PROBLEM.callsInvalid, line, task, calls)),
+    ...linesProblems(line, task, delivered),
+  ];
+  if (problems.length > 0) return { problem: problems[0] };
   return {
     row: {
-      task,
-      line,
-      columns,
-      agent,
-      model,
-      effort,
+      ...baseRow(columns, line),
       tokens: notReturned ? NOT_RETURNED : Number(tokens),
       calls: notReturned ? NOT_RETURNED : Number(calls),
       determined,
-      delivered: delivered === NOT_RETURNED ? NOT_RETURNED : Number(delivered),
+      delivered: cellValue(delivered),
     },
   };
 }
 
-function parseCost(lines) {
+// Format 2 (DT-10): the four measured cells are all integers or all `—`; categories are kept apart, never summed.
+// Its order is determined, then the measures, then lines.
+function measuredRow(columns, line) {
+  const [task, , , , turns, cacheRead, cacheCreate, output, determined, delivered] = columns;
+  const measured = [turns, cacheRead, cacheCreate, output];
+  const measuresValid = measured.every(isInteger) || measured.every(isNotReturned);
+  const problems = [
+    ...determinedProblems(line, task, determined),
+    ...problemsUnless(measuresValid, { code: ROW_PROBLEM.measuredInvalid, line, task }),
+    ...linesProblems(line, task, delivered),
+  ];
+  if (problems.length > 0) return { problem: problems[0] };
+  return {
+    row: {
+      ...baseRow(columns, line),
+      turns: cellValue(turns),
+      cacheRead: cellValue(cacheRead),
+      cacheCreate: cellValue(cacheCreate),
+      output: cellValue(output),
+      determined,
+      delivered: cellValue(delivered),
+      legacy: false,
+    },
+  };
+}
+
+function rowResult(columns, line, measuredLog) {
+  if (!measuredLog) return costRow(columns, line);
+  if (columns.length === MEASURED_WIDTH) return measuredRow(columns, line);
+  const parsed = costRow(columns, line);
+  return parsed.row ? { row: { ...parsed.row, legacy: true } } : parsed;
+}
+
+function parseCost(lines, version) {
   const sectionIndex = lines.findIndex((line) => COST_SECTION.test(line));
   if (sectionIndex === -1) return { costRows: [], problems: [{ code: "cost-section-missing" }] };
+  const measuredLog = version === MEASURED_FORMAT;
+  const accepted = measuredLog ? [MEASURED_WIDTH, LEGACY_WIDTH] : [LEGACY_WIDTH];
   const costRows = [];
   const problems = [];
   let tableSeen = false;
@@ -109,15 +166,17 @@ function parseCost(lines) {
     candidates += 1;
     const line = index + 1;
     // The cells between the outer borders, an empty one included: dropping every empty cell made a row of
-    // nine physical columns with one empty count as eight (R1-P3). A row of eight cells with an empty one
-    // still reports the count of the filled ones, as before; any other row reports its cells.
+    // nine physical columns with one empty count as eight (R1-P3). A row whose cells are an accepted width with
+    // an empty one still reports the count of the filled ones, as before; any other row reports its cells.
     const cells = trimmed.split("|").map((column) => column.trim()).slice(1, trimmed.endsWith("|") ? -1 : undefined);
     const columns = cells.filter((column) => column);
-    if (cells.length !== 8 || columns.length !== 8) {
-      problems.push({ code: ROW_PROBLEM.columnCount, line, task: columns[0], count: cells.length === 8 ? columns.length : cells.length });
+    if (!accepted.includes(cells.length) || columns.length !== cells.length) {
+      const problem = { code: ROW_PROBLEM.columnCount, line, task: columns[0], count: accepted.includes(cells.length) ? columns.length : cells.length };
+      if (measuredLog) problem.expected = MEASURED_WIDTH;
+      problems.push(problem);
       return;
     }
-    const parsed = costRow(columns, line);
+    const parsed = rowResult(columns, line, measuredLog);
     if (parsed.problem) problems.push(parsed.problem);
     else costRows.push(parsed.row);
   });
@@ -132,10 +191,11 @@ function parseCost(lines) {
 export function parse(rawText) {
   const lines = stripFencedBlocks(String(rawText ?? "")).split("\n").map(withoutCr);
   const marker = FORMAT_MARKER.exec(lines.join("\n"));
-  const { costRows, problems } = parseCost(lines);
+  const version = marker ? Number(marker[1]) : 0;
+  const { costRows, problems } = parseCost(lines, version);
   return {
     declared: marker !== null,
-    version: marker ? Number(marker[1]) : 0,
+    version,
     blocks: parseBlocks(lines),
     costRows,
     problems,

@@ -28,6 +28,43 @@ test("motor desconhecido reprova com o nome na mensagem", () => {
   assert.throws(() => engines.get("cursor"), /unknown engine: cursor/);
 });
 
+test("should encode the project root into the claude-code transcript directory", () => {
+  const { projectDir } = engines.get("claude-code").transcripts;
+  const home = "/home/usuario";
+  assert.equal(
+    projectDir("/home/usuario/projetos/app-exemplo", home),
+    "/home/usuario/.claude/projects/-home-usuario-projetos-app-exemplo",
+  );
+  assert.equal(
+    projectDir("/home/usuario/documentos/Relatorio Teste (AS IS)", home),
+    "/home/usuario/.claude/projects/-home-usuario-documentos-Relatorio-Teste--AS-IS-",
+  );
+  assert.equal(
+    projectDir("/home/usuario/ferramentas/Painel Alfa - Beta IA", home),
+    "/home/usuario/.claude/projects/-home-usuario-ferramentas-Painel-Alfa---Beta-IA",
+  );
+  assert.equal(
+    projectDir("/home/usuario/projetos/extensão-navegador", home),
+    "/home/usuario/.claude/projects/-home-usuario-projetos-extens-o-navegador",
+  );
+  assert.equal(
+    projectDir("/tmp/claude-1000/-home-usuario/scratchpad/sessao", home),
+    "/home/usuario/.claude/projects/-tmp-claude-1000--home-usuario-scratchpad-sessao",
+  );
+});
+
+test("should replace home/.claude with the explicit configDir", () => {
+  const { projectDir } = engines.get("claude-code").transcripts;
+  assert.equal(
+    projectDir("/home/usuario/projetos/app-exemplo", "/home/usuario", "/dados/claude-alt"),
+    "/dados/claude-alt/projects/-home-usuario-projetos-app-exemplo",
+  );
+});
+
+test("should declare no transcript layout for copilot", () => {
+  assert.equal(engines.get("copilot").transcripts, null);
+});
+
 test("cada motor declara diretório de agente por escopo", () => {
   for (const engine of engines.ids()) {
     const { agentsDir } = engines.get(engine);

@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { specDone, specProgress, specValidate } from "../../src/commands/spec.js";
 import { getMessages } from "../../src/core/messages.js";
+import { AMBIGUITY_WINDOW_MS, CONTEXT_CEILING_TOKENS } from "../../src/session/transcript-usage.js";
+import { claudeProjectDir } from "../helpers/cost-project.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
 import { MISSING_COST_ROW, UNREADABLE_STATES } from "../../src/sdd/execution-rules.js";
 import { ROW_PROBLEM_CODES } from "../../src/sdd/execution-parser.js";
@@ -47,7 +49,9 @@ const repoWith = (prepare = () => {}) => {
   return root;
 };
 
-const run = (command, root, positional, flags = {}, onOut = () => {}, languageMessages = messages) => {
+const HOME = tempDir("mgr-spec-done-home-");
+
+const run = (command, root, positional, flags = {}, onOut = () => {}, languageMessages = messages, extra = {}) => {
   const out = [];
   const err = [];
   const io = {
@@ -58,7 +62,7 @@ const run = (command, root, positional, flags = {}, onOut = () => {}, languageMe
     err: (line) => err.push(line),
     style: { dim: (text) => text },
   };
-  const exitCode = command({ root, cwd: root, flags, positional, io, M: languageMessages });
+  const exitCode = command({ root, cwd: root, flags, positional, io, M: languageMessages, home: HOME, env: {}, ...extra });
   return { exitCode, out, err };
 };
 
@@ -68,7 +72,11 @@ test("should mark the task and write the block in one write announced by the two
   const root = repoWith();
   const { exitCode, out } = run(specDone, root, ["x", "P0.1"]);
   assert.equal(exitCode, 0);
-  assert.deepEqual(out, [messages.specDoneMarking("P0.1", PLAN_PATH), messages.specDoneMarked("P0.1", PLAN_PATH)]);
+  assert.deepEqual(out, [
+    messages.specDoneMarking("P0.1", PLAN_PATH),
+    messages.specDoneMarked("P0.1", PLAN_PATH),
+    messages.specDoneContextUnavailable("engine-without-usage"),
+  ]);
   const text = planText(root);
   assert.match(text, /### P0\.1 — First\n(?:- .*\n)*- \*\*status:\*\* done\n/);
   assert.ok(text.includes("<!-- >>> mgr-progress >>> -->\n- [x] P0.1 — First\n- [ ] P0.2 — Second\n<!-- <<< mgr-progress <<< -->"), text);
@@ -98,8 +106,149 @@ test("should answer spec done with the JSON of the contract, keeping the LOG-1 l
   const root = repoWith();
   const { exitCode, out, err } = run(specDone, root, ["x", "P0.1"], { json: true });
   assert.equal(exitCode, 0);
-  assert.deepEqual(JSON.parse(out.join("\n")), { schemaVersion: 1, outcome: "marked", task: "P0.1", reasons: [] });
-  assert.deepEqual(err, [messages.specDoneMarking("P0.1", PLAN_PATH), messages.specDoneMarked("P0.1", PLAN_PATH)]);
+  assert.deepEqual(JSON.parse(out.join("\n")), {
+    schemaVersion: 1,
+    outcome: "marked",
+    task: "P0.1",
+    reasons: [],
+    context: { state: "unavailable", reason: "engine-without-usage" },
+    handoff: { due: false, reasons: [] },
+  });
+  assert.deepEqual(err, [
+    messages.specDoneMarking("P0.1", PLAN_PATH),
+    messages.specDoneMarked("P0.1", PLAN_PATH),
+    messages.specDoneContextUnavailable("engine-without-usage"),
+  ]);
+});
+
+const ONE_TASK_PLAN = PLAN.split("### P0.2")[0];
+const projectTranscripts = (root) => claudeProjectDir(path.join(HOME, ".claude"), root);
+
+const assistantLine = (id, tokens) => JSON.stringify({
+  type: "assistant",
+  timestamp: "2026-12-11T10:00:00Z",
+  message: { id, usage: { input_tokens: 0, cache_read_input_tokens: tokens, cache_creation_input_tokens: 0, output_tokens: 1 } },
+});
+
+const contextRepo = ({ transcripts = [], closesBlock = false, engines = ["claude-code"], broken = false, manifest, noDir = false, userOnly = false } = {}) =>
+  repoWith((root) => {
+    mkdirSync(path.join(root, ".mgr-core"), { recursive: true });
+    writeFileSync(path.join(root, ".mgr-core", "manifest.json"), manifest ?? JSON.stringify({ engines }));
+    if (closesBlock) writeFileSync(path.join(root, PLAN_PATH), ONE_TASK_PLAN);
+    const dir = projectTranscripts(root);
+    rmSync(dir, { recursive: true, force: true });
+    if (broken) {
+      mkdirSync(path.dirname(dir), { recursive: true });
+      writeFileSync(dir, "not a folder");
+      return;
+    }
+    if (noDir) return;
+    mkdirSync(dir, { recursive: true });
+    if (userOnly) writeFileSync(path.join(dir, "u.jsonl"), `${JSON.stringify({ type: "user", timestamp: "2026-12-11T10:00:00Z" })}\n`);
+    transcripts.forEach(({ name, tokens, ageMs = 0 }) => {
+      const file = path.join(dir, name);
+      writeFileSync(file, `${assistantLine(name, tokens)}\n`);
+      const time = new Date(Date.now() - ageMs);
+      utimesSync(file, time, time);
+    });
+  });
+
+const doneOf = (root, flags = {}) => {
+  const result = run(specDone, root, ["x", "P0.1"], flags);
+  const lines = flags.json ? result.err.slice(2) : result.out.slice(2);
+  return { ...result, lines, json: flags.json ? JSON.parse(result.out.join("\n")) : undefined };
+};
+
+const CEILING = CONTEXT_CEILING_TOKENS;
+const SESSION = { name: "s.jsonl", tokens: CEILING };
+
+test("should report ceiling as the only reason when the context equals the ceiling and the block is open", () => {
+  const { exitCode, lines, json } = doneOf(contextRepo({ transcripts: [SESSION] }), { json: true });
+  assert.equal(exitCode, 0);
+  assert.deepEqual(lines, [messages.specDoneContextMeasured(CEILING, CEILING), messages.specDoneHandoffCeiling]);
+  assert.deepEqual({ ...json.context, file: path.basename(json.context.file) }, { state: "measured", tokens: CEILING, ceiling: CEILING, file: "s.jsonl" });
+  assert.deepEqual(json.handoff, { due: true, reasons: ["ceiling"] });
+});
+
+test("should report no hand-off and a single line when the context is one token under the ceiling and the block is open", () => {
+  const { lines, json } = doneOf(contextRepo({ transcripts: [{ ...SESSION, tokens: CEILING - 1 }] }), { json: true });
+  assert.deepEqual(lines, [messages.specDoneContextMeasured(CEILING - 1, CEILING)]);
+  assert.equal(json.context.tokens, CEILING - 1);
+  assert.deepEqual(json.handoff, { due: false, reasons: [] });
+});
+
+test("should report block-end with the block when the task closes it and the context is under the ceiling", () => {
+  const { lines, json } = doneOf(contextRepo({ transcripts: [{ ...SESSION, tokens: 10 }], closesBlock: true }), { json: true });
+  assert.deepEqual(lines, [messages.specDoneContextMeasured(10, CEILING), messages.specDoneHandoffBlockEnd("P0")]);
+  assert.deepEqual(json.handoff, { due: true, reasons: ["block-end"], block: "P0" });
+});
+
+test("should report both reasons with their own sentence when the block closes and the ceiling is reached", () => {
+  const { lines, json } = doneOf(contextRepo({ transcripts: [SESSION], closesBlock: true }), { json: true });
+  assert.deepEqual(lines, [messages.specDoneContextMeasured(CEILING, CEILING), messages.specDoneHandoffBoth("P0")]);
+  assert.deepEqual(json.handoff, { due: true, reasons: ["block-end", "ceiling"], block: "P0" });
+});
+
+test("should declare the context in the other language with its own sentences", () => {
+  const pt = getMessages("pt-BR");
+  const { out } = run(specDone, contextRepo({ transcripts: [SESSION], closesBlock: true }), ["x", "P0.1"], {}, () => {}, pt);
+  assert.deepEqual(out.slice(2), [pt.specDoneContextMeasured(CEILING, CEILING), pt.specDoneHandoffBoth("P0")]);
+});
+
+const DEGRADED = [
+  ["no transcript in the folder", { transcripts: [] }, "", () => messages.specDoneContextUnavailable("no-transcript")],
+  ["no transcript folder", { noDir: true }, "", () => messages.specDoneContextUnavailable("no-transcript-dir")],
+  ["a transcript without an assistant record", { userOnly: true }, "", () => messages.specDoneContextUnavailable("no-usage-record")],
+  ["two transcripts in the same window", { transcripts: [SESSION, { name: "t.jsonl", tokens: 5 }] }, "ambiguous"],
+  ["a transcript older than the window", { transcripts: [{ ...SESSION, ageMs: AMBIGUITY_WINDOW_MS + 1000 }] }, "", () => messages.specDoneContextUnavailable("stale-transcript")],
+  ["a transcript folder that cannot be listed", { broken: true }, "failed"],
+  ["no engine in the manifest", { engines: [] }, "", () => messages.specDoneContextUnavailable("engine-without-usage")],
+  ["only an engine that does not measure", { engines: ["copilot"] }, "", () => messages.specDoneContextUnavailable("engine-without-usage")],
+  ["a manifest the reader rejects", { manifest: "{" }, "", () => messages.specDoneContextUnavailable("manifest-invalid")],
+];
+
+for (const [description, options, kind, expected] of DEGRADED) {
+  test(`should exit 0, mark the task and send the trigger back to the block when there is ${description}`, () => {
+    const root = contextRepo(options);
+    const { exitCode, lines, json } = doneOf(root, { json: true });
+    assert.equal(exitCode, 0);
+    assert.match(planText(root), /- \*\*status:\*\* done/);
+    assert.equal(lines.length, 1);
+    assert.ok(lines[0].endsWith("`L3.8`"), lines[0]);
+    assert.deepEqual(json.handoff, { due: false, reasons: [] });
+    if (expected) assert.equal(lines[0], expected());
+    if (json.context.reason) assert.ok(!lines[0].includes(json.context.reason), lines[0]);
+    if (kind === "ambiguous") assert.equal(json.context.state, "ambiguous");
+    if (kind === "ambiguous") assert.equal(lines[0], messages.specDoneContextAmbiguous(json.context.files));
+    if (kind === "failed") assert.equal(lines[0], messages.specDoneContextReadFailed(json.context.code));
+    if (kind === "failed") assert.equal(json.context.state, "failed");
+  });
+}
+
+test("should keep the trigger in the context sentence and add the block-end sentence when the context is not measured and the block closes", () => {
+  const { lines, json } = doneOf(contextRepo({ transcripts: [], closesBlock: true }), { json: true });
+  assert.deepEqual(lines, [messages.specDoneContextUnavailable("no-transcript"), messages.specDoneHandoffBlockEnd("P0")]);
+  assert.deepEqual(json.handoff, { due: true, reasons: ["block-end"], block: "P0" });
+});
+
+test("should keep the lines on the standard output without --json", () => {
+  const { out, err } = run(specDone, contextRepo({ transcripts: [SESSION] }), ["x", "P0.1"]);
+  assert.equal(out.length, 4);
+  assert.deepEqual(err, []);
+});
+
+test("should not print nor answer the context nor take the snapshot when the task is unchanged or refused", () => {
+  const root = contextRepo({ transcripts: [SESSION] });
+  run(specDone, root, ["x", "P0.1"]);
+  const reviewIo = { git: gitPort({ dirty: ["a.js"] }) };
+  const unchanged = run(specDone, root, ["x", "P0.1"], { json: true }, () => {}, messages, { reviewIo });
+  assert.deepEqual(JSON.parse(unchanged.out.join("\n")), { schemaVersion: 1, outcome: "unchanged", task: "P0.1", reasons: [] });
+  assert.deepEqual(unchanged.err, []);
+  const refused = run(specDone, root, ["x", "P9.9"], { json: true }, () => {}, messages, { reviewIo });
+  assert.equal(refused.exitCode, 1);
+  assert.equal(JSON.parse(refused.out.join("\n")).context, undefined);
+  assert.deepEqual(refused.err, []);
+  assert.equal(existsSync(path.join(root, ".specs-cache")), false);
 });
 
 const REFUSALS = [
@@ -305,6 +454,86 @@ test("should answer unchanged with the JSON of the contract", () => {
   assert.deepEqual(JSON.parse(out.join("\n")), { schemaVersion: 1, outcome: "unchanged", task: "P0.1", reasons: [] });
 });
 
+const COMMIT = "1".repeat(40);
+const gitPort = ({ repo = true, dirty = [], throws, throwsOnDirty } = {}) => ({
+  isRepo: () => {
+    if (throws) throw throws;
+    return repo;
+  },
+  head: () => ({ found: true, commit: COMMIT }),
+  submoduleHead: (cwd) => ({ ok: true, toplevel: cwd, commit: COMMIT }),
+  dirty: () => {
+    if (throwsOnDirty) throw throwsOnDirty;
+    return { ok: true, files: dirty.map((name) => Buffer.from(name)) };
+  },
+});
+
+test("should write the snapshot and declare it as the last line after the context", () => {
+  const root = repoWith((dir) => {
+    mkdirSync(path.join(dir, "src"));
+    writeFileSync(path.join(dir, "src", "a.js"), "a\n");
+  });
+  const { exitCode, out } = run(specDone, root, ["x", "P0.1"], {}, () => {}, messages, { reviewIo: { git: gitPort({ dirty: ["src/a.js"] }) } });
+  assert.equal(exitCode, 0);
+  assert.ok(out.indexOf(messages.specDoneContextUnavailable("engine-without-usage")) < out.indexOf(messages.specDoneSnapshotWritten(1)));
+  assert.equal(out.at(-1), messages.specDoneSnapshotWritten(1));
+  assert.match(planText(root), /- \*\*status:\*\* done\n/);
+  assert.match(readFileSync(path.join(root, ".specs-cache", "x", "review", "snapshot.json"), "utf8"), /"path": "src\/a.js"/);
+});
+
+test("should declare the snapshot as skipped, exit 0 and mark the task when there is no git repository", () => {
+  const root = repoWith();
+  const { exitCode, out } = run(specDone, root, ["x", "P0.1"], {}, () => {}, messages, { reviewIo: { git: gitPort({ repo: false }) } });
+  assert.equal(exitCode, 0);
+  assert.equal(out.at(-1), messages.specDoneSnapshotSkipped);
+  assert.match(planText(root), /- \*\*status:\*\* done\n/);
+});
+
+test("should declare the snapshot as failed, exit 0 and mark the task when the snapshot cannot be written", () => {
+  const root = repoWith((dir) => {
+    mkdirSync(path.join(dir, "src"));
+    writeFileSync(path.join(dir, "src", "a.js"), "a\n");
+    writeFileSync(path.join(dir, ".specs-cache"), "not a folder");
+  });
+  const { exitCode, out } = run(specDone, root, ["x", "P0.1"], {}, () => {}, messages, { reviewIo: { git: gitPort({ dirty: ["src/a.js"] }) } });
+  assert.equal(exitCode, 0);
+  assert.equal(out.at(-1), messages.specDoneSnapshotFailed("ENOTDIR"));
+  assert.match(planText(root), /- \*\*status:\*\* done\n/);
+});
+
+test("should declare the snapshot sentence of each checkout failure in both languages", () => {
+  const checkouts = [
+    ["not-repo-root", () => ({ ok: true, toplevel: tempDir("snapshot-other-root-"), commit: COMMIT })],
+    ["no-checkout-root", () => ({ ok: false })],
+  ];
+  for (const languageMessages of [messages, getMessages("pt-BR")]) {
+    for (const [code, submoduleHead] of checkouts) {
+      const root = repoWith(() => {});
+      const git = { ...gitPort(), submoduleHead };
+      const { exitCode, out } = run(specDone, root, ["x", "P0.1"], {}, () => {}, languageMessages, { reviewIo: { git } });
+      assert.equal(exitCode, 0, code);
+      assert.equal(out.at(-1), languageMessages.specDoneSnapshotFailed(code), code);
+      assert.doesNotMatch(out.at(-1), /no sentence of its own|sem frase própria/, code);
+    }
+  }
+});
+
+test("should declare the snapshot as failed, exit 0 and mark the task when a dirty path is not a regular file", () => {
+  const root = repoWith((dir) => mkdirSync(path.join(dir, "src", "dir"), { recursive: true }));
+  const { exitCode, out } = run(specDone, root, ["x", "P0.1"], {}, () => {}, messages, { reviewIo: { git: gitPort({ dirty: ["src/dir"] }) } });
+  assert.equal(exitCode, 0);
+  assert.equal(out.at(-1), messages.specDoneSnapshotFailed("path-not-regular"));
+  assert.match(planText(root), /- \*\*status:\*\* done\n/);
+});
+
+test("should put the snapshot in the JSON of spec done and its line in the error output", () => {
+  const root = repoWith();
+  const { exitCode, out, err } = run(specDone, root, ["x", "P0.1"], { json: true }, () => {}, messages, { reviewIo: { git: gitPort({ repo: false }) } });
+  assert.equal(exitCode, 0);
+  assert.deepEqual(JSON.parse(out.join("\n")).snapshot, { state: "skipped", reason: "not-a-git-repo" });
+  assert.equal(err.at(-1), messages.specDoneSnapshotSkipped);
+});
+
 test("should answer a refused write with the JSON of the contract and refuse a failed spec progress write", () => {
   const root = repoWith();
   chmodSync(path.join(root, "specs", "x"), 0o500);
@@ -434,4 +663,61 @@ test("should refuse progress-block-malformed with exit 1 and no write, in both c
     }
   }
   assert.equal(planText(root), NEAR_BORDER);
+});
+
+test("should announce the snapshot right before it and log each git call around it", () => {
+  const root = repoWith((dir) => {
+    mkdirSync(path.join(dir, "src"));
+    writeFileSync(path.join(dir, "src", "a.js"), "a\n");
+  });
+  const { out } = run(specDone, root, ["x", "P0.1"], {}, () => {}, messages, { reviewIo: { git: gitPort({ dirty: ["src/a.js"] }) } });
+  const start = out.indexOf(messages.specDoneSnapshotWriting("P0.1"));
+  assert.deepEqual(out.slice(start), [
+    messages.specDoneSnapshotWriting("P0.1"),
+    messages.reviewGitCalling("rev-parse --is-inside-work-tree"),
+    messages.reviewGitCalled("rev-parse --is-inside-work-tree", true),
+    messages.reviewGitCalling("rev-parse HEAD"),
+    messages.reviewGitCalled("rev-parse HEAD", true),
+    messages.reviewGitCalling("rev-parse --show-toplevel HEAD"),
+    messages.reviewGitCalled("rev-parse --show-toplevel HEAD", true),
+    messages.reviewGitCalling("status --porcelain"),
+    messages.reviewGitCalled("status --porcelain", true),
+    messages.specDoneSnapshotWritten(1),
+  ]);
+});
+
+test("should answer the written and the failed snapshot in the JSON with the lines on the error output", () => {
+  const cleanRoot = repoWith((dir) => {
+    mkdirSync(path.join(dir, "src"));
+    writeFileSync(path.join(dir, "src", "a.js"), "a\n");
+  });
+  const ok = run(specDone, cleanRoot, ["x", "P0.1"], { json: true }, () => {}, messages, { reviewIo: { git: gitPort({ dirty: ["src/a.js"] }) } });
+  assert.deepEqual(JSON.parse(ok.out.join("\n")).snapshot, { state: "written", files: 1 });
+  assert.ok(ok.err.includes(messages.specDoneSnapshotWriting("P0.1")));
+  const brokenRoot = repoWith((dir) => {
+    mkdirSync(path.join(dir, "src"));
+    writeFileSync(path.join(dir, "src", "a.js"), "a\n");
+    writeFileSync(path.join(dir, ".specs-cache"), "not a folder");
+  });
+  const failed = run(specDone, brokenRoot, ["x", "P0.1"], { json: true }, () => {}, messages, { reviewIo: { git: gitPort({ dirty: ["src/a.js"] }) } });
+  assert.deepEqual(JSON.parse(failed.out.join("\n")).snapshot, { state: "failed", code: "ENOTDIR" });
+  assert.equal(failed.err.at(-1), messages.specDoneSnapshotFailed("ENOTDIR"));
+});
+
+test("should declare the snapshot as failed, exit 0 and mark the task when the git port throws a disk error", () => {
+  const root = repoWith();
+  const throws = Object.assign(new Error("mkdtemp"), { code: "ENOENT", syscall: "mkdtemp" });
+  const { exitCode, out, err } = run(specDone, root, ["x", "P0.1"], { json: true }, () => {}, messages, { reviewIo: { git: gitPort({ throws }) } });
+  assert.equal(exitCode, 0);
+  assert.deepEqual(JSON.parse(out.join("\n")).snapshot, { state: "failed", code: "ENOENT" });
+  assert.equal(err.at(-1), messages.specDoneSnapshotFailed("ENOENT"));
+  assert.match(planText(root), /- \*\*status:\*\* done\n/);
+});
+
+test("should declare the snapshot as failed when the git port throws on the dirty files after the head", () => {
+  const root = repoWith();
+  const throwsOnDirty = Object.assign(new Error("mkdtemp"), { code: "EACCES", syscall: "mkdtemp" });
+  const { exitCode, out } = run(specDone, root, ["x", "P0.1"], { json: true }, () => {}, messages, { reviewIo: { git: gitPort({ throwsOnDirty }) } });
+  assert.equal(exitCode, 0);
+  assert.deepEqual(JSON.parse(out.join("\n")).snapshot, { state: "failed", code: "EACCES" });
 });

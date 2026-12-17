@@ -108,6 +108,9 @@ export default {
   // Lista **vazia** é "não se sabe onde", e o núcleo a trata como ausência, não como erro. Preencher
   // com caminhos plausíveis seria palpite sobre layout de terceiro, que é o que a RN-2 proíbe.
   sessionArtifacts: () => [],
+  // No transcript layout known for this engine. NOT measured, so `null` (not a guessed path), in the
+  // same spirit as the empty `sessionArtifacts` above.
+  transcripts: null,
   capabilities: {
     agentModel: true,
     agentEffort: false,

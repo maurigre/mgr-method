@@ -145,6 +145,19 @@ export default {
       { kind: "tool-result", dir: [daSessao, "tool-results"], pattern: /\.txt$/ },
     ];
   },
+  // Directory that holds the transcripts of one project, measured on Linux and recorded in the Context of
+  // docs/adr/0043-medicao-de-contexto-e-consumo-no-transcript-e-revisao-de.md:
+  // `<configDir>/projects/<root with every character outside [A-Za-z0-9] replaced by "-">`.
+  // `configDir` is optional and defaults to `<home>/.claude`. The CLAUDE_CONFIG_DIR environment variable
+  // moves that root (official docs); the caller resolves it and passes the result here, so this
+  // descriptor never reads the environment.
+  // Observed replaced characters: `/`, space, `(`, `)` and non-ASCII letters.
+  // NOT observed: `.` and `_` (no real project on that machine had them), and characters outside
+  // the BMP. They follow the same rule by assumption, without evidence.
+  transcripts: {
+    projectDir: (root, home, configDir = `${home}/.claude`) =>
+      `${configDir}/projects/${root.replace(/[^A-Za-z0-9]/g, "-")}`,
+  },
   capabilities: {
     agentModel: true,
     agentEffort: true,

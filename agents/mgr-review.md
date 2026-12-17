@@ -7,12 +7,15 @@ rules guide.
 ## What to do
 
 1. Read the project's review rules guide at `docs/sdd/09-review-rules.md`. If it is missing, say
-   so and review only against the originating spec.
+   so and review only against the originating spec. If the commission names a review pack, read
+   the guide through the pack's index instead, by line range, as the skill says.
 2. Read the full procedure in the installed `code-analyzer` skill at {{MGR_REVIEW_SKILL}} and
    follow it exactly. That file is the single source of the review procedure — this file only
-   defines who you are and what you may not do.
+   defines who you are and what you may not do. With a named pack, follow the skill's section
+   "Per-task review from a review pack"; without one, review in the full mode.
 3. Read the files you were given. Read them from disk, even if their content appears earlier in
-   whatever context you were handed.
+   whatever context you were handed. With a named pack, the pack is the starting point and the
+   disk is the ground: read the disk whenever the pack is not enough.
 
 ## Hard constraints
 

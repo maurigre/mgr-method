@@ -5,12 +5,13 @@
 // Uso:
 //   estimateTokens(chars)     — L3.3 completa: chars * 0.25 * 1.2
 //   parseCostTable(texto)     — parse da tabela sob ## Custo de comissão
+//   parseCostRecord(texto)    — same parse, plus the log format
 //   measureArtifacts(lista)   — agrega e calcula totais
 //   resolveSlugPath(slug)     — DT-9: tenta mgr spec status, cai em layout literal
 //   measureSlice(slug)        — lê artefatos e registro, imprime saída
 //   main(argv)                — entry point, resolve exit code por DT-2
 
-import { NOT_RETURNED as NAO_DEVOLVIDO, parse as parseExecution } from "../src/sdd/execution-parser.js";
+import { MEASURED_FORMAT, NOT_RETURNED as NAO_DEVOLVIDO, parse as parseExecution } from "../src/sdd/execution-parser.js";
 import { TASK_HEADER } from "../src/sdd/plan-parser.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -25,14 +26,14 @@ export function estimateTokens(chars) {
   return Math.trunc(chars * 0.25 * 1.2);
 }
 
-// Parseia a tabela de custo da secao ## Custo de comissão (ou sem acento,
-// ## Custo de comissao). A tabela tem exatamente 8 colunas:
+// Parses the cost table under `## Custo de comissão` (accent optional). A format 1 log has 8 columns:
 // task | agente | modelo | esforço | tokens | chamadas | determinado | linhas
+// A format 2 log has 10 (turnos, lidos, gravados and saida in place of tokens and chamadas), and still
+// accepts the 8 column row as legacy.
 //
-// Problemas relatados (cada um nomeado com a linha): secao inexistente,
-// linha com numero de colunas != 8, tokens ou chamadas nao inteiro,
-// `determinado` fora de forma/decisao, `linhas` nao inteiro nem travessao, e
-// tabela sem nenhuma linha de dado.
+// Every problem is reported with its line: missing section, wrong column count, a measure that is not an
+// integer, `determinado` outside forma/decisao, `linhas` neither integer nor em dash, and a table with no
+// data row.
 //
 // NUNCA ignora linha malformada em silencio — isso e o defeito que a L2.6
 // proibe. Instrumento que pula erro sem relatar promete verificacao que
@@ -45,7 +46,10 @@ export function estimateTokens(chars) {
 // the script has always printed.
 const PROBLEM_SENTENCES = {
   "cost-section-missing": () => "Secao '## Custo de comissao' nao encontrada",
-  "column-count": ({ line, count }) => `Linha ${line}: esperadas 8 colunas, obteve ${count}`,
+  "column-count": ({ line, count, expected }) => (expected
+    ? `Linha ${line}: esperadas ${expected} colunas (ou 8, legado), obteve ${count}`
+    : `Linha ${line}: esperadas 8 colunas, obteve ${count}`),
+  "measured-invalid": ({ line }) => `Linha ${line}: turnos, lidos, gravados e saida devem ser todos inteiros ou todos "—"`,
   "determined-invalid": ({ line, value }) => `Linha ${line}: 'determinado' nao e "forma" nem "decisao": "${value}"`,
   "tokens-invalid": ({ line, value }) => `Linha ${line}: 'tokens' nao e inteiro valido: "${value}"`,
   "calls-invalid": ({ line, value }) => `Linha ${line}: 'chamadas' nao e inteiro valido: "${value}"`,
@@ -53,21 +57,34 @@ const PROBLEM_SENTENCES = {
   "cost-table-empty": () => "Tabela sob '## Custo de comissao' nao tem nenhuma linha de dado",
 };
 
-export function parseCostTable(texto) {
-  const { costRows, problems } = parseExecution(texto);
+const toLine = (row) => ({
+  task: row.task,
+  agente: row.agent,
+  modelo: row.model,
+  esforco: row.effort,
+  tokens: row.tokens,
+  chamadas: row.calls,
+  determinado: row.determined,
+  linhasEntregues: row.delivered,
+  ...("turns" in row
+    ? { turns: row.turns, cacheRead: row.cacheRead, cacheCreate: row.cacheCreate, output: row.output }
+    : {}),
+  ...(row.legacy ? { legacy: true } : {}),
+});
+
+// Same parse as `parseCostTable`, plus the log format: the output of a format 2 log differs from format 1.
+export function parseCostRecord(texto) {
+  const { costRows, problems, version } = parseExecution(texto);
   return {
-    linhas: costRows.map((row) => ({
-      task: row.task,
-      agente: row.agent,
-      modelo: row.model,
-      esforco: row.effort,
-      tokens: row.tokens,
-      chamadas: row.calls,
-      determinado: row.determined,
-      linhasEntregues: row.delivered,
-    })),
+    version,
+    linhas: costRows.map(toLine),
     problemas: problems.map((problem) => PROBLEM_SENTENCES[problem.code](problem)),
   };
+}
+
+export function parseCostTable(texto) {
+  const { linhas, problemas } = parseCostRecord(texto);
+  return { linhas, problemas };
 }
 
 // Recebe lista de artefatos com nome e tamanho em caracteres, devolve
@@ -194,7 +211,7 @@ export function readSliceArtifacts(declaredPaths) {
 }
 
 // Le o arquivo 05-execution.md da fatia e extrai a tabela de custo.
-// Retorna { linhas, problemas } onde problemas vem de parseCostTable.
+// Returns what `parseCostRecord` returns; a missing log has no `version`, and goes out in format 1.
 function readExecutionRecord(sliceDir) {
   const executionPath = join(sliceDir, "05-execution.md");
 
@@ -203,7 +220,7 @@ function readExecutionRecord(sliceDir) {
   }
 
   const conteudo = readFileSync(executionPath, "utf8");
-  return parseCostTable(conteudo);
+  return parseCostRecord(conteudo);
 }
 
 // Le o arquivo 04-plan.md e extrai tasks que estao com status: done.
@@ -272,6 +289,51 @@ function checkDoneTasksInRecord(sliceDir, costRecords, linhasRecusadas = 0) {
   return missings;
 }
 
+const isNumber = (value) => value !== NAO_DEVOLVIDO;
+const sumNumbers = (values) => values.filter(isNumber).reduce((sum, value) => sum + value, 0);
+const countMissing = (values) => values.filter((value) => !isNumber(value)).length;
+
+const right = (value, width) => String(value).padStart(width);
+
+// One function per row shape, shared by the header, the data rows and the total: widths written in two
+// places diverge.
+const titleLine = (slug, method) =>
+  `measure:cost — ${slug}  (caminhos via ${method === "mgr spec status" ? "mgr spec status" : "layout literal"})`;
+
+const artifactRow = ({ nome, linhas, tokens }) => `  ${nome.padEnd(26)}${right(linhas, 6)}${right(tokens, 13)}`;
+
+const artifactLines = (measured) => [
+  "  artefato                  linhas   tokens (estimado)",
+  ...measured.artefatos.map(artifactRow),
+  artifactRow({ nome: "TOTAL", linhas: measured.totalLinhas, tokens: measured.totalTokens }),
+];
+
+const costRow = (row, measuredCells) =>
+  `  ${row.task.padEnd(10)}${row.agente.padEnd(14)}${row.modelo.padEnd(8)}${row.esforco.padEnd(9)}`
+  + `${measuredCells}  ${row.determinado.padEnd(13)}${right(row.linhasEntregues, 6)}`;
+
+const COST_HEADER = {
+  task: "task", agente: "agente", modelo: "modelo", esforco: "esforco", determinado: "determinado", linhasEntregues: "linhas",
+};
+
+const costTotal = (linhasEntregues) => ({ task: "TOTAL", agente: "", modelo: "", esforco: "", determinado: "", linhasEntregues });
+
+const contextCells = ({ tokens, chamadas }) => `${right(tokens, 7)}${right(chamadas, 9)}`;
+
+const categoryCells = ({ turns, cacheRead, cacheCreate, output }) =>
+  `${right(turns, 7)}${right(cacheRead, 12)}${right(cacheCreate, 12)}${right(output, 10)}`;
+
+const CONTEXT_HEADER_CELLS = contextCells({ tokens: "tokens", chamadas: "chamadas" });
+const CATEGORY_HEADER_CELLS = categoryCells({ turns: "turnos", cacheRead: "lidos", cacheCreate: "gravados", output: "saida" });
+
+const NOT_MEASURED_LINES = [
+  "  NAO medido: a janela do orquestrador, o retrabalho de comissao que voltou",
+  "  errada, e as idas e voltas com o autor. Isto e o custo das COMISSOES, nunca",
+  "  o custo da sessao.",
+];
+
+const missingSizeLine = (count) => `  ${count} linha(s) sem tamanho entregue, fora do total de linhas`;
+
 // Formata a saida VERBATIM conforme a secao 3 da spec.
 // `TOTAL 0 0` e `artefato / comissao: 0,0%` sao numeros plausiveis para uma fatia que custou
 // centenas de milhares de tokens — exatamente o que a `L2.6` chama de instrumento que nao mede
@@ -281,94 +343,98 @@ function checkDoneTasksInRecord(sliceDir, costRecords, linhasRecusadas = 0) {
 // gate isolado de 2026-10-01 mostrou que ela cobria UM dos dois caminhos: fatia inteira feita
 // no orquestrador parseia sem recusa, soma zero, e caia no ramo normal imprimindo `0,0%` **sem
 // nenhum achado**. Medido. A condicao certa nao e sobre COMO o total ficou vazio — e sobre o
-// total estar vazio, e por isso ela e derivada DEPOIS do laco.
+// total estar vazio, e por isso ela e derivada do total.
 function formatOutput(slug, method, measured, cost) {
-  let output = `measure:cost — ${slug}  (caminhos via ${method === "mgr spec status" ? "mgr spec status" : "layout literal"})\n\n`;
-
-  // Tabela de artefatos.
-  output += "  artefato                  linhas   tokens (estimado)\n";
-  for (const art of measured.artefatos) {
-    const nomeFormatado = art.nome.padEnd(26);
-    const linhasFormatado = String(art.linhas).padStart(6);
-    const tokensFormatado = String(art.tokens).padStart(13);
-    output += `  ${nomeFormatado}${linhasFormatado}${tokensFormatado}\n`;
-  }
-  output += `  ${"TOTAL".padEnd(26)}${String(measured.totalLinhas).padStart(6)}${String(measured.totalTokens).padStart(13)}\n\n`;
-
-  // Tabela de custo de comissao.
-  output += "  custo de comissao (do registro em 05-execution.md)\n";
-  // O cabecalho e MONTADO com as mesmas larguras das linhas de dado, nunca escrito a mao. A
-  // versao literal anterior dava `tokens` 9 e `chamadas` 8 onde os dados usam 7 e 9: um
-  // deslocamento de uma coluna, invisivel a olho e visivel no `cat -A`. Larguras escritas em
-  // dois lugares divergem — e divergiram.
-  output += `  ${"task".padEnd(10)}${"agente".padEnd(14)}${"modelo".padEnd(8)}${"esforco".padEnd(9)}`
-    + `${"tokens".padStart(7)}${"chamadas".padStart(9)}  ${"determinado".padEnd(13)}${"linhas".padStart(6)}\n`;
-
+  if (cost.version === MEASURED_FORMAT) return formatMeasuredOutput(slug, method, measured, cost);
   // `tokens`/`chamadas` trazem o travessao `NAO_DEVOLVIDO` quando o harness nao devolveu
   // numero (task do orquestrador). Imprimir `0` afirmaria que foi de graca; o travessao diz
   // o que e: nao ha numero. Nao se usa `null` aqui — DES-1/QUAL-1 proibem sentinela.
-  const semNumero = (valor, largura) => String(valor).padStart(largura);
-  let totalTokensComissao = 0;
-  let totalChamadas = 0;
-  let totalLinhasEntregues = 0;
-  let semTamanho = 0;
-  let semCusto = 0;
-  for (const linha of cost.linhas) {
-    const taskFormatado = linha.task.padEnd(10);
-    const agenteFormatado = linha.agente.padEnd(14);
-    const modeloFormatado = linha.modelo.padEnd(8);
-    const esforcoFormatado = linha.esforco.padEnd(9);
-    const tokensFormatado = semNumero(linha.tokens, 7);
-    const chamadasFormatado = semNumero(linha.chamadas, 9);
-    if (linha.tokens === NAO_DEVOLVIDO) semCusto += 1;
-    const determinadoFormatado = String(linha.determinado).padEnd(13);
-    const linhasFormatado = semNumero(linha.linhasEntregues, 6);
-    output += `  ${taskFormatado}${agenteFormatado}${modeloFormatado}${esforcoFormatado}${tokensFormatado}${chamadasFormatado}  ${determinadoFormatado}${linhasFormatado}\n`;
-    if (linha.tokens !== NAO_DEVOLVIDO) totalTokensComissao += linha.tokens;
-    if (linha.chamadas !== NAO_DEVOLVIDO) totalChamadas += linha.chamadas;
-    // `linhas` fora do total pela mesma razao que `tokens`: travessao e ausencia declarada,
-    // e somar zero no lugar afirmaria que a task nao entregou nada.
-    if (linha.linhasEntregues === NAO_DEVOLVIDO) semTamanho += 1;
-    else totalLinhasEntregues += linha.linhasEntregues;
-  }
-  const naoMensuravel = totalTokensComissao === 0;
-  if (naoMensuravel) {
-    output += `  ${"TOTAL".padEnd(10)}${" ".padEnd(14)}${" ".padEnd(8)}${" ".padEnd(9)}${"nao medido".padStart(16)}  ${" ".padEnd(13)}${String(totalLinhasEntregues).padStart(6)}\n`;
-  } else {
-    output += `  ${"TOTAL".padEnd(10)}${" ".padEnd(14)}${" ".padEnd(8)}${" ".padEnd(9)}${String(totalTokensComissao).padStart(7)}${String(totalChamadas).padStart(9)}  ${" ".padEnd(13)}${String(totalLinhasEntregues).padStart(6)}\n`;
-  }
-  // A exclusao e DECLARADA. Total que some linha sem numero mentiria; total que as omita
-  // sem dizer quantas foram esconderia a parcela — as duas coisas que a L2.6 proibe.
-  if (semCusto > 0) {
-    output += `  ${semCusto} linha(s) com custo NAO DEVOLVIDO, fora do total (task feita no orquestrador)\n`;
-  }
-  if (semTamanho > 0) {
-    output += `  ${semTamanho} linha(s) sem tamanho entregue, fora do total de linhas\n`;
-  }
-  output += "\n";
+  const tokens = cost.linhas.map((row) => row.tokens);
+  const sizes = cost.linhas.map((row) => row.linhasEntregues);
+  const totalTokens = sumNumbers(tokens);
+  const totalCalls = sumNumbers(cost.linhas.map((row) => row.chamadas));
+  const withoutCost = countMissing(tokens);
+  const withoutSize = countMissing(sizes);
+  const notMeasured = totalTokens === 0;
+  const totalCells = notMeasured
+    ? right("nao medido", CONTEXT_HEADER_CELLS.length)
+    : contextCells({ tokens: totalTokens, chamadas: totalCalls });
+  const ratio = notMeasured
+    ? "nao medido (nenhuma linha do registro devolveu custo)"
+    : `${((measured.totalTokens / totalTokens) * 100).toFixed(1).replace(".", ",")}%`;
 
-  // Razao artefato / comissao.
-  let razao = 0;
-  if (totalTokensComissao > 0) {
-    razao = (measured.totalTokens / totalTokensComissao) * 100;
-  }
-  if (naoMensuravel) {
-    output += "  artefato / comissao: nao medido (nenhuma linha do registro devolveu custo)\n\n";
-  } else {
-    const razaoFormatada = razao.toFixed(1).replace(".", ",");
-    output += `  artefato / comissao: ${razaoFormatada}%\n\n`;
-  }
+  return [
+    titleLine(slug, method),
+    "",
+    ...artifactLines(measured),
+    "",
+    "  custo de comissao (do registro em 05-execution.md)",
+    costRow(COST_HEADER, CONTEXT_HEADER_CELLS),
+    ...cost.linhas.map((row) => costRow(row, contextCells(row))),
+    costRow(costTotal(sumNumbers(sizes)), totalCells),
+    // A exclusao e DECLARADA. Total que some linha sem numero mentiria; total que as omita
+    // sem dizer quantas foram esconderia a parcela — as duas coisas que a L2.6 proibe.
+    ...(withoutCost > 0
+      ? [`  ${withoutCost} linha(s) com custo NAO DEVOLVIDO, fora do total (task feita no orquestrador)`]
+      : []),
+    ...(withoutSize > 0 ? [missingSizeLine(withoutSize)] : []),
+    "",
+    `  artefato / comissao: ${ratio}`,
+    "",
+    ...NOT_MEASURED_LINES,
+    "",
+    "  tokens sao ESTIMADOS pela L3.3 (0,25/caractere + 20%); contagem real exigiria",
+    "  chamada de API, que este metodo nao faz.",
+    "",
+  ].join("\n");
+}
 
-  // Bloco do NAO medido.
-  output += "  NAO medido: a janela do orquestrador, o retrabalho de comissao que voltou\n";
-  output += "  errada, e as idas e voltas com o autor. Isto e o custo das COMISSOES, nunca\n";
-  output += "  o custo da sessao.\n\n";
+const categoryTotals = (rows) => {
+  const total = (category) => sumNumbers(rows.map((row) => row[category]));
+  return categoryCells({
+    turns: total("turns"), cacheRead: total("cacheRead"), cacheCreate: total("cacheCreate"), output: total("output"),
+  });
+};
 
-  // Nota sobre tokens estimados.
-  output += "  tokens sao ESTIMADOS pela L3.3 (0,25/caractere + 20%); contagem real exigiria\n";
-  output += "  chamada de API, que este metodo nao faz.\n";
+// Format 2 (DT-13): four measured categories, each with its own total, never summed together. The legacy
+// rows (format 1 inside a format 2 log) stay apart, outside the totals, with their count declared. The
+// artifact/commission ratio is not computed: it would sum categories of different weight.
+function formatMeasuredOutput(slug, method, measured, cost) {
+  const measuredRows = cost.linhas.filter((row) => !row.legacy);
+  const legacyRows = cost.linhas.filter((row) => row.legacy);
+  const sizes = measuredRows.map((row) => row.linhasEntregues);
+  const withoutMeasure = countMissing(measuredRows.map((row) => row.turns));
+  const withoutSize = countMissing(sizes);
+  const totalCells = withoutMeasure === measuredRows.length
+    ? right("nao medido", CATEGORY_HEADER_CELLS.length)
+    : categoryTotals(measuredRows);
 
-  return output;
+  return [
+    titleLine(slug, method),
+    "",
+    ...artifactLines(measured),
+    "",
+    "  custo de comissao (do registro em 05-execution.md, formato 2)",
+    costRow(COST_HEADER, CATEGORY_HEADER_CELLS),
+    ...measuredRows.map((row) => costRow(row, categoryCells(row))),
+    costRow(costTotal(sumNumbers(sizes)), totalCells),
+    ...(withoutMeasure > 0 ? [`  ${withoutMeasure} linha(s) com medida NAO DEVOLVIDA, fora dos totais`] : []),
+    ...(withoutSize > 0 ? [missingSizeLine(withoutSize)] : []),
+    "  cada categoria tem o seu total; nao ha soma entre categorias",
+    "",
+    `  contexto final (legado): ${legacyRows.length} linha(s), fora dos totais`,
+    ...(legacyRows.length > 0
+      ? [costRow(COST_HEADER, CONTEXT_HEADER_CELLS), ...legacyRows.map((row) => costRow(row, contextCells(row)))]
+      : []),
+    "",
+    "  artefato / comissao: nao calculada (somaria categorias de peso diferente; o peso de cada uma ainda nao foi confirmado)",
+    "",
+    ...NOT_MEASURED_LINES,
+    "",
+    "  tokens dos artefatos sao ESTIMADOS pela L3.3 (0,25/caractere + 20%); contagem real exigiria",
+    "  chamada de API, que este metodo nao faz.",
+    "",
+  ].join("\n");
 }
 
 // Orquestra a medicao: resolve caminho, le artefatos, le registro, imprime saida.
@@ -392,7 +458,7 @@ export function measureSlice(slug, specsDir = "specs") {
 
   // Le registro de custo.
   const sliceDir = join(specsDir, slug);
-  const { linhas: costLinhas, problemas: costProblemas } = readExecutionRecord(sliceDir);
+  const { version, linhas: costLinhas, problemas: costProblemas } = readExecutionRecord(sliceDir);
   findings = findings.concat(costProblemas);
 
   // Confere tasks done sem registro (DT-7).
@@ -406,7 +472,7 @@ export function measureSlice(slug, specsDir = "specs") {
   // havia ponto onde afirmar o TEXTO, e duas das cinco mutacoes que a §4 da spec planejou
   // (remover a declaracao do que nao e medido; numero alto virar exit != 0) **nao tinham
   // como ficar vermelhas** — achados E1/E2 do gate isolado.
-  const output = formatOutput(slug, method, measured, { linhas: costLinhas, recusadas: costProblemas.length });
+  const output = formatOutput(slug, method, measured, { version, linhas: costLinhas, recusadas: costProblemas.length });
 
   // DT-2: mediu, com ou sem achado, exit 0.
   return { findings, canMeasure: true, output };

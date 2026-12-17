@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { REASONS, decideDone, markDone, regenerateProgress, renderProgress } from "../../src/sdd/plan-progress.js";
+import { REASONS, blockClosed, decideDone, markDone, regenerateProgress, renderProgress } from "../../src/sdd/plan-progress.js";
 import { check } from "../../src/sdd/plan-rules.js";
 import { parse, progressItems } from "../../src/sdd/plan-parser.js";
 import { getMessages } from "../../src/core/messages.js";
+import { InvariantError } from "../../src/core/errors.js";
 
 const OPEN = "<!-- >>> mgr-progress >>> -->";
 const CLOSE = "<!-- <<< mgr-progress <<< -->";
@@ -307,4 +308,25 @@ for (const [name, withEnding] of LINE_ENDINGS) {
 
 test("should accept, not refuse as malformed, a prose line that ends in more than one carriage return", () => {
   assert.equal(decide(PLAN.replace("Intro.\n", "Intro.\r\r\n"), "P0.1").outcome, "marked");
+});
+
+const planOf = (...tasks) => tasks.map(([id, status]) => `### ${id} — Task\n- **status:** ${status}\n`).join("\n");
+
+test("should report the block closed for the last task of the block when every task of the block is done", () => {
+  const text = planOf(["P1.1", "done"], ["P1.2", "done"], ["P2.1", "todo"]);
+  assert.deepEqual(blockClosed(parse(text), "P1.2"), { closed: true, block: "P1" });
+});
+
+test("should report the block open for a task that is not the last of the block while a later task of the block is todo", () => {
+  const text = planOf(["P1.1", "done"], ["P1.2", "todo"], ["P2.1", "done"]);
+  assert.deepEqual(blockClosed(parse(text), "P1.1"), { closed: false, block: "P1" });
+});
+
+test("should report a block of one task closed when that task is done", () => {
+  assert.deepEqual(blockClosed(parse(planOf(["P3.1", "done"])), "P3.1"), { closed: true, block: "P3" });
+});
+
+test("should throw naming the task when the task is not in the plan", () => {
+  assert.throws(() => blockClosed(parse(planOf(["P1.1", "done"])), "P9.9"), (error) =>
+    error instanceof InvariantError && error.key === "specDoneUnknownTask" && error.params[0] === "P9.9");
 });

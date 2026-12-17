@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
 import { FLAGS, GLOBAL_FLAGS, PACKAGE_COMMANDS, RUNTIME_COMMANDS } from "../../src/core/cli-args.js";
 import { criarCodexFalso } from "../helpers/codex-falso.js";
+import { COST_LOG, addSubagent, claudeProjectDir, costUserLine } from "../helpers/cost-project.js";
 
 const RAIZ = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BIN = path.join(RAIZ, "bin", "mgr.js");
@@ -19,7 +20,8 @@ const SEM_GANCHO = TEM_GANCHO ? false : "Node sem module.registerHooks (anterior
 const SEM_SCRIPT = TEM_SCRIPT ? false : "sem o utilitario script, nao ha pty para medir add e uninstall";
 const RECUSA_NOVA = "it is accepted by";
 const aspas = (texto) => `'${String(texto).replace(/'/g, "'\\''")}'`;
-const ENV = { ...criarCodexFalso("ok").env, NO_COLOR: "1", CI: "true" };
+const ENV = { ...criarCodexFalso("ok").env, NO_COLOR: "1", CI: "true", HOME: tempDir("mgr-flags-home-") };
+delete ENV.CLAUDE_CONFIG_DIR;
 
 const PLANO = `<!-- mgr-plan-format: 1 -->
 # Plano
@@ -52,6 +54,15 @@ function prepararModelo() {
   writeFileSync(path.join(modelo, ".mgr-core", "config.local.json"), JSON.stringify({ externalReviewConsent: { codex: { at: "2026-11-27T00:00:00.000Z" } } }));
   return modelo;
 }
+
+const COST_COMMISSION = [
+  costUserLine("mgr-commission: x P0.1 task 1"),
+  JSON.stringify({ type: "assistant", timestamp: "2026-12-11T10:00:00Z", message: { id: "m1", usage: { input_tokens: 1, cache_read_input_tokens: 2, cache_creation_input_tokens: 3, output_tokens: 4 } } }),
+].join("\n");
+const prepareCostScenario = (project) => {
+  writeFileSync(path.join(project, "specs", "x", "05-execution.md"), COST_LOG);
+  addSubagent(claudeProjectDir(path.join(ENV.HOME, ".claude"), project), "session-a", "agent-1.jsonl", COST_COMMISSION);
+};
 
 const PACOTE = [
   { entrada: "install", argv: ["install", "--engine", "claude-code", "--language", "javascript", "--arch", "layered", "-y"], vazio: true },
@@ -97,6 +108,8 @@ const PACOTE = [
   { entrada: "help", argv: ["help"] },
   { entrada: "spec done", argv: ["spec", "done", "x", "P0.1", "--json"] },
   { entrada: "spec progress", argv: ["spec", "progress", "x", "--write", "--json"] },
+  { entrada: "spec review-pack", argv: ["spec", "review-pack", "x", "P0.1", "--json"] },
+  { entrada: "spec cost", argv: ["spec", "cost", "x", "P0.1", "--role", "task", "--round", "1", "--determined", "forma", "--lines", "1", "--write", "--json"], prepare: prepareCostScenario },
 ];
 
 const DO_RUNTIME = [
@@ -123,6 +136,8 @@ const DO_RUNTIME = [
   { entrada: "help", argv: ["help"] },
   { entrada: "spec done", argv: ["spec", "done", "x", "P0.1", "--json"] },
   { entrada: "spec progress", argv: ["spec", "progress", "x", "--write", "--json"] },
+  { entrada: "spec review-pack", argv: ["spec", "review-pack", "x", "P0.1", "--json"] },
+  { entrada: "spec cost", argv: ["spec", "cost", "x", "P0.1", "--role", "task", "--round", "1", "--determined", "forma", "--lines", "1", "--write", "--json"], prepare: prepareCostScenario },
 ];
 
 // Toda invocação leva `--user-language en`: a guarda também prova que a flag global passa pelos pontos de
@@ -130,6 +145,7 @@ const DO_RUNTIME = [
 function lerChaves(cenario, cli, modelo) {
   const projeto = tempDir("flags-cenario-");
   if (!cenario.vazio) cpSync(modelo, projeto, { recursive: true });
+  if (cenario.prepare) cenario.prepare(projeto);
   const saidaLeituras = path.join(projeto, "..", `${path.basename(projeto)}-leituras.json`);
   const programa = cli === "pacote" ? BIN : path.join(projeto, RUNTIME);
   const env = { ...ENV, FLAG_READS_OUT: saidaLeituras };

@@ -81,7 +81,8 @@ function qual8Seletores({ comClasse, comNewError }) {
 export default [
   {
     // `specs/` e gitignored (artefatos SDD locais, com arneses de medicao que nao sao do produto).
-    ignores: ["dist/", "coverage/", ".claude/", ".mgr-core/runtime/", "node_modules/", "specs/"],
+    // `.specs-cache/` too: the runtime writes there the copies of the files that build each review pack.
+    ignores: ["dist/", "coverage/", ".claude/", ".mgr-core/runtime/", "node_modules/", "specs/", ".specs-cache/"],
   },
 
   js.configs.recommended,

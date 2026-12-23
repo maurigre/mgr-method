@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { Buffer } from "node:buffer";
+import { OID } from "../src/sdd/external-review.js";
 
 // stdout e stderr vão para ARQUIVO, e não para o buffer do `spawnSync`: o padrão do Node é 1 MiB, e o
 // fluxo JSONL de uma revisão (ou o conteúdo dos arquivos pelo `cat-file`) pode passar disso. Passar do
@@ -147,7 +148,8 @@ export const separarPorNulo = (saida) => {
 // `git status --porcelain=v1 -z --no-renames`: each entry is `XY <path>\0`, with two status characters,
 // one space and a non-empty path. Output that does not close in this format is `null`, never a list
 // that looks complete (QUAL-2).
-const STATUS_ENTRY = /^(?<xy>..) (?<path>.+)$/s;
+const STATUS_SEPARATOR = 0x20;
+const STATUS_PATH_START = 3;
 
 // The XY pairs `git status --porcelain=v1` emits, from the table in git-status(1) (git 2.43,
 // /usr/share/man/man1/git-status.1.gz, lines 434-459). Renames and copies (R, C) are left out because the
@@ -160,16 +162,70 @@ const STATUS_PAIRS = new Set([
   "??",
 ]);
 
-export function parseStatusPaths(output) {
+// The entries with the path in raw bytes (DT-5 of review-proof-by-hash): the core decides what to do with a
+// name that is not UTF-8.
+export function parseStatusEntries(output) {
   const records = separarPorNulo(output);
   if (records === null) return null;
-  const paths = [];
+  const entries = [];
   for (const record of records) {
-    const entry = STATUS_ENTRY.exec(record.toString("utf8"));
-    if (entry === null || !STATUS_PAIRS.has(entry.groups.xy)) return null;
-    paths.push(entry.groups.path);
+    const xy = record.subarray(0, 2).toString("latin1");
+    if (record.length <= STATUS_PATH_START || record[2] !== STATUS_SEPARATOR || !STATUS_PAIRS.has(xy)) return null;
+    entries.push({ xy, path: Buffer.from(record.subarray(STATUS_PATH_START)) });
   }
-  return paths;
+  return entries;
+}
+
+export function parseStatusPaths(output) {
+  const entries = parseStatusEntries(output);
+  return entries === null ? null : entries.map((entry) => entry.path.toString("utf8"));
+}
+
+// `git ls-files -s -z`: each entry is `<mode> <oid> <stage>\t<path>\0`, with the path in raw bytes. The stage
+// goes from 0 to 3: 1 to 3 are the sides of a conflict (PM-5). Output that does not close is `null`.
+const INDEX_MODE = /^[0-7]{6}$/;
+const INDEX_STAGE = /^[0-3]$/;
+const TAB = 0x09;
+
+// The header `<mode> <oid> <stage>` field by field, with the oid of the core's single domain (`OID`).
+function indexHeader(bytes) {
+  const fields = bytes.toString("latin1").split(" ");
+  if (fields.length !== 3) return null;
+  const [mode, oid, stage] = fields;
+  return INDEX_MODE.test(mode) && OID.test(oid) && INDEX_STAGE.test(stage) ? { mode, oid, stage: Number(stage) } : null;
+}
+
+export function parseIndex(output) {
+  const records = separarPorNulo(output);
+  if (records === null) return null;
+  const entries = [];
+  for (const record of records) {
+    const tab = record.indexOf(TAB);
+    const header = tab < 0 ? null : indexHeader(record.subarray(0, tab));
+    if (header === null || tab === record.length - 1) return null;
+    entries.push({ ...header, path: Buffer.from(record.subarray(tab + 1)) });
+  }
+  return entries;
+}
+
+// `git hash-object -- <path>...`: exactly one oid per path, one per line, in the order of the paths.
+
+export function parseOids(output, count) {
+  const text = output.toString("utf8");
+  if (count === 0) return text === "" ? [] : null;
+  if (!text.endsWith("\n")) return null;
+  const oids = text.slice(0, -1).split("\n");
+  return oids.length === count && oids.every((oid) => OID.test(oid)) ? oids : null;
+}
+
+// `git rev-parse --show-toplevel`: one absolute path on one line, with the final line break. A root with a
+// line break in it, or an output without the final break, is `null`: the core accepts a root only on one line,
+// and a wrong root that still fits is caught by the comparison of identity with the root of the MGR.
+export function parseToplevel(output) {
+  const text = output.toString("utf8");
+  if (!text.endsWith("\n")) return null;
+  const root = text.slice(0, -1);
+  return root.includes("\n") || !path.isAbsolute(root) ? null : root;
 }
 
 // The variables git itself lists as local to a repository (`git rev-parse --local-env-vars`, git 2.43).
@@ -183,6 +239,8 @@ const REPOSITORY_LOCAL_VARIABLES = [
 
 export const withoutRepositoryLocalVariables = (env) =>
   Object.fromEntries(Object.entries(env).filter(([name]) => !REPOSITORY_LOCAL_VARIABLES.includes(name)));
+
+const STATUS_ARGV = Object.freeze(["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none"]);
 
 export function createReviewIo({ env = process.env, tmpRoot = os.tmpdir() } = {}) {
   const envDoGit = { ...withoutRepositoryLocalVariables(env), GIT_OPTIONAL_LOCKS: "0" };
@@ -234,10 +292,50 @@ export function createReviewIo({ env = process.env, tmpRoot = os.tmpdir() } = {}
         return files === null ? { ok: false } : { ok: true, files };
       },
       dirty(cwd) {
-        const resultado = git(cwd, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none"]);
+        const resultado = git(cwd, STATUS_ARGV);
         if (!gitOk(resultado)) return { ok: false };
         const files = parseStatusPaths(resultado.stdout);
         return files === null ? { ok: false } : { ok: true, files };
+      },
+      // The same `status` as `dirty`, with each path in raw bytes and its XY pair (DT-5 of review-proof-by-hash).
+      changed(cwd) {
+        const result = git(cwd, STATUS_ARGV);
+        if (!gitOk(result)) return { ok: false };
+        const entries = parseStatusEntries(result.stdout);
+        return entries === null ? { ok: false } : { ok: true, entries };
+      },
+      // The names staged against the HEAD (the whole index when there is no HEAD, PM-3), a rename as a removal
+      // plus an addition. One subprocess per function, so the log wrapper has a line before and after each (LOG-2).
+      stagedNames(cwd) {
+        const result = git(cwd, ["diff", "--cached", "--name-only", "-z", "--no-renames", "--ignore-submodules=none"]);
+        if (!gitOk(result)) return { ok: false };
+        const names = separarPorNulo(result.stdout);
+        return names === null ? { ok: false } : { ok: true, names };
+      },
+      // Every entry of the index. No path in the argv: a name with `*` would be a pathspec (PM-6). Precondition
+      // (PM-4): `cwd` is the root of the work tree, which the core checks before calling, because from a subfolder
+      // `ls-files` lists only that subtree, relative to it.
+      index(cwd) {
+        const result = git(cwd, ["ls-files", "-s", "-z"]);
+        if (!gitOk(result)) return { ok: false };
+        const entries = parseIndex(result.stdout);
+        return entries === null ? { ok: false } : { ok: true, entries };
+      },
+      // The oid git would give each path, through the filters of the path (PM-1); never written (`-w`) and never
+      // from the standard input.
+      blobOids(cwd, paths) {
+        if (paths.length === 0) return { ok: true, oids: [] };
+        const result = git(cwd, ["hash-object", "--", ...paths]);
+        if (!gitOk(result)) return { ok: false };
+        const oids = parseOids(result.stdout, paths.length);
+        return oids === null ? { ok: false } : { ok: true, oids };
+      },
+      // The root of the work tree the cwd is in; the core compares it with the root of the MGR (PM-4).
+      toplevel(cwd) {
+        const result = git(cwd, ["rev-parse", "--show-toplevel"]);
+        if (!gitOk(result)) return { ok: false };
+        const root = parseToplevel(result.stdout);
+        return root === null ? { ok: false } : { ok: true, root };
       },
       // A árvore inteira do commit dado, com o tipo de cada entrada (R4-P1): um processo só, e nenhum
       // caminho no argv (SEC-4). O commit é fixado antes da chamada ao revisor (R1-P1).

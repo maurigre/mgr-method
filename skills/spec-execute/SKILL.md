@@ -176,6 +176,12 @@ worst auditor of it. Cost never decides whether the gate runs.
   tests to hit a metric — junit-clean rule 12).
 - **No automatic git.** Commit/push happen only at closing, via `spec-create`'s
   confirmation flow (the CONSTITUTION's versioning policy).
+  **Before the commit: `commit-check`.** Before displaying the commit message and asking, run
+  `node {{MGR_RUNTIME}} spec commit-check <slug>`. On exit 1, do not ask: show the refusal, send the
+  paths it names to an independent review (`mgr-review`, which did not write them), record that review
+  with `node {{MGR_RUNTIME}} spec reviewed <slug> <taskId>` (or `--degraded <reason>`, with the reason
+  declared) and run the check again. Stage each reviewed file whole: a partial staging is refused. A
+  review that covers more than one task is recorded with the plan task that asked for it.
 
 ## Token economy (discipline in every step)
 

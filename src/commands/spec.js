@@ -12,10 +12,14 @@ import * as executionValidator from "../sdd/execution-validator.js";
 import * as planNext from "../sdd/plan-next.js";
 import * as specStatusModel from "../sdd/spec-status.js";
 import { ARCHIVE_DIR, SPECS_DIR, locate, slugs } from "../sdd/artifacts.js";
-import { REASONS, applyArchive, archivedWithWaivers, isWaivedEntry, planArchive } from "../sdd/archive.js";
+import { REASONS, applyArchive, archivedWithWaivers, isWaivedEntry, localDate, planArchive } from "../sdd/archive.js";
+import { parse as parsePlan } from "../sdd/plan-parser.js";
+import { checkHandoffState, handoffStateBlock, writeHandoffState } from "../sdd/handoff-state.js";
 import { gitComLog } from "./review.js";
 import { REASONS as PROGRESS_REASONS, applyDone, applyProgress, handoffDecision, planDone, planProgress, renderProgress } from "../sdd/plan-progress.js";
 import { sessionContext } from "../session/measuring-engines.js";
+import { coreDir } from "../install/installer.js";
+import { readConfig, readContextCeiling } from "../plugins/registry.js";
 import { blocking, findingTexts, summarize } from "../sdd/findings.js";
 import { getMessages } from "../core/messages.js";
 import { renderText } from "../core/ui-text.js";
@@ -360,7 +364,7 @@ const logLine = (io, flags) => (flags.json ? io.err : io.out);
 
 // Context state → its declared line (DT-3, DT-4). Every sentence is a whole key of `messages.js`.
 const CONTEXT_LINE = Object.freeze({
-  measured: (M, context) => M.specDoneContextMeasured(context.tokens, context.ceiling),
+  measured: (M, context) => M.specDoneContextMeasured(context.tokens, context.ceiling, context.ceilingOrigin),
   ambiguous: (M, context) => M.specDoneContextAmbiguous(context.files),
   unavailable: (M, context) => M.specDoneContextUnavailable(context.reason),
   failed: (M, context) => M.specDoneContextReadFailed(context.code),
@@ -405,7 +409,7 @@ function snapshotLine(M, snapshot) {
 // `spec archive`: the command changes the plan. `reviewIo` (optional, as in `spec archive`) is the git port; without it
 // there is no snapshot and no snapshot line. A snapshot failure, a disk error of the git port included, is a
 // declared line and never changes the exit code (H-27).
-export function specDone({ root, flags, positional, io, M, home = os.homedir(), env = process.env, reviewIo }) {
+export function specDone({ root, flags, positional, io, M, home = os.homedir(), env = process.env, reviewIo, now = new Date() }) {
   const [slug, taskId] = positional;
   if (!slug || !taskId) {
     io.err(M.errorPrefix(M.specDoneNeedsArgs));
@@ -418,6 +422,10 @@ export function specDone({ root, flags, positional, io, M, home = os.homedir(), 
     else printRefusal(io, M, M.specDoneRefused(slug, taskId), reasons, slug);
     return 1;
   };
+  // The config is read before any write: an invalid `context.ceilingTokens` is a UsageError that exits 1 through the
+  // top-level handler, and the plan stays as it was.
+  const fixedCeiling = readContextCeiling(readConfig(coreDir("project", root)));
+  const ceilingOption = fixedCeiling.state === "set" ? { configCeiling: fixedCeiling.tokens } : {};
   const plan = planDone(root, slug, taskId);
   if (plan.outcome === "refused") return refuse(plan.reasons);
   if (plan.outcome === "unchanged") {
@@ -425,16 +433,33 @@ export function specDone({ root, flags, positional, io, M, home = os.homedir(), 
     else io.out(M.specDoneUnchanged(taskId));
     return 0;
   }
+  const stateFile = specStatusModel.handoffPath(slug);
+  const refuseHandoff = (reasons, sentence) => {
+    if (flags.json) answer("refused", reasons);
+    else io.err(M.errorPrefix(sentence(reasons[0].code, stateFile)));
+    return 1;
+  };
+  const precheck = checkHandoffState(root, stateFile);
+  if (precheck.refused) return refuseHandoff(precheck.refused, M.specDoneHandoffPrecheckRefused);
   // LOG-1: one line right before and another right after writing the plan.
   logLine(io, flags)(M.specDoneMarking(taskId, plan.file));
   const written = applyDone(root, plan);
   if (written.outcome === "refused") return refuse(written.reasons);
   logLine(io, flags)(M.specDoneMarked(taskId, plan.file));
-  const context = sessionContext({ repo: root, home, env });
+  const context = sessionContext({ repo: root, home, env, ...ceilingOption });
   const handoff = handoffDecision({ planText: plan.text, taskId, context });
   for (const line of doneLines(M, context, handoff)) logLine(io, flags)(line);
+  const state = planNext.choose(parsePlan(plan.text));
+  const block = handoffStateBlock({ done: state.doneCount, total: state.taskCount, next: state.task?.id ?? null, date: localDate(now) });
+  logLine(io, flags)(M.specDoneHandoffStateWriting(stateFile));
+  const stateWritten = writeHandoffState(root, stateFile, block);
+  const stateRefused = stateWritten.outcome === "refused";
+  if (!stateRefused) logLine(io, flags)(M.specDoneHandoffStateWritten(stateFile));
+  // The plan is already done, so the snapshot of the task is taken even when the hand-off was refused:
+  // without it the review pack of the next task would refuse too.
   const snapshot = reviewIo === undefined ? undefined : takeSnapshot(M, { root, slug, taskId, reviewIo, io, flags });
   if (snapshot) logLine(io, flags)(snapshotLine(M, snapshot));
+  if (stateRefused) return refuseHandoff(stateWritten.reasons, M.specDoneHandoffStateFailed);
   if (flags.json) answer("marked", [], { context, handoff, snapshot });
   return 0;
 }
@@ -573,7 +598,7 @@ function costArguments(slug, taskId, flags) {
   return { valid: true, role: flags.role, round: Number(round), determined: flags.determined ?? "", lines: flags.lines ?? NOT_RETURNED };
 }
 
-// `mgr spec cost <slug> <taskId> --role task|review [--round n] [--determined v] [--lines n] [--write] [--json]`
+// `mgr spec cost <slug> <taskId> --role task|review|task-review [--round n] [--determined v] [--lines n] [--write] [--json]`
 // (contract 3 of process-token-economy): measures the subagent transcript named by the commission marker and
 // builds the 10-column row of the execution log; with `--write`, appends it. Flag, text and exit only; the
 // decision, the measurement and the write live in `planCost` and `applyCost` of `src/session/cost-record.js`.
@@ -596,13 +621,18 @@ export function specCost({ root, flags, positional, io, M, home = os.homedir(), 
     return 1;
   };
   if (plan.outcome === "refused") return refuse(plan.reasons);
-  const details = { measurement: plan.measurement, row: plan.row };
+  const details = { measurement: plan.measurement, row: plan.row, modelSource: plan.modelSource, fullReads: plan.fullReads };
   const declare = () => {
     if (plan.measurement.state === "unavailable") logLine(io, flags)(COST_DECLARATION_LINE[plan.measurement.reason](M, plan.engineNames));
+  };
+  // Which roles the pack mode binds is decided in `planCost` (`forbiddenReads`); the JSON carries `fullReads` for every role.
+  const warnFullReads = () => {
+    if (plan.forbiddenReads.length > 0) logLine(io, flags)(M.specCostFullReads(plan.forbiddenReads));
   };
   if (!flags.write) {
     if (flags.json) answer("measured", details, []);
     else io.out(M.specCostMeasured(taskId, plan.row));
+    warnFullReads();
     declare();
     return 0;
   }
@@ -610,6 +640,7 @@ export function specCost({ root, flags, positional, io, M, home = os.homedir(), 
   const written = applyCost(root, plan, M.specCostTableHeader, injected);
   if (written.outcome === "refused") return refuse(written.reasons, details);
   logLine(io, flags)(M.specCostWritten(taskId, written.file));
+  warnFullReads();
   if (flags.json) answer("written", details, []);
   declare();
   return 0;

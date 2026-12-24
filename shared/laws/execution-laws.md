@@ -271,9 +271,11 @@ cross-reference.
 
 Archive on the FIRST of three triggers: the last task of a priority block was marked `done`; the
 context that `spec done` reports, measured from the transcript, reached the runtime ceiling
-(`CONTEXT_CEILING_TOKENS`); or the context passed 75% of the window, which stays in force for
-windows smaller than the ceiling. When neither the runtime nor the tool gives a real count, archive
-by event (`L3.8`). Archive E→`05-execution.md` (a structured block per task: what was done, files,
+(the value the project fixed in its config, or else the engine's compaction point, from the user's
+setting or the documented default, minus one task's margin when it fits); or the context passed 75%
+of the window, which stays in force for windows smaller than the ceiling. When neither the runtime
+nor the tool gives a real count, archive by event (`L3.8`). Archive E→`05-execution.md` (a
+structured block per task: what was done, files,
 decisions) and F→`.specs-cache/<feature>/logs/`, replacing them in context with a short reference.
 **Validate that S/A/B remain intact.**
 

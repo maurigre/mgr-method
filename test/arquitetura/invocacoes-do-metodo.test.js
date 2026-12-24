@@ -94,7 +94,7 @@ test("should accept every runtime invocation the distributed skills document", (
 
 test("should accept the hook commands the install writes", () => {
   const hooks = invocacoesDosHooks();
-  assert.deepEqual(hooks.map(({ argv }) => argv[0]).sort(), ["detect", "precompact"]);
+  assert.deepEqual(hooks.map(({ argv }) => argv[0]).sort(), ["detect", "precompact", "resume-notice"]);
   assert.deepEqual(recusadas(hooks), []);
 });
 

@@ -5,7 +5,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symli
 import path from "node:path";
 import { specDone, specProgress, specValidate } from "../../src/commands/spec.js";
 import { getMessages } from "../../src/core/messages.js";
-import { AMBIGUITY_WINDOW_MS, CONTEXT_CEILING_TOKENS } from "../../src/session/transcript-usage.js";
+import { AMBIGUITY_WINDOW_MS } from "../../src/session/transcript-usage.js";
+import { CONSERVATIVE_COMPACTION_POINT, DEFAULT_1M_COMPACTION_POINT, TASK_MARGIN_TOKENS } from "../../src/session/context-ceiling.js";
+import { UsageError } from "../../src/core/errors.js";
 import { claudeProjectDir } from "../helpers/cost-project.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
 import { MISSING_COST_ROW, UNREADABLE_STATES } from "../../src/sdd/execution-rules.js";
@@ -14,6 +16,9 @@ import { ROW_PROBLEM_CODES } from "../../src/sdd/execution-parser.js";
 const messages = getMessages("en");
 const PLAN_PATH = "specs/x/04-plan.md";
 const LOG_PATH = "specs/x/05-execution.md";
+const HANDOFF_PATH = "specs/x/.handoff.md";
+const TODAY = new Date(2026, 11, 18, 12);
+const STATE_BLOCK = "<!-- mgr-handoff-state:start -->\n- 1/2 done\n- next: P0.2\n- date: 2026-12-18\n<!-- mgr-handoff-state:end -->";
 
 const PLAN = [
   "<!-- mgr-plan-format: 1 -->",
@@ -76,6 +81,8 @@ test("should mark the task and write the block in one write announced by the two
     messages.specDoneMarking("P0.1", PLAN_PATH),
     messages.specDoneMarked("P0.1", PLAN_PATH),
     messages.specDoneContextUnavailable("engine-without-usage"),
+    messages.specDoneHandoffStateWriting(HANDOFF_PATH),
+    messages.specDoneHandoffStateWritten(HANDOFF_PATH),
   ]);
   const text = planText(root);
   assert.match(text, /### P0\.1 — First\n(?:- .*\n)*- \*\*status:\*\* done\n/);
@@ -118,22 +125,29 @@ test("should answer spec done with the JSON of the contract, keeping the LOG-1 l
     messages.specDoneMarking("P0.1", PLAN_PATH),
     messages.specDoneMarked("P0.1", PLAN_PATH),
     messages.specDoneContextUnavailable("engine-without-usage"),
+    messages.specDoneHandoffStateWriting(HANDOFF_PATH),
+    messages.specDoneHandoffStateWritten(HANDOFF_PATH),
   ]);
 });
 
 const ONE_TASK_PLAN = PLAN.split("### P0.2")[0];
 const projectTranscripts = (root) => claudeProjectDir(path.join(HOME, ".claude"), root);
 
-const assistantLine = (id, tokens) => JSON.stringify({
+const assistantLine = (id, tokens, model) => JSON.stringify({
   type: "assistant",
   timestamp: "2026-12-11T10:00:00Z",
-  message: { id, usage: { input_tokens: 0, cache_read_input_tokens: tokens, cache_creation_input_tokens: 0, output_tokens: 1 } },
+  message: { id, model, usage: { input_tokens: 0, cache_read_input_tokens: tokens, cache_creation_input_tokens: 0, output_tokens: 1 } },
 });
 
-const contextRepo = ({ transcripts = [], closesBlock = false, engines = ["claude-code"], broken = false, manifest, noDir = false, userOnly = false } = {}) =>
+const contextRepo = ({ transcripts = [], closesBlock = false, engines = ["claude-code"], broken = false, manifest, noDir = false, userOnly = false, config, settings, model } = {}) =>
   repoWith((root) => {
     mkdirSync(path.join(root, ".mgr-core"), { recursive: true });
     writeFileSync(path.join(root, ".mgr-core", "manifest.json"), manifest ?? JSON.stringify({ engines }));
+    if (config) writeFileSync(path.join(root, ".mgr-core", "config.json"), JSON.stringify(config));
+    if (settings) {
+      mkdirSync(path.join(root, ".claude"), { recursive: true });
+      writeFileSync(path.join(root, ".claude", "settings.json"), JSON.stringify(settings));
+    }
     if (closesBlock) writeFileSync(path.join(root, PLAN_PATH), ONE_TASK_PLAN);
     const dir = projectTranscripts(root);
     rmSync(dir, { recursive: true, force: true });
@@ -147,7 +161,7 @@ const contextRepo = ({ transcripts = [], closesBlock = false, engines = ["claude
     if (userOnly) writeFileSync(path.join(dir, "u.jsonl"), `${JSON.stringify({ type: "user", timestamp: "2026-12-11T10:00:00Z" })}\n`);
     transcripts.forEach(({ name, tokens, ageMs = 0 }) => {
       const file = path.join(dir, name);
-      writeFileSync(file, `${assistantLine(name, tokens)}\n`);
+      writeFileSync(file, `${assistantLine(name, tokens, model)}\n`);
       const time = new Date(Date.now() - ageMs);
       utimesSync(file, time, time);
     });
@@ -155,44 +169,83 @@ const contextRepo = ({ transcripts = [], closesBlock = false, engines = ["claude
 
 const doneOf = (root, flags = {}) => {
   const result = run(specDone, root, ["x", "P0.1"], flags);
-  const lines = flags.json ? result.err.slice(2) : result.out.slice(2);
+  const all = flags.json ? result.err.slice(2) : result.out.slice(2);
+  assert.deepEqual(all.slice(-2), [messages.specDoneHandoffStateWriting(HANDOFF_PATH), messages.specDoneHandoffStateWritten(HANDOFF_PATH)]);
+  const lines = all.slice(0, -2);
   return { ...result, lines, json: flags.json ? JSON.parse(result.out.join("\n")) : undefined };
 };
 
-const CEILING = CONTEXT_CEILING_TOKENS;
+const CEILING = CONSERVATIVE_COMPACTION_POINT - TASK_MARGIN_TOKENS;
 const SESSION = { name: "s.jsonl", tokens: CEILING };
 
 test("should report ceiling as the only reason when the context equals the ceiling and the block is open", () => {
   const { exitCode, lines, json } = doneOf(contextRepo({ transcripts: [SESSION] }), { json: true });
   assert.equal(exitCode, 0);
-  assert.deepEqual(lines, [messages.specDoneContextMeasured(CEILING, CEILING), messages.specDoneHandoffCeiling]);
-  assert.deepEqual({ ...json.context, file: path.basename(json.context.file) }, { state: "measured", tokens: CEILING, ceiling: CEILING, file: "s.jsonl" });
+  assert.deepEqual(lines, [messages.specDoneContextMeasured(CEILING, CEILING, "conservative-default"), messages.specDoneHandoffCeiling]);
+  assert.deepEqual({ ...json.context, file: path.basename(json.context.file) }, { state: "measured", tokens: CEILING, ceiling: CEILING, ceilingOrigin: "conservative-default", file: "s.jsonl" });
   assert.deepEqual(json.handoff, { due: true, reasons: ["ceiling"] });
 });
 
 test("should report no hand-off and a single line when the context is one token under the ceiling and the block is open", () => {
   const { lines, json } = doneOf(contextRepo({ transcripts: [{ ...SESSION, tokens: CEILING - 1 }] }), { json: true });
-  assert.deepEqual(lines, [messages.specDoneContextMeasured(CEILING - 1, CEILING)]);
+  assert.deepEqual(lines, [messages.specDoneContextMeasured(CEILING - 1, CEILING, "conservative-default")]);
   assert.equal(json.context.tokens, CEILING - 1);
   assert.deepEqual(json.handoff, { due: false, reasons: [] });
 });
 
 test("should report block-end with the block when the task closes it and the context is under the ceiling", () => {
   const { lines, json } = doneOf(contextRepo({ transcripts: [{ ...SESSION, tokens: 10 }], closesBlock: true }), { json: true });
-  assert.deepEqual(lines, [messages.specDoneContextMeasured(10, CEILING), messages.specDoneHandoffBlockEnd("P0")]);
+  assert.deepEqual(lines, [messages.specDoneContextMeasured(10, CEILING, "conservative-default"), messages.specDoneHandoffBlockEnd("P0")]);
   assert.deepEqual(json.handoff, { due: true, reasons: ["block-end"], block: "P0" });
 });
 
 test("should report both reasons with their own sentence when the block closes and the ceiling is reached", () => {
   const { lines, json } = doneOf(contextRepo({ transcripts: [SESSION], closesBlock: true }), { json: true });
-  assert.deepEqual(lines, [messages.specDoneContextMeasured(CEILING, CEILING), messages.specDoneHandoffBoth("P0")]);
+  assert.deepEqual(lines, [messages.specDoneContextMeasured(CEILING, CEILING, "conservative-default"), messages.specDoneHandoffBoth("P0")]);
   assert.deepEqual(json.handoff, { due: true, reasons: ["block-end", "ceiling"], block: "P0" });
 });
 
 test("should declare the context in the other language with its own sentences", () => {
   const pt = getMessages("pt-BR");
   const { out } = run(specDone, contextRepo({ transcripts: [SESSION], closesBlock: true }), ["x", "P0.1"], {}, () => {}, pt);
-  assert.deepEqual(out.slice(2), [pt.specDoneContextMeasured(CEILING, CEILING), pt.specDoneHandoffBoth("P0")]);
+  assert.deepEqual(out.slice(2), [
+    pt.specDoneContextMeasured(CEILING, CEILING, "conservative-default"),
+    pt.specDoneHandoffBoth("P0"),
+    pt.specDoneHandoffStateWriting(HANDOFF_PATH),
+    pt.specDoneHandoffStateWritten(HANDOFF_PATH),
+  ]);
+});
+
+const ORIGIN_CASES = [
+  { origin: "config", options: { config: { context: { ceilingTokens: 150000 } } }, env: {}, ceiling: 150000 },
+  { origin: "env", options: {}, env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "200000" }, ceiling: 123500 },
+  { origin: "settings", options: { settings: { autoCompactWindow: 200000 } }, env: {}, ceiling: 123500 },
+  { origin: "model-default", options: { model: "claude-opus-5-5" }, env: {}, ceiling: DEFAULT_1M_COMPACTION_POINT - TASK_MARGIN_TOKENS },
+  { origin: "conservative-default", options: {}, env: {}, ceiling: CEILING },
+];
+
+for (const { origin, options, env, ceiling } of ORIGIN_CASES) {
+  test(`should name the ${origin} origin of the ceiling in both languages and in the JSON`, () => {
+    const transcripts = [{ name: "s.jsonl", tokens: 10 }];
+    const asJson = run(specDone, contextRepo({ ...options, transcripts }), ["x", "P0.1"], { json: true }, () => {}, messages, { env });
+    assert.equal(asJson.exitCode, 0);
+    assert.equal(JSON.parse(asJson.out.join("\n")).context.ceilingOrigin, origin);
+    assert.equal(asJson.err[2], messages.specDoneContextMeasured(10, ceiling, origin));
+    const pt = getMessages("pt-BR");
+    const asText = run(specDone, contextRepo({ ...options, transcripts }), ["x", "P0.1"], {}, () => {}, pt, { env });
+    assert.equal(asText.exitCode, 0);
+    assert.equal(asText.out[2], pt.specDoneContextMeasured(10, ceiling, origin));
+    assert.notEqual(asText.out[2], messages.specDoneContextMeasured(10, ceiling, origin));
+  });
+}
+
+test("should refuse spec done with a usage error and write nothing when context.ceilingTokens is not a positive integer", () => {
+  const root = contextRepo({ config: { context: { ceilingTokens: "150000" } } });
+  assert.throws(
+    () => run(specDone, root, ["x", "P0.1"]),
+    (error) => error instanceof UsageError && error.key === "configValueNotPositiveInteger",
+  );
+  assert.doesNotMatch(planText(root), /status:\*\* done/);
 });
 
 const DEGRADED = [
@@ -233,7 +286,7 @@ test("should keep the trigger in the context sentence and add the block-end sent
 
 test("should keep the lines on the standard output without --json", () => {
   const { out, err } = run(specDone, contextRepo({ transcripts: [SESSION] }), ["x", "P0.1"]);
-  assert.equal(out.length, 4);
+  assert.equal(out.length, 6);
   assert.deepEqual(err, []);
 });
 
@@ -704,6 +757,123 @@ test("should answer the written and the failed snapshot in the JSON with the lin
   assert.equal(failed.err.at(-1), messages.specDoneSnapshotFailed("ENOTDIR"));
 });
 
+const handoffText = (root) => readFileSync(path.join(root, HANDOFF_PATH), "utf8");
+const doneWithToday = (root, flags = {}, languageMessages = messages) => run(specDone, root, ["x", "P0.1"], flags, () => {}, languageMessages, { now: TODAY });
+
+test("should create the hand-off with the state block of the progress, the next task and the date when the file is absent", () => {
+  const root = repoWith();
+  const { exitCode } = doneWithToday(root);
+  assert.equal(exitCode, 0);
+  assert.equal(handoffText(root), `${STATE_BLOCK}\n`);
+});
+
+test("should replace only the state block and keep the rest of an existing hand-off byte for byte", () => {
+  const rest = "# Hand-off\n\nnotes é here\n\n```\nkeep\n```\n";
+  const stale = "<!-- mgr-handoff-state:start -->\n- done: 0/2\n- next: P0.1\n- date: 2026-01-01\n<!-- mgr-handoff-state:end -->\n";
+  const root = repoWith((dir) => writeFileSync(path.join(dir, HANDOFF_PATH), stale + rest));
+  assert.equal(doneWithToday(root).exitCode, 0);
+  assert.equal(handoffText(root), `${STATE_BLOCK}\n${rest}`);
+});
+
+test("should add the state block at the top of an existing hand-off that has none and keep the rest", () => {
+  const rest = "# Hand-off\n\nnotes\n";
+  const root = repoWith((dir) => writeFileSync(path.join(dir, HANDOFF_PATH), rest));
+  assert.equal(doneWithToday(root).exitCode, 0);
+  assert.equal(handoffText(root), `${STATE_BLOCK}\n\n${rest}`);
+});
+
+test("should write next as none when the task closes the plan", () => {
+  const root = repoWith();
+  run(specDone, root, ["x", "P0.1"], {}, () => {}, messages, { now: TODAY });
+  writeFileSync(path.join(root, LOG_PATH), COMPLETE_LOG.replace(/P0\.1/g, "P0.2").replace("First", "Second"));
+  const { exitCode } = run(specDone, root, ["x", "P0.2"], {}, () => {}, messages, { now: TODAY });
+  assert.equal(exitCode, 0);
+  assert.match(handoffText(root), /- 2\/2 done\n- next: none\n/);
+});
+
+test("should refuse with exit 1 and leave the plan not done when the hand-off is a link", () => {
+  const root = repoWith((dir) => {
+    writeFileSync(path.join(dir, "outside.md"), "outside\n");
+    symlinkSync(path.join(dir, "outside.md"), path.join(dir, HANDOFF_PATH));
+  });
+  const { exitCode, out, err } = doneWithToday(root);
+  assert.equal(exitCode, 1);
+  assert.deepEqual(out, []);
+  assert.deepEqual(err, [messages.errorPrefix(messages.specDoneHandoffPrecheckRefused("not-a-regular-file", HANDOFF_PATH))]);
+  assert.equal(planText(root), PLAN);
+  assert.equal(readFileSync(path.join(root, "outside.md"), "utf8"), "outside\n");
+});
+
+test("should refuse again on a rerun and never take the unchanged branch when the hand-off is a link", () => {
+  const root = repoWith((dir) => {
+    writeFileSync(path.join(dir, "outside.md"), "outside\n");
+    symlinkSync(path.join(dir, "outside.md"), path.join(dir, HANDOFF_PATH));
+  });
+  doneWithToday(root);
+  assert.equal(doneWithToday(root).exitCode, 1);
+  assert.equal(planText(root), PLAN);
+});
+
+test("should still write the snapshot of the task when the hand-off write is refused after the plan is done", () => {
+  const root = repoWith((dir) => {
+    mkdirSync(path.join(dir, "src"));
+    writeFileSync(path.join(dir, "src", "a.js"), "a\n");
+    writeFileSync(path.join(dir, "outside.md"), "outside\n");
+  });
+  const linkOnMarking = (line) => {
+    if (line === messages.specDoneMarking("P0.1", PLAN_PATH)) symlinkSync(path.join(root, "outside.md"), path.join(root, HANDOFF_PATH));
+  };
+  const { exitCode, out, err } = run(specDone, root, ["x", "P0.1"], {}, linkOnMarking, messages, { reviewIo: { git: gitPort({ dirty: ["src/a.js"] }) } });
+  assert.equal(exitCode, 1);
+  assert.equal(out.at(-1), messages.specDoneSnapshotWritten(1));
+  assert.deepEqual(err, [messages.errorPrefix(messages.specDoneHandoffStateFailed("not-a-regular-file", HANDOFF_PATH))]);
+  assert.match(readFileSync(path.join(root, ".specs-cache", "x", "review", "snapshot.json"), "utf8"), /"path": "src\/a.js"/);
+});
+
+test("should refuse with exit 1 and leave the plan not done when the hand-off cannot be read", { skip: process.getuid?.() === 0 }, () => {
+  const root = repoWith((dir) => {
+    writeFileSync(path.join(dir, HANDOFF_PATH), "private\n");
+    chmodSync(path.join(dir, HANDOFF_PATH), 0o000);
+  });
+  try {
+    const { exitCode, err } = doneWithToday(root);
+    assert.equal(exitCode, 1);
+    assert.deepEqual(err, [messages.errorPrefix(messages.specDoneHandoffPrecheckRefused("no-permission", HANDOFF_PATH))]);
+    assert.equal(planText(root), PLAN);
+  } finally {
+    chmodSync(path.join(root, HANDOFF_PATH), 0o600);
+  }
+});
+
+test("should answer the hand-off refusal in the JSON with the reason and exit 1", () => {
+  const root = repoWith((dir) => {
+    writeFileSync(path.join(dir, "outside.md"), "outside\n");
+    symlinkSync(path.join(dir, "outside.md"), path.join(dir, HANDOFF_PATH));
+  });
+  const { exitCode, out, err } = doneWithToday(root, { json: true });
+  assert.equal(exitCode, 1);
+  assert.deepEqual(JSON.parse(out.join("\n")), {
+    schemaVersion: 1, outcome: "refused", task: "P0.1", reasons: [{ code: "not-a-regular-file", file: HANDOFF_PATH }],
+  });
+  assert.deepEqual(err, []);
+  assert.equal(planText(root), PLAN);
+});
+
+test("should say the hand-off state lines and the failure in both languages", () => {
+  const pt = getMessages("pt-BR");
+  const ok = doneWithToday(repoWith(), {}, pt);
+  assert.deepEqual(ok.out.slice(-2), [pt.specDoneHandoffStateWriting(HANDOFF_PATH), pt.specDoneHandoffStateWritten(HANDOFF_PATH)]);
+  assert.notEqual(pt.specDoneHandoffStateWriting(HANDOFF_PATH), messages.specDoneHandoffStateWriting(HANDOFF_PATH));
+  assert.notEqual(pt.specDoneHandoffStateWritten(HANDOFF_PATH), messages.specDoneHandoffStateWritten(HANDOFF_PATH));
+  assert.notEqual(pt.specDoneHandoffStateFailed("no-permission", HANDOFF_PATH), messages.specDoneHandoffStateFailed("no-permission", HANDOFF_PATH));
+  const linked = repoWith((dir) => {
+    writeFileSync(path.join(dir, "outside.md"), "outside\n");
+    symlinkSync(path.join(dir, "outside.md"), path.join(dir, HANDOFF_PATH));
+  });
+  assert.notEqual(pt.specDoneHandoffPrecheckRefused("no-permission", HANDOFF_PATH), messages.specDoneHandoffPrecheckRefused("no-permission", HANDOFF_PATH));
+  assert.deepEqual(doneWithToday(linked, {}, pt).err, [pt.errorPrefix(pt.specDoneHandoffPrecheckRefused("not-a-regular-file", HANDOFF_PATH))]);
+});
+
 test("should declare the snapshot as failed, exit 0 and mark the task when the git port throws a disk error", () => {
   const root = repoWith();
   const throws = Object.assign(new Error("mkdtemp"), { code: "ENOENT", syscall: "mkdtemp" });
@@ -720,4 +890,27 @@ test("should declare the snapshot as failed when the git port throws on the dirt
   const { exitCode, out } = run(specDone, root, ["x", "P0.1"], { json: true }, () => {}, messages, { reviewIo: { git: gitPort({ throwsOnDirty }) } });
   assert.equal(exitCode, 0);
   assert.deepEqual(JSON.parse(out.join("\n")).snapshot, { state: "failed", code: "EACCES" });
+});
+
+test("should state every ceiling origin as a whole pt-BR sentence", () => {
+  const pt = getMessages("pt-BR");
+  const expected = {
+    config: "da config do MGR `context.ceilingTokens`",
+    env: "da variável de ambiente `CLAUDE_CODE_AUTO_COMPACT_WINDOW`",
+    settings: "do `autoCompactWindow` das configurações do Claude Code",
+    "model-default": "do padrão documentado do modelo",
+    "conservative-default": "do padrão conservador de 200K para modelo desconhecido",
+  };
+  for (const [origin, tail] of Object.entries(expected)) {
+    assert.equal(pt.specDoneContextMeasured(5, 9, origin), `contexto: 5 de 9 tokens, medido no transcript; o teto vem ${tail}`);
+  }
+});
+
+test("should refuse a context ceiling that is not a positive integer with a whole pt-BR sentence", () => {
+  assert.equal(getMessages("pt-BR").configValueNotPositiveInteger("context.ceilingTokens", "\"150000\""), "context.ceilingTokens inválido: \"150000\" (esperado um inteiro positivo)");
+});
+
+test("should name an unknown ceiling origin in both languages", () => {
+  assert.equal(messages.specDoneContextMeasured(5, 9, "future"), "context: 5 of 9 tokens, measured from the transcript; the ceiling comes from origin future");
+  assert.equal(getMessages("pt-BR").specDoneContextMeasured(5, 9, "future"), "contexto: 5 de 9 tokens, medido no transcript; o teto vem da origem future");
 });

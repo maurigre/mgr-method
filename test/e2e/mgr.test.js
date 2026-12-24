@@ -1070,11 +1070,11 @@ test("CLI: install grava o hook dos motores escolhidos, sem duplicar, e uninstal
   assert.match(saida, /hooks gravados em .claude\/settings.local.json: SessionStart · PreCompact/);
   assert.match(saida, /hooks gravados em .github\/copilot\/settings.local.json: sessionStart · preCompact/);
   assert.match(saida, /Copilot só carrega o hook do repositório depois que você confia na pasta/);
-  assert.equal(JSON.parse(readFileSync(claude, "utf8")).hooks.SessionStart.length, 1);
+  assert.equal(JSON.parse(readFileSync(claude, "utf8")).hooks.SessionStart.length, 2);
   assert.equal(JSON.parse(readFileSync(copilot, "utf8")).hooks.sessionStart.length, 1);
 
   run(["install", ...flags]);
-  assert.equal(JSON.parse(readFileSync(claude, "utf8")).hooks.SessionStart.length, 1, "reinstalar não duplica");
+  assert.equal(JSON.parse(readFileSync(claude, "utf8")).hooks.SessionStart.length, 2, "reinstalar não duplica");
 
   const removido = run(["uninstall", "-y", repo]);
   assert.match(removido, /hooks removidos de .claude\/settings.local.json: SessionStart · PreCompact/);
@@ -1092,6 +1092,120 @@ test("CLI: --no-hooks não grava hook nenhum e o plano não promete o que não v
   assert.doesNotMatch(saida, /hooks gravados em/);
   assert.doesNotMatch(saida, /hooks {4}→/);
   assert.ok(!existsSync(path.join(repo, ".claude", "settings.local.json")));
+});
+
+const idleCompactionRun = (repo, home) => (args) => execFileSync("node",
+  [fileURLToPath(new URL("../../bin/mgr.js", import.meta.url)), ...args, repo], {
+    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], cwd: repo,
+    env: { ...process.env, HOME: home, LC_ALL: "en_US.UTF-8" },
+  });
+const idleCompactionInstall = ["install", "--engine", "claude-code", "--arch", "hexagonal", "--project-id", "ic", "-y"];
+const idleCompactionFiles = (repo) => ({
+  settings: path.join(repo, ".claude", "settings.local.json"),
+  local: path.join(repo, ".mgr-core", "config.local.json"),
+  team: path.join(repo, ".mgr-core", "config.json"),
+});
+
+test("should write idleCompaction false and record the ownership on install", () => {
+  const repo = diretorioTemporario();
+  const run = idleCompactionRun(repo, diretorioTemporario());
+  const { settings, local } = idleCompactionFiles(repo);
+  const saida = run(idleCompactionInstall);
+  assert.equal(JSON.parse(readFileSync(settings, "utf8")).idleCompaction, false);
+  assert.equal(JSON.parse(readFileSync(local, "utf8")).idleCompactionWritten, true);
+  assert.match(saida, /idleCompaction: false written to \.claude\/settings\.local\.json/);
+});
+
+test("should keep a user idleCompaction value and record no ownership on install", () => {
+  const repo = diretorioTemporario();
+  const run = idleCompactionRun(repo, diretorioTemporario());
+  const { settings, local } = idleCompactionFiles(repo);
+  mkdirSync(path.dirname(settings), { recursive: true });
+  writeFileSync(settings, JSON.stringify({ idleCompaction: true }), "utf8");
+  const saida = run(idleCompactionInstall);
+  assert.equal(JSON.parse(readFileSync(settings, "utf8")).idleCompaction, true);
+  assert.ok(!existsSync(local) || JSON.parse(readFileSync(local, "utf8")).idleCompactionWritten === undefined);
+  assert.match(saida, /idleCompaction already set in \.claude\/settings\.local\.json: your value was kept/);
+});
+
+test("should remove the owned key and the ownership on update with the keep policy", () => {
+  const repo = diretorioTemporario();
+  const run = idleCompactionRun(repo, diretorioTemporario());
+  const { settings, local, team } = idleCompactionFiles(repo);
+  run(idleCompactionInstall);
+  const config = existsSync(team) ? JSON.parse(readFileSync(team, "utf8")) : {};
+  writeFileSync(team, JSON.stringify({ ...config, session: { idleCompaction: "keep" } }), "utf8");
+  run(["update", "-y"]);
+  assert.ok(!existsSync(settings) || JSON.parse(readFileSync(settings, "utf8")).idleCompaction === undefined);
+  assert.equal(JSON.parse(readFileSync(local, "utf8")).idleCompactionWritten, undefined);
+});
+
+test("should not write idleCompaction on update when the install was made without hooks", () => {
+  const repo = diretorioTemporario();
+  const run = idleCompactionRun(repo, diretorioTemporario());
+  const { settings, local } = idleCompactionFiles(repo);
+  run([...idleCompactionInstall, "--no-hooks"]);
+  run(["update", "-y"]);
+  assert.equal(existsSync(settings), false);
+  assert.ok(!existsSync(local) || JSON.parse(readFileSync(local, "utf8")).idleCompactionWritten === undefined);
+});
+
+test("should remove the owned key on update with the keep policy even when the MGR hooks are gone", () => {
+  const repo = diretorioTemporario();
+  const run = idleCompactionRun(repo, diretorioTemporario());
+  const { settings, team } = idleCompactionFiles(repo);
+  run(idleCompactionInstall);
+  writeFileSync(settings, JSON.stringify({ idleCompaction: false }), "utf8");
+  const config = existsSync(team) ? JSON.parse(readFileSync(team, "utf8")) : {};
+  writeFileSync(team, JSON.stringify({ ...config, session: { idleCompaction: "keep" } }), "utf8");
+  run(["update", "-y"]);
+  assert.ok(!existsSync(settings) || JSON.parse(readFileSync(settings, "utf8")).idleCompaction === undefined);
+});
+
+test("should remove the owned key on uninstall", () => {
+  const repo = diretorioTemporario();
+  const run = idleCompactionRun(repo, diretorioTemporario());
+  const { settings } = idleCompactionFiles(repo);
+  run(idleCompactionInstall);
+  const saida = run(["uninstall", "-y"]);
+  assert.ok(!existsSync(settings) || JSON.parse(readFileSync(settings, "utf8")).idleCompaction === undefined);
+  assert.match(saida, /idleCompaction removed from \.claude\/settings\.local\.json/);
+});
+
+test("should leave a user-set idleCompaction key on uninstall", () => {
+  const repo = diretorioTemporario();
+  const run = idleCompactionRun(repo, diretorioTemporario());
+  const { settings } = idleCompactionFiles(repo);
+  mkdirSync(path.dirname(settings), { recursive: true });
+  writeFileSync(settings, JSON.stringify({ idleCompaction: false }), "utf8");
+  run(idleCompactionInstall);
+  const saida = run(["uninstall", "-y"]);
+  assert.equal(JSON.parse(readFileSync(settings, "utf8")).idleCompaction, false);
+  assert.match(saida, /idleCompaction left in \.claude\/settings\.local\.json: the MGR did not write it or the value changed/);
+});
+
+test("should write the absent key and the ownership on update", () => {
+  const repo = diretorioTemporario();
+  const run = idleCompactionRun(repo, diretorioTemporario());
+  const { settings, local } = idleCompactionFiles(repo);
+  run(idleCompactionInstall);
+  const current = JSON.parse(readFileSync(settings, "utf8"));
+  delete current.idleCompaction;
+  writeFileSync(settings, JSON.stringify(current), "utf8");
+  writeFileSync(local, JSON.stringify({ projectId: "ic" }), "utf8");
+  const saida = run(["update", "-y"]);
+  assert.equal(JSON.parse(readFileSync(settings, "utf8")).idleCompaction, false);
+  assert.equal(JSON.parse(readFileSync(local, "utf8")).idleCompactionWritten, true);
+  assert.match(saida, /idleCompaction: false written to \.claude\/settings\.local\.json/);
+});
+
+test("should print no kept line on update right after install", () => {
+  const repo = diretorioTemporario();
+  const run = idleCompactionRun(repo, diretorioTemporario());
+  run(idleCompactionInstall);
+  const saida = run(["update", "-y"]);
+  assert.doesNotMatch(saida, /your value was kept/);
+  assert.doesNotMatch(saida, /idleCompaction/);
 });
 
 test("CLI: modo manual não sugere e detectionMode inválido falha antes de escrever", () => {
@@ -1251,7 +1365,8 @@ test("o hook gravado sai exatamente da forma que o descritor declara", () => {
     writeHook(id, repo, { command: "CMD" });
     const gravado = JSON.parse(readFileSync(path.join(repo, ...motor.hookFile), "utf8"));
     const entradas = gravado.hooks[motor.hookEvents.sessionStart];
-    assert.equal(entradas.length, 1);
+    const slotsOfTheEvent = Object.values(motor.hookEvents).filter((event) => event === motor.hookEvents.sessionStart);
+    assert.equal(entradas.length, slotsOfTheEvent.length);
     assert.deepEqual(entradas[0],
       motor.hookEntry(hookCommand("CMD", id), motor.hookMatchers.sessionStart, motor.hookTimeouts.sessionStart),
       `${id}: a entrada tem de ser a do descritor, sem o módulo remontar nada`);
@@ -2261,7 +2376,7 @@ test("mgr agents: com as duas chaves, avisa o conflito", () => {
 test("mgr agents: intenção desconhecida sai com código diferente de zero", () => {
   const { status, stderr } = rodarAgents(repoComConfig({}), ["revisao"]);
   assert.equal(status, 1);
-  assert.match(stderr, /desconhecida \(esperado drafting \| execution \| review\)/);
+  assert.match(stderr, new RegExp(`desconhecida \\(esperado ${catalog.INTENTS.join(" \\| ")}\\)`));
 });
 
 test("mgr agents --json tem envelope estável e nenhum caminho absoluto", () => {
@@ -2575,7 +2690,7 @@ test("`effort: inherit` faz o arquivo do agente sair sem a linha, e o agente seg
 
 test("o aviso do modelo herdado aparece, e SOME quando todas as intenções declaram", () => {
   const semNada = rodarAgents(diretorioTemporario(), []);
-  assert.match(semNada.stdout, /Rodando no modelo da sessão: drafting, execution, review/);
+  assert.match(semNada.stdout, new RegExp(`Rodando no modelo da sessão: ${catalog.INTENTS.join(", ")}`));
   assert.match(semNada.stdout, /a lista de modelos é da sua conta/,
     "a razão é dita, não só o fato — é ela que explica por que não há default");
 
@@ -2588,7 +2703,8 @@ test("o aviso do modelo herdado aparece, e SOME quando todas as intenções decl
 
 test("o aviso nomeia SÓ as intenções que estão herdando", () => {
   const { stdout } = rodarAgents(repoComConfig({ agents: { execution: { model: { "claude-code": "haiku" } } } }), []);
-  assert.match(stdout, /Rodando no modelo da sessão: drafting, review/);
+  const inheriting = catalog.INTENTS.filter((intent) => intent !== "execution");
+  assert.match(stdout, new RegExp(`Rodando no modelo da sessão: ${inheriting.join(", ")}`));
   assert.ok(!/Rodando no modelo da sessão: [^.]*execution/.test(stdout), "a que declarou não é nomeada");
 });
 
@@ -2726,7 +2842,8 @@ test("o predicado de quem está herdando tem um lugar só", () => {
   assert.deepEqual(inheritingModel(catalog.INTENTS, ["claude-code"], policies), catalog.INTENTS);
 
   policies.execution = { ...policies.execution, model: { "claude-code": "haiku" } };
-  assert.deepEqual(inheritingModel(catalog.INTENTS, ["claude-code"], policies), ["drafting", "review"]);
+  assert.deepEqual(inheritingModel(catalog.INTENTS, ["claude-code"], policies),
+    catalog.INTENTS.filter((intent) => intent !== "execution"));
 });
 
 test("mgr tokens: caminho que não existe é ERRO, não medição zero", () => {

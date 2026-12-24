@@ -5,16 +5,20 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
+import { getMessages } from "../../src/core/messages.js";
 import { SESSAO_FALSA, criarCodexFalso } from "../helpers/codex-falso.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const ENTRY = path.join(ROOT, "bin", "mgr-runtime.js");
 
-const runIn = (cwd, ...args) => spawnSync(process.execPath, [ENTRY, ...args], {
+const runWithInput = (cwd, input, ...args) => spawnSync(process.execPath, [ENTRY, ...args], {
   cwd,
+  input,
   encoding: "utf8",
   env: { ...process.env, LC_ALL: "C" },
 });
+
+const runIn = (cwd, ...args) => runWithInput(cwd, undefined, ...args);
 
 const run = (...args) => runIn(ROOT, ...args);
 
@@ -195,6 +199,46 @@ test("should record an external review through the project runtime with the fake
   });
   assert.equal(arquivar.status, 0, arquivar.stderr);
   assert.equal(existsSync(path.join(dir, "specs", "archive", "2026-01-15-demo", "external-review.json")), true);
+}));
+
+test("should emit a systemMessage notice on resume when the prompt cache likely expired", comProjeto((dir) => {
+  const notice = runWithInput(dir, `{"prompt_cache_likely_expired":true,"context_tokens":250000,"seconds_since_last_response":7200}`, "resume-notice", "--hook", "claude-code");
+  assert.equal(notice.status, 0, notice.stderr);
+  assert.equal(typeof JSON.parse(notice.stdout).systemMessage, "string");
+  assert.notEqual(JSON.parse(notice.stdout).systemMessage, "");
+}));
+
+test("should print nothing on resume when the prompt cache is still warm", comProjeto((dir) => {
+  const silent = runWithInput(dir, `{"prompt_cache_likely_expired":false,"context_tokens":250000}`, "resume-notice", "--hook", "claude-code");
+  assert.equal(silent.status, 0, silent.stderr);
+  assert.equal(silent.stdout, "");
+}));
+
+test("should emit an invalid systemMessage on resume when stdin is not JSON", comProjeto((dir) => {
+  const invalid = runWithInput(dir, "not json", "resume-notice", "--hook", "claude-code");
+  assert.equal(invalid.status, 0, invalid.stderr);
+  assert.equal(JSON.parse(invalid.stdout).systemMessage, getMessages("en").resumeNoticeInvalid);
+}));
+
+test("should emit an invalid systemMessage on resume when stdin is empty", comProjeto((dir) => {
+  const empty = runWithInput(dir, "", "resume-notice", "--hook", "claude-code");
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.equal(JSON.parse(empty.stdout).systemMessage, getMessages("en").resumeNoticeInvalid);
+}));
+
+test("should print nothing on resume without --hook and with an unknown hook", comProjeto((dir) => {
+  const payload = `{"prompt_cache_likely_expired":true,"context_tokens":250000,"seconds_since_last_response":7200}`;
+  for (const args of [["resume-notice"], ["resume-notice", "--hook", "unknown"]]) {
+    const silent = runWithInput(dir, payload, ...args);
+    assert.equal(silent.status, 0, silent.stderr);
+    assert.equal(silent.stdout, "");
+  }
+}));
+
+test("should print nothing on resume for an engine that declares no resume entry", comProjeto((dir) => {
+  const silent = runWithInput(dir, `{"prompt_cache_likely_expired":true,"context_tokens":250000,"seconds_since_last_response":7200}`, "resume-notice", "--hook", "copilot");
+  assert.equal(silent.status, 0, silent.stderr);
+  assert.equal(silent.stdout, "");
 }));
 
 test("should report external review off as JSON through the project runtime", comProjeto((dir) => {

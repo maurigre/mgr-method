@@ -1,8 +1,16 @@
-import { INHERIT } from "./catalog.js";
+import { INHERIT, INTENTS } from "./catalog.js";
 import { EFFORT_LEVELS } from "../plugin.js";
 
 // Niveis que uma flag de esforco aceita: os do pacote mais o "herda". Fonte unica da CLI e das perguntas.
 export const effortFlagLevels = Object.freeze([...EFFORT_LEVELS, INHERIT]);
+
+// The per-intent install flags come from the catalog, so a new intent gets its `--model-<intent>` and
+// `--effort-<intent>` without a copy to keep in step (plan H-56). `task-review` → key `modelTaskReview`.
+const pascalCase = (intent) => intent.split("-").map((part) => part[0].toUpperCase() + part.slice(1)).join("");
+const intentFlags = (prefix) => INTENTS.map((intent) => ({ intent, key: `${prefix}${pascalCase(intent)}`, token: `--${prefix}-${intent}` }));
+const MODEL_FLAGS = Object.freeze(intentFlags("model"));
+const EFFORT_FLAGS = Object.freeze(intentFlags("effort"));
+const asFlag = ({ token, key }) => ({ tokens: [token], key, value: true });
 
 // As flags que a CLI conhece: grafias, a chave em `flags` e se a flag leva valor. Fonte única do parser e
 // da tabela de flags por comando (ADR-0040). `--engine` acumula: `split(",")`, e `both` vira todos os motores.
@@ -32,12 +40,8 @@ export const FLAGS = Object.freeze([
   { tokens: ["--out"], key: "out", value: true },
   { tokens: ["--model"], key: "model", value: true },
   { tokens: ["--effort"], key: "effort", value: true },
-  { tokens: ["--effort-drafting"], key: "effortDrafting", value: true },
-  { tokens: ["--effort-execution"], key: "effortExecution", value: true },
-  { tokens: ["--effort-review"], key: "effortReview", value: true },
-  { tokens: ["--model-drafting"], key: "modelDrafting", value: true },
-  { tokens: ["--model-execution"], key: "modelExecution", value: true },
-  { tokens: ["--model-review"], key: "modelReview", value: true },
+  ...EFFORT_FLAGS.map(asFlag),
+  ...MODEL_FLAGS.map(asFlag),
   { tokens: ["--origin"], key: "origin", value: true },
   { tokens: ["--role"], key: "role", value: true },
   { tokens: ["--round"], key: "round", value: true },
@@ -88,7 +92,8 @@ export const GLOBAL_FLAGS = Object.freeze(["userLanguage"]);
 
 const INSTALL_READS = [
   "engines", "scope", "skillsDir", "language", "arch", "projectId", "allSkills", "noHooks", "origin",
-  "modelDrafting", "modelExecution", "modelReview", "effortDrafting", "effortExecution", "effortReview",
+  ...MODEL_FLAGS.map(({ key }) => key),
+  ...EFFORT_FLAGS.map(({ key }) => key),
   "dryRun", "yes",
 ];
 
@@ -159,6 +164,7 @@ export const PACKAGE_COMMANDS = Object.freeze({
 
 export const RUNTIME_COMMANDS = Object.freeze({
   detect: entry(["hook"], { hookMode: true, requiresHook: true }),
+  "resume-notice": entry(["hook"], { hookMode: true }),
   ...SHARED_COMMANDS,
   instructions: entry(["json"]),
   "instructions write": entry(["engines"]),
@@ -226,11 +232,7 @@ export function checkFlags({ commands, fallback = null, command, positional, see
 }
 
 // Intenção de cada flag de modelo do install (DT-8). Intenção sem flag não entra em `models`.
-const MODEL_FLAG_INTENTS = [
-  ["modelDrafting", "drafting"],
-  ["modelExecution", "execution"],
-  ["modelReview", "review"],
-];
+const MODEL_FLAG_INTENTS = MODEL_FLAGS.map(({ key, intent }) => [key, intent]);
 
 // Função pura: `supportsModel(engine) → boolean` é injetado, sem import de descritor (o arquivo
 // está no fecho do runtime). Valor solto (sem `=`) vale só com um único motor escolhido que
@@ -267,11 +269,7 @@ export function resolveModelFlags(flags, { engines, supportsModel }) {
 }
 
 // Intenção de cada flag de esforço do install (DT-2), na mesma ordem das flags de modelo.
-const EFFORT_FLAG_INTENTS = [
-  ["effortDrafting", "drafting"],
-  ["effortExecution", "execution"],
-  ["effortReview", "review"],
-];
+const EFFORT_FLAG_INTENTS = EFFORT_FLAGS.map(({ key, intent }) => [key, intent]);
 
 // Função pura, sem motor: roda antes das perguntas. A presença é a da chave (`Object.hasOwn`), e não o
 // valor: a flag sem valor no fim da linha cria a chave com `undefined` e tem de ser recusada, não ignorada.

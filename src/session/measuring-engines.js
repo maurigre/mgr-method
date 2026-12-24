@@ -26,14 +26,14 @@ export function manifestEngines(repo) {
  * with the `code` of the error, and a manifest the reader rejects becomes `unavailable` with `manifest-invalid`
  * (H-25), so the command never throws for either after the plan is written.
  *
- * @param {{repo: string, home: string, env: ?Object, fs: ?Object}} options `fs` defaults to `node:fs`, as in
- *     `currentContext`
+ * @param {{repo: string, home: string, env: ?Object, fs: ?Object, configCeiling: ?number}} options `fs` defaults
+ *     to `node:fs`, as in `currentContext`; `configCeiling` is the validated `context.ceilingTokens` or null
  * @return {{state: string, tokens?: number, ceiling?: number, file?: string, files?: Array<string>,
  *     reason?: string, code?: string}} the result of `currentContext`, `unavailable` with `engine-without-usage`
  *     when no engine measures, `unavailable` with `manifest-invalid` when the manifest is rejected, or `failed`
  *     with the `code` of the disk error
  */
-export function sessionContext({ repo, home, env, fs }) {
+export function sessionContext({ repo, home, env, fs, configCeiling = null }) {
   let measuring;
   try {
     ({ measuring } = manifestEngines(repo));
@@ -43,7 +43,7 @@ export function sessionContext({ repo, home, env, fs }) {
   }
   if (measuring.length === 0) return { state: "unavailable", reason: "engine-without-usage" };
   try {
-    return currentContext({ root: repo, home, env, engine: engineDescriptors.get(measuring[0]), fs });
+    return currentContext({ root: repo, home, env, engine: engineDescriptors.get(measuring[0]), fs, configCeiling });
   } catch (error) {
     if (!isDiskError(error)) throw error;
     return { state: "failed", code: error.code };

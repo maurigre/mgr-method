@@ -13,16 +13,15 @@
 
 import { Buffer } from "node:buffer";
 import * as nodeFs from "node:fs";
+import { ceilingFor } from "./context-ceiling.js";
 
 const CATEGORIES = ["cacheRead", "cacheCreate", "output"];
 
-/**
- * Context ceiling in tokens, the provisional value approved at CHECKPOINT 2 (spec DT-2).
- * Derivation from `baseline-raw.txt`: 450,126 is the highest daily context maximum (2026-12-02) before
- * the day whose average per turn was 1.91 times the previous day's (2026-12-03), rounded down. It is
- * the upper limit of an observed regime, not an optimum. Revised by the procedure of DT-2 after UC-6.
- */
-export const CONTEXT_CEILING_TOKENS = 450000;
+const SETTINGS_FILES = [
+  (root) => `${root}/.claude/settings.local.json`,
+  (root) => `${root}/.claude/settings.json`,
+  (root, home) => `${home}/.claude/settings.json`,
+];
 
 /**
  * Window in milliseconds used to tell the current session apart. Design choice, not a measurement:
@@ -224,6 +223,40 @@ const listTranscripts = (fs, dir, names) =>
     .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
 
 /**
+ * Reads the Claude Code settings files in precedence order. An absent file is skipped; a file that cannot be
+ * read, is not valid JSON or is not an object counts as `{}` and is listed in `ignored`, so the ignore is
+ * declared: only the ceiling depends on these files, and an unreadable one must not stop the measurement.
+ */
+const readSettings = (fs, root, home) => {
+  const settings = [];
+  const ignored = [];
+  for (const locate of SETTINGS_FILES) {
+    const file = locate(root, home);
+    let text;
+    try {
+      text = fs.readFileSync(file, "utf8");
+    } catch (error) {
+      settings.push({});
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") ignored.push(file);
+      continue;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+    if (isObject(parsed) && !Array.isArray(parsed)) {
+      settings.push(parsed);
+    } else {
+      settings.push({});
+      ignored.push(file);
+    }
+  }
+  return { settings, ignored };
+};
+
+/**
  * Current context of the main conversation of a project, read from its transcript (spec DT-3).
  *
  * The transcript is the newest `*.jsonl` directly under the project directory. When another one was
@@ -231,12 +264,17 @@ const listTranscripts = (fs, dir, names) =>
  * unless the newest one is already older than the window: then `stale-transcript` takes precedence.
  * The context is `contextOf` of the latest assistant record, read from the end of the file.
  *
- * @param {{root: string, home: string, env: ?Object, engine: ?Object, fs: ?Object}} options
- *     `engine` is the engine descriptor; `fs` defaults to `node:fs`
- * @return {{state: string, tokens?: number, ceiling?: number, file?: string, files?: Array<string>,
- *     reason?: string}} exactly one of `measured`, `ambiguous` or `unavailable`
+ * The ceiling comes from `ceilingFor` (spec DT-17): the model is `message.model` of that same record, the
+ * settings are read from the project and user files, and `configCeiling` is injected by the caller (the
+ * validated `context.ceilingTokens`, or null), which keeps this module out of `src/plugins`.
+ *
+ * @param {{root: string, home: string, env: ?Object, engine: ?Object, fs: ?Object,
+ *     configCeiling: ?number}} options `engine` is the engine descriptor; `fs` defaults to `node:fs`
+ * @return {{state: string, tokens?: number, ceiling?: ?number, ceilingOrigin?: string, settingsIgnored?:
+ *     Array<string>, file?: string, files?: Array<string>, reason?: string}} exactly one of `measured`,
+ *     `ambiguous` or `unavailable`
  */
-export function currentContext({ root, home, env, engine, fs = nodeFs }) {
+export function currentContext({ root, home, env, engine, fs = nodeFs, configCeiling = null }) {
   if (!engine?.transcripts) return unavailable("engine-without-usage");
   const dir = transcriptsProjectDir(engine.transcripts, { root, home, env });
 
@@ -262,10 +300,15 @@ export function currentContext({ root, home, env, engine, fs = nodeFs }) {
   const turn = last.entry;
   if (typeof turn.cwd === "string" && !isInside(root, turn.cwd)) return unavailable("cwd-mismatch");
 
-  return {
+  const { settings, ignored } = readSettings(fs, root, home);
+  const model = isObject(turn.message) ? turn.message.model : undefined;
+  const { tokens: ceiling, origin } = ceilingFor({ engine, model, env, settings, configCeiling });
+  const measured = {
     state: "measured",
     tokens: contextOf(toRecord(turn)),
-    ceiling: CONTEXT_CEILING_TOKENS,
+    ceiling,
+    ceilingOrigin: origin,
     file: newest.file,
   };
+  return ignored.length > 0 ? { ...measured, settingsIgnored: ignored } : measured;
 }

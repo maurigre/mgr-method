@@ -61,6 +61,9 @@ export function describe(caminhosPresentes) {
 
 const HANDOFF_FILE = ".handoff.md";
 
+/** The hand-off path of a spec, relative to the project root, with `/`. */
+export const handoffPath = (slug) => `${SPECS_DIR}/${slug}/${HANDOFF_FILE}`;
+
 // O handoff é FATO DO ARQUIVO: existe ou não, e onde está. Nada mais.
 //
 // Medido em 2026-09-11: os 4 `.handoff.md` em disco pertencem a features que têm `06-completion.md`
@@ -69,7 +72,7 @@ const HANDOFF_FILE = ".handoff.md";
 // Também NÃO se infere obsolescência cruzando com o `completion`: um handoff pode ser legítimo numa
 // feature cujo `06` foi escrito cedo, e inferir seria julgamento disfarçado de dado (ADR-0015).
 function handoffDe(repo, slug) {
-  const caminho = path.join(repo, SPECS_DIR, slug, HANDOFF_FILE);
+  const caminho = path.join(repo, handoffPath(slug));
   return existsSync(caminho)
     ? { exists: true, path: path.relative(repo, caminho) }
     : { exists: false, path: null };

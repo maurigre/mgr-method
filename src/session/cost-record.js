@@ -28,7 +28,18 @@ const SUBAGENT_FILE = /^agent-.+\.jsonl$/;
 const COST_SECTION_TITLE = "## Custo de comissão";
 
 /** Role of the commission to the intent of the agent that runs it (`catalog.AGENTS`). */
-export const COST_ROLE_INTENT = Object.freeze({ task: "execution", review: "review" });
+export const COST_ROLE_INTENT = Object.freeze({ task: "execution", review: "review", "task-review": "task-review" });
+// Roles the pack mode binds (DT-21, plan H-56): in the gate and in the task a whole-file read is allowed.
+export const PACK_MODE_ROLES = Object.freeze(["task-review"]);
+
+const FULL_READ_FILES = Object.freeze([
+  "02-prd.md",
+  "03-spec.md",
+  "04-plan.md",
+  "05-execution.md",
+  "09-review-rules.md",
+  "execution-laws.md",
+]);
 
 const isMissingDir = (error) => error.code === "ENOENT" || error.code === "ENOTDIR";
 
@@ -210,16 +221,44 @@ export function appendCostRow(logText, row, headerLine) {
 const unavailable = (reason) => ({ state: "unavailable", reason });
 const refusal = (reason) => ({ outcome: "refused", reasons: [reason] });
 
-// Agent, model and effort of the role: the model and the effort are the policy declared for the engine, `—` when
-// inherited or when there is no engine to ask (DT-11 item 3).
-function agentCells(repo, role, engines) {
+// Agent, model and effort of the role (DT-11 item 3, plan H-50): the model is the one the transcript recorded, as
+// the engine's documented alias, and the policy only when the transcript recorded none; the effort is always the
+// policy, because the transcript does not record it. `—` when inherited or when there is no engine to ask.
+function agentCells(repo, role, engines, models) {
   const intent = COST_ROLE_INTENT[role];
   const agent = AGENTS[intent].agent;
-  if (engines.known.length === 0) return { agent, model: NOT_RETURNED, effort: NOT_RETURNED };
+  if (engines.known.length === 0) return { agent, model: NOT_RETURNED, effort: NOT_RETURNED, modelSource: "policy" };
+  const engine = engines.measuring[0] ?? engines.known[0];
   const { policies } = readAgents(coreDir("project", repo));
-  const { model, effort } = gateSummary(engines.measuring[0] ?? engines.known[0], policies[intent]);
-  return { agent, model: model ?? NOT_RETURNED, effort: effort ?? NOT_RETURNED };
+  const { model, effort } = gateSummary(engine, policies[intent]);
+  const aliases = aliasesOf(engine, models);
+  return {
+    agent,
+    model: aliases.length > 0 ? aliases.join("+") : model ?? NOT_RETURNED,
+    effort: effort ?? NOT_RETURNED,
+    modelSource: aliases.length > 0 ? "transcript" : "policy",
+  };
 }
+
+const aliasOf = (documented, id) => documented.find((alias) => id.includes(alias)) ?? id;
+
+const aliasesOf = (engine, models) => {
+  const documented = engineDescriptors.get(engine).documentedModels ?? [];
+  return [...new Set(models.map((id) => aliasOf(documented, id)))].sort();
+};
+
+// A record the engine writes itself, with no model call behind it (seen in subagent transcripts with zero input
+// tokens); it is not a model that ran, so it never reaches the model cell.
+const SYNTHETIC_MODEL = "<synthetic>";
+
+const modelsOf = (text) => {
+  const ids = new Set();
+  for (const entry of transcriptEntries(text.split("\n"))) {
+    const id = entry?.type === "assistant" ? entry.message?.model : undefined;
+    if (typeof id === "string" && id !== "" && id !== SYNTHETIC_MODEL) ids.add(id);
+  }
+  return [...ids];
+};
 
 // A read error of the filesystem (it carries the `syscall` that failed) is a state, not an exception (H-18, item
 // 14); any other error, an internal `ERR_*` of Node included, is a defect and goes up.
@@ -232,17 +271,48 @@ function locateCommission(options) {
   }
 }
 
-// A result with `measurement`, or with `refusal` when the commission cannot be told apart (DT-11 item 1).
+const readTargets = (entry) => {
+  if (entry?.type !== "assistant" || !Array.isArray(entry.message?.content)) return [];
+  return entry.message.content.flatMap((item) => {
+    if (item?.type !== "tool_use" || item.name !== "Read") return [];
+    const input = item.input ?? {};
+    if (Object.hasOwn(input, "offset") || Object.hasOwn(input, "limit")) return [];
+    const { file_path: filePath } = input;
+    const name = FULL_READ_FILES.find((candidate) => typeof filePath === "string" && filePath.endsWith(`/${candidate}`));
+    return name ? [name] : [];
+  });
+};
+
+/**
+ * Whole-file reads of the governed artifacts in a transcript (spec DT-21 item 2): a `Read` tool use
+ * with neither `offset` nor `limit` whose `file_path` ends with `/<basename>` for one of the six governed files.
+ * Lines that are not JSON are skipped. The list is ordered by basename, and a file with no read is not listed.
+ *
+ * @param {string} transcriptText the text of one subagent transcript (JSONL)
+ * @return {Array<{file: string, count: number}>} the basename of each governed file read in full, with the count
+ */
+export function fullReadsOf(transcriptText) {
+  const counts = new Map();
+  for (const entry of transcriptEntries(transcriptText.split("\n"))) {
+    for (const name of readTargets(entry)) counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return [...counts.keys()].sort().map((file) => ({ file, count: counts.get(file) }));
+}
+
+// A result with `measurement`, `fullReads` (the whole-file reads of the transcript) and `models` (the models it
+// recorded), both `[]` when there is no transcript text, or with `refusal` when the commission cannot be told apart (DT-11 item 1).
 function measureCommission({ repo, home, env, marker, engines, fs }) {
-  if (engines.measuring.length === 0) return { measurement: unavailable("engine-without-usage") };
+  if (engines.measuring.length === 0) return { measurement: unavailable("engine-without-usage"), fullReads: [], models: [] };
   const transcripts = engineDescriptors.get(engines.measuring[0]).transcripts;
   const found = locateCommission({ projectDir: transcriptsProjectDir(transcripts, { root: repo, home, env }), marker, fs });
-  if (found.state === "unreadable") return { measurement: unavailable("transcript-unreadable") };
+  if (found.state === "unreadable") return { measurement: unavailable("transcript-unreadable"), fullReads: [], models: [] };
   if (found.state === "not-found") return { refusal: { code: "commission-not-found" } };
   if (found.state === "ambiguous") return { refusal: { code: "commission-ambiguous", files: found.files } };
+  const fullReads = fullReadsOf(found.text);
+  const models = modelsOf(found.text);
   const records = usageRecords(found.text);
-  if (records.length === 0) return { measurement: unavailable("no-usage-record") };
-  return { measurement: { state: "measured", ...sumByCategory(records), file: found.file } };
+  if (records.length === 0) return { measurement: unavailable("no-usage-record"), fullReads, models };
+  return { measurement: { state: "measured", ...sumByCategory(records), file: found.file }, fullReads, models };
 }
 
 /**
@@ -257,11 +327,16 @@ function measureCommission({ repo, home, env, marker, engines, fs }) {
  *     is absent; `lines` is a count or `—`
  * @param {{home: string, env: ?Object, fs: ?Object}} injected `home` and `env` locate the transcripts; `fs`
  *     defaults to `node:fs`
- * @return {{outcome: string, marker: string, reasons?: Array<Object>, measurement?: Object, row?: string,
- *     engineNames?: Array<string>, file?: string}} `refused` with the marker and the reasons (the codes of
- *     `readPlan`, plus `unknown-task`, `determined-missing`, `determined-mismatch`, `commission-not-found`,
- *     `commission-ambiguous`), or `measured` with the marker, the measurement, the row, the names of the
- *     manifest engines and the execution log file the row would go to
+ * @return {{outcome: string, marker: string, reasons?: Array<Object>, measurement?: Object, fullReads?: Array<Object>,
+ *     forbiddenReads?: Array<Object>, modelSource?: string, row?: string, engineNames?: Array<string>, file?: string}} `refused` with the marker and the reasons (the codes
+ *     of `readPlan`, plus `unknown-task`, `determined-missing`, `determined-mismatch`, `commission-not-found`,
+ *     `commission-ambiguous`), or `measured` with the marker, the measurement, `fullReads` (the whole-file reads of
+ *     the governed artifacts found in the transcript, as `fullReadsOf`; `[]` when there is no transcript text),
+ *     `forbiddenReads` (those same reads when the role is bound by the pack mode, `PACK_MODE_ROLES`; `[]` otherwise),
+ *     `modelSource` (`transcript` when the model cell is the `message.model` of the transcript mapped to the
+ *     documented alias of the engine, several distinct ones sorted and joined with `+`; `policy` when the transcript
+ *     recorded none; the effort always comes from the policy, the transcript does not record it),
+ *     the row, the names of the manifest engines and the execution log file the row would go to
  */
 export function planCost(repo, { slug, taskId, role, round, determined, lines }, { home, env, fs = nodeFs }) {
   const marker = commissionMarker(slug, taskId, role, round);
@@ -276,9 +351,11 @@ export function planCost(repo, { slug, taskId, role, round, determined, lines },
   const engines = manifestEngines(repo);
   const measured = measureCommission({ repo, home, env, marker, engines, fs });
   if (measured.refusal) return refused([measured.refusal]);
-  const { measurement } = measured;
-  const row = formatCostRow({ task: taskId, ...agentCells(repo, role, engines), measurement, determined: resolved.value, lines });
-  return { outcome: "measured", marker, measurement, row, engineNames: engines.names, file: path.posix.join(SPECS_DIR, slug, EXECUTION_FILE) };
+  const { measurement, fullReads, models } = measured;
+  const { modelSource, ...cells } = agentCells(repo, role, engines, models);
+  const row = formatCostRow({ task: taskId, ...cells, measurement, determined: resolved.value, lines });
+  const forbiddenReads = PACK_MODE_ROLES.includes(role) ? fullReads : [];
+  return { outcome: "measured", marker, measurement, fullReads, forbiddenReads, modelSource, row, engineNames: engines.names, file: path.posix.join(SPECS_DIR, slug, EXECUTION_FILE) };
 }
 
 // The neutral cause of `replaceFile` to the refusal of this module.

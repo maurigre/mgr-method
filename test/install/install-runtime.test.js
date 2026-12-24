@@ -160,6 +160,42 @@ test("should leave one core runtime and no per-engine copy after a project insta
   }
 });
 
+const AGENTS_REL = [".claude", "agents"];
+const stripFrontmatter = (text) => text.replace(/^---\r?\n[\s\S]*?\r?\n---/, "");
+
+test("should write four agent files including mgr-task-review", () => {
+  const repo = installBoth();
+  try {
+    const files = readdirSync(path.join(repo, ...AGENTS_REL)).sort();
+    assert.deepEqual(files, ["mgr-draft.md", "mgr-review.md", "mgr-task-review.md", "mgr-task.md"]);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("should give mgr-task-review the same body as mgr-review", () => {
+  const repo = installBoth();
+  try {
+    const dir = path.join(repo, ...AGENTS_REL);
+    const review = readFileSync(path.join(dir, "mgr-review.md"), "utf8");
+    const taskReview = readFileSync(path.join(dir, "mgr-task-review.md"), "utf8");
+    assert.equal(stripFrontmatter(taskReview), stripFrontmatter(review));
+    assert.match(taskReview, /^---\r?\nname: mgr-task-review\n/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("should declare effort high in mgr-task-review by default", () => {
+  const repo = installBoth();
+  try {
+    const taskReview = readFileSync(path.join(repo, ...AGENTS_REL, "mgr-task-review.md"), "utf8");
+    assert.match(taskReview, /^effort: high$/m);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
 test("should install the runtime under the global home and reference it by absolute path when installing globally", () => {
   const home = tempDir("mgr-runtime-home-");
   const projeto = tempDir("mgr-runtime-home-cwd-");

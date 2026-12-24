@@ -702,10 +702,10 @@ export function readLawsPreamble(coreDir) {
 // `.gitignore`, DT-4). As chaves são disjuntas da camada do time: chave do time escrita aqui é
 // ignorada e avisada, e nenhum leitor de política lê este arquivo — `readAgents`, `readDetectionMode`
 // e `readLawsPreamble` continuam lendo só `config.json`. A precedência é por construção.
-export const PERSONAL_KEYS = Object.freeze(["projectId", "initials", "externalReviewConsent"]);
+export const PERSONAL_KEYS = Object.freeze(["projectId", "initials", "externalReviewConsent", "idleCompactionWritten"]);
 export const TEAM_KEYS = Object.freeze([
   "agents", "reviewGate", "origin", "registries", "detectionMode", "lawsPreamble", "architecture", "language", "userLanguage",
-  "runtimeVersioning", "externalReview",
+  "runtimeVersioning", "externalReview", "session", "context",
 ]);
 
 const localConfigPath = (coreDir) => path.join(coreDir, LOCAL_CONFIG_NAME);
@@ -779,6 +779,59 @@ export function writeInitials(coreDir, valor) {
   mkdirSync(coreDir, { recursive: true });
   writeFileSync(localConfigPath(coreDir), JSON.stringify({ ...local, initials: valor }, null, 2) + "\n", "utf8");
   return { before: estadoDasIniciais(local.initials), after: valor };
+}
+
+// Session policy (DT-16, DT-17). Absent gives the default; a value outside the list is refused, like the
+// other config keys. The whole section must be an object, so that a typo is not ignored.
+export const IDLE_COMPACTION_POLICIES = ["disable", "keep"];
+
+const sectionOf = (source, name) => {
+  const section = source[name];
+  if (section === undefined) return {};
+  if (!isPlainObject(section)) throw new UsageError("configValueNotObject", [name, JSON.stringify(section)]);
+  return section;
+};
+
+export function readSessionPolicy(config) {
+  const value = sectionOf(config, "session").idleCompaction;
+  if (value === undefined) return { idleCompaction: "disable" };
+  if (!IDLE_COMPACTION_POLICIES.includes(value)) {
+    throw new UsageError("configValueNotAllowed", ["session.idleCompaction", JSON.stringify(value), IDLE_COMPACTION_POLICIES]);
+  }
+  return { idleCompaction: value };
+}
+
+// Context ceiling the user fixed (DT-17, first case). Absent gives `{ state: "absent" }`: the ceiling comes from the
+// engine documentation; a fixed one gives `{ state: "set", tokens }`.
+export function readContextCeiling(config) {
+  const value = sectionOf(config, "context").ceilingTokens;
+  if (value === undefined) return { state: "absent" };
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new UsageError("configValueNotPositiveInteger", ["context.ceilingTokens", JSON.stringify(value)]);
+  }
+  return { state: "set", tokens: value };
+}
+
+// Ownership of the `idleCompaction` key written in the engine file (DT-16, item 2). It lives in config.local.json,
+// because the engine file is personal and a JSON key has no marker. It is a top-level personal key, like
+// `projectId`, and not a `session` section: `session` belongs to the team layer, and the layers are disjoint by
+// their top-level keys (plan H-57). Read-modify-write: the other keys survive.
+const OWNERSHIP_KEY = "idleCompactionWritten";
+
+export function readIdleCompactionOwnership(coreDir) {
+  return readLocalObject(coreDir)[OWNERSHIP_KEY] === true;
+}
+
+// `written === true` records the ownership. Any other value clears it. With no ownership to clear, the file is
+// not touched, so no empty config.local.json is created.
+export function writeIdleCompactionOwnership(coreDir, written) {
+  const local = readLocalObject(coreDir);
+  if (written === true) {
+    writeLocalObject(coreDir, { ...local, [OWNERSHIP_KEY]: true });
+    return;
+  }
+  if (!Object.hasOwn(local, OWNERSHIP_KEY)) return;
+  writeLocalObject(coreDir, Object.fromEntries(Object.entries(local).filter(([key]) => key !== OWNERSHIP_KEY)));
 }
 
 // Consentimento do revisor externo (DT-2): é da PESSOA, então vive em `config.local.json`, nunca no

@@ -1,14 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AGENTS, INTENTS } from "../../src/core/catalog.js";
 
 const RAIZ = fileURLToPath(new URL("../..", import.meta.url));
+const bodySourceOf = (intent) => AGENTS[intent].bodyFrom ?? AGENTS[intent].agent;
 const corpoDe = (intent) =>
-  readFileSync(path.join(RAIZ, "agents", `${AGENTS[intent].agent}.md`), "utf8");
+  readFileSync(path.join(RAIZ, "agents", `${bodySourceOf(intent)}.md`), "utf8");
 
 // Os agentes quebram linha em ~95 colunas, e uma frase partida no meio é a MESMA frase. Exigir
 // linha única transformaria convenção de wrap em falha de teste — o texto é o contrato, não o
@@ -28,10 +29,18 @@ const INSTRUCAO_DE_PERGUNTAR = [
 ];
 
 test("os agentes novos existem para as duas intenções que esta fatia acrescenta", () => {
-  assert.deepEqual(INTENTS, ["drafting", "execution", "review"]);
+  assert.deepEqual(INTENTS, ["drafting", "execution", "task-review", "review"]);
   assert.equal(AGENTS.drafting.agent, "mgr-draft");
   assert.equal(AGENTS.execution.agent, "mgr-task");
   for (const intent of INTENTS) assert.ok(corpoDe(intent).length > 0, intent);
+});
+
+test("should point every bodyFrom entry to an existing agent source file", () => {
+  for (const intent of INTENTS) {
+    const descriptor = AGENTS[intent];
+    if (descriptor.bodyFrom === undefined) continue;
+    assert.ok(existsSync(path.join(RAIZ, "agents", `${descriptor.bodyFrom}.md`)), intent);
+  }
 });
 
 test("nenhum agente instrui o agente a perguntar ao humano", () => {
@@ -68,7 +77,7 @@ test("todo agente do catálogo viaja no tarball publicado", () => {
   // Derivado do catálogo, nunca escrito à mão: acrescentar uma intenção sem publicar o agente
   // dela quebra aqui. É a mesma classe de defeito que deixou a 0.7.0-beta.8 sem `agents/`.
   const faltando = INTENTS
-    .map((intent) => `agents/${AGENTS[intent].agent}.md`)
+    .map((intent) => `agents/${bodySourceOf(intent)}.md`)
     .filter((arquivo) => !arquivos.includes(arquivo));
   assert.deepEqual(faltando, [], "agente que não viaja no pacote não chega ao projeto do usuário");
 });

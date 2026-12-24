@@ -45,11 +45,11 @@ import {
 } from "../src/install/plugin-installer.js";
 import {
   addRegistry, fetchIndex, listRegistries, readDetectionMode,
-  readLawsPreamble, removeRegistry,
+  readLawsPreamble, removeRegistry, readConfig, readSessionPolicy,
 } from "../src/plugins/registry.js";
 import { diff as lockfileDiff, readLockfile, replacedByEngine, LOCKFILE_NAME } from "../src/install/lockfile.js";
 import { detect } from "../src/plugins/detector.js";
-import { hookFilePath, planOwnedHooks, removeHook, rewriteOwnedHooks, runtimeCommand, syncOwnedHooks, writeHook, writtenEvents } from "../src/install/hooks.js";
+import { applyIdleCompactionPolicy, hookFilePath, planOwnedHooks, removeHook, rewriteOwnedHooks, runtimeCommand, syncOwnedHooks, uninstallIdleCompaction, writeHook, writtenEvents } from "../src/install/hooks.js";
 import { PACKAGE_COMMANDS, resolveEntry, checkBareModelFlag, checkEffortFlags, checkFlags, effortFlagLevels, mergeEfforts, parseArgs, resolveEffortFlags, resolveModelFlags } from "../src/core/cli-args.js";
 
 const SCOPES = ["project", "global"];
@@ -82,6 +82,36 @@ const hookEngines = (plan, flags) => (flags.noHooks
   ? []
   : plan.targets.map((target) => target.engine).filter((engine) => installer.ENGINES.includes(engine)));
 
+// DT-16: the core decides and announces each persisted change through `announce`; this edge only maps the
+// events and the outcomes to message lines. Only kept-user-value and not-owned print a line of their own
+// (nothing changed); the other outcomes are silent or already said by their events.
+const IDLE_EVENT_LINES = {
+  "key:write": { before: "idleCompactionWriting", after: "idleCompactionWritten" },
+  "key:remove": { before: "idleCompactionRemoving", after: "idleCompactionRemoved" },
+  "key:remove:file": { before: "idleCompactionFileDeleting", after: "idleCompactionFileDeleted" },
+  "ownership:write": { before: "idleCompactionOwnershipRecording", after: "idleCompactionOwnershipRecorded" },
+  "ownership:remove": { before: "idleCompactionOwnershipClearing", after: "idleCompactionOwnershipCleared" },
+};
+const IDLE_OUTCOME_LINES = { "kept-user-value": "idleCompactionKeptUserValue", "not-owned": "idleCompactionNotOwned" };
+
+function idleCompactionReporter(repo, out) {
+  const rel = (file) => path.relative(repo, file);
+  return {
+    announce: ({ phase, target, action, file, key, fileDeleted }) => {
+      const name = IDLE_EVENT_LINES[`${target}:${action}${fileDeleted ? ":file" : ""}`][phase];
+      out(M[name](rel(file), key));
+    },
+    report: ({ outcome, file, key }) => {
+      if (IDLE_OUTCOME_LINES[outcome]) out(M[IDLE_OUTCOME_LINES[outcome]](rel(file), key));
+    },
+  };
+}
+
+function printIdleCompactionPolicy({ engine, repo, core, policy, hooksOwned, out }) {
+  const reporter = idleCompactionReporter(repo, out);
+  reporter.report(applyIdleCompactionPolicy({ engine, repo, coreDir: core, policy, hooksOwned, announce: reporter.announce }));
+}
+
 // Níveis aceitos pelas flags --effort-<intenção>: os do plugin mais `inherit`, que tira o campo do agente.
 const effortFlagLevelsText = effortFlagLevels.join(" | ");
 // Linha de origem do plano: a flag vence; sem ela, o valor gravado; sem os dois, "sem registro".
@@ -91,7 +121,7 @@ const origemDoPlano = (flag, gravada) => {
 };
 // Texto único de cada recusa das flags de esforço: a recusa precoce e a autoritativa usam o mesmo.
 const effortRefusalText = ({ reason, intent, value }, engines) => ({
-  "bare-effort": () => M.effortFlagBare(effortFlagLevelsText),
+  "bare-effort": () => M.effortFlagBare(effortFlagLevelsText, catalogo.INTENTS),
   "invalid-level": () => M.effortFlagInvalid(intent, value, effortFlagLevelsText),
   "no-effort-engine": () => M.effortFlagNoEffortEngine(intent, engines.join(", ")),
 }[reason]());
@@ -117,7 +147,7 @@ async function cmdInstall(flags, positional) {
   }
   // --model sem intenção e flags de esforço malformadas também recusam ANTES de qualquer escrita.
   if (!checkBareModelFlag(flags).ok) {
-    console.error(pc.red(M.errorPrefix(M.modelFlagBare())));
+    console.error(pc.red(M.errorPrefix(M.modelFlagBare(catalogo.INTENTS))));
     process.exit(1);
   }
   const checkedEfforts = checkEffortFlags(flags, { levels: effortFlagLevels });
@@ -218,6 +248,7 @@ async function cmdInstall(flags, positional) {
   const detectionMode = readDetectionMode(core);
   // DT-11: valor gravado invalido recusa ANTES de escrever; sobrescreve-lo viraria o padrao em silencio.
   refuseInvalidRuntimeVersioning({ scope, core, repo, M });
+  const idlePolicy = readSessionPolicy(readConfig(core)).idleCompaction;
 
   // Avisos de camada em stderr: o que foi ignorado nunca some em silêncio (DT-2).
   const localFile = warnLayers(core, repo);
@@ -392,6 +423,7 @@ async function cmdInstall(flags, positional) {
   for (const engine of motoresComHook) {
     const file = writeHook(engine, plan.repo, { command: runtimeCommand(plan.scope, plan.repo) });
     p.log.success(M.hookWritten(path.relative(plan.repo, file), writtenEvents(engine).join(" · ")));
+    printIdleCompactionPolicy({ engine, repo: plan.repo, core, policy: idlePolicy, hooksOwned: true, out: (t) => p.log.success(t) });
   }
   // Q-3: só os motores que o plano anunciou; arquivo cujo comando já é o certo não é regravado.
   for (const { engine } of reescritaSemHook) {
@@ -936,6 +968,7 @@ async function cmdUpdate(flags, positional) {
   readAgents(core);
   // DT-11: valor gravado invalido recusa ANTES de qualquer escrita; sobrescreve-lo viraria o padrao em silencio.
   refuseInvalidRuntimeVersioning({ scope, core, repo, M });
+  const idlePolicy = readSessionPolicy(readConfig(core)).idleCompaction;
   const localFile = warnLayers(core, repo);
 
   // Passo 2: o plano. Nada é escrito até o `installer.update`.
@@ -1060,6 +1093,7 @@ async function cmdUpdate(flags, positional) {
   let confiancaCopilot = false;
   for (const engine of new Set(res.targets.map((t) => t.engine).filter((e) => installer.ENGINES.includes(e)))) {
     const sync = syncOwnedHooks(engine, repo, { command: runtimeCommand(scope, repo) });
+    printIdleCompactionPolicy({ engine, repo, core, policy: idlePolicy, hooksOwned: sync.outcome === "synced", out: (t) => console.log(pc.dim(t)) });
     if (sync.outcome !== "synced") continue;
     const rel = path.relative(repo, sync.file);
     for (const evento of sync.added) console.log(pc.dim(M.hookEventAdded(rel, evento)));
@@ -1133,6 +1167,11 @@ async function cmdUninstall(flags, positional) {
     const ok = await CLACK.confirm({ message: M.uninstallConfirm(scope), initialValue: false });
     if (p.isCancel(ok) || !ok) bail();
   }
+  // The owned idleCompaction key goes before anything else: the ownership lives in .mgr-core, which the
+  // uninstall removes, and the hook removal below can then delete a file the MGR created.
+  const core = installer.coreDir(scope, repo);
+  const idle = idleCompactionReporter(repo, (t) => console.log(pc.dim(t)));
+  for (const result of uninstallIdleCompaction({ engines: installer.ENGINES, repo, coreDir: core, announce: idle.announce })) idle.report(result);
   const res = installer.uninstall(scope, repo);
   for (const r of res.removed) console.log(pc.dim(M.removedItem(r)));
   for (const engine of installer.ENGINES) {

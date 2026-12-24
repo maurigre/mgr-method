@@ -115,6 +115,7 @@ const PACOTE = [
 const DO_RUNTIME = [
   { entrada: "detect", argv: ["detect", "--hook", "claude-code"] },
   { entrada: "precompact", argv: ["precompact", "--hook", "claude-code"] },
+  { entrada: "resume-notice", argv: ["resume-notice", "--hook", "claude-code"] },
   { entrada: "doctor", argv: ["doctor"] },
   { entrada: "sdd-check", argv: ["sdd-check"] },
   { entrada: "spec validate", argv: ["spec", "validate"] },

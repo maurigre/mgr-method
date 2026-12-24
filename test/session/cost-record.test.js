@@ -5,11 +5,14 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { parse } from "../../src/sdd/execution-parser.js";
 import {
+  COST_ROLE_INTENT,
+  PACK_MODE_ROLES,
   appendCostRow,
   applyCost,
   commissionMarker,
   findCommission,
   formatCostRow,
+  fullReadsOf,
   planCost,
   resolveDetermined,
 } from "../../src/session/cost-record.js";
@@ -41,6 +44,11 @@ const commissionTranscript = (marker) => [
   assistantLine("m1", usage(10, 100, 5, 7)),
   assistantLine("m2", usage(3, 200, 0, 20)),
 ].join("\n");
+
+const readLine = (input) => JSON.stringify({
+  type: "assistant",
+  message: { id: "r", usage: usage(1, 1, 1, 1), content: [{ type: "tool_use", name: "Read", input }] },
+});
 
 const cells = { task: "P1.11", agent: "mgr-task", model: "sonnet", effort: "high" };
 
@@ -212,6 +220,72 @@ test("should give the sums by category of the found transcript as computed by ha
     cacheCreate: 5,
     output: 27,
   });
+});
+
+test("should return an empty list of full reads when the transcript reads no governed file", () => {
+  assert.deepEqual(fullReadsOf(commissionTranscript(MARKER)), []);
+});
+
+test("should count one whole-file read of each governed file ordered by basename", () => {
+  const text = [
+    readLine({ file_path: "/repo/docs/sdd/09-review-rules.md" }),
+    readLine({ file_path: "/repo/specs/x/05-execution.md" }),
+    readLine({ file_path: "/repo/specs/x/04-plan.md" }),
+    readLine({ file_path: "/repo/specs/x/03-spec.md" }),
+    readLine({ file_path: "/repo/specs/x/02-prd.md" }),
+    readLine({ file_path: "/repo/.claude/skills/_shared/laws/execution-laws.md" }),
+  ].join("\n");
+
+  assert.deepEqual(fullReadsOf(text), [
+    { file: "02-prd.md", count: 1 },
+    { file: "03-spec.md", count: 1 },
+    { file: "04-plan.md", count: 1 },
+    { file: "05-execution.md", count: 1 },
+    { file: "09-review-rules.md", count: 1 },
+    { file: "execution-laws.md", count: 1 },
+  ]);
+});
+
+test("should count repeated whole-file reads of the same governed file", () => {
+  const text = [readLine({ file_path: "/repo/specs/x/04-plan.md" }), readLine({ file_path: "/repo/specs/x/04-plan.md" })].join("\n");
+
+  assert.deepEqual(fullReadsOf(text), [{ file: "04-plan.md", count: 2 }]);
+});
+
+test("should not count a read of a governed file that carries an offset", () => {
+  const text = readLine({ file_path: "/repo/specs/x/03-spec.md", offset: 10 });
+
+  assert.deepEqual(fullReadsOf(text), []);
+});
+
+test("should not count a read of a governed file that carries a limit", () => {
+  const text = readLine({ file_path: "/repo/specs/x/03-spec.md", limit: 50 });
+
+  assert.deepEqual(fullReadsOf(text), []);
+});
+
+test("should not count a path whose basename only ends like a governed file", () => {
+  const text = [
+    readLine({ file_path: "/repo/specs/x/x03-spec.md" }),
+    readLine({ file_path: "/repo/specs/x/04-plan.md.bak" }),
+  ].join("\n");
+
+  assert.deepEqual(fullReadsOf(text), []);
+});
+
+test("should skip a line that is not JSON and still count the reads around it", () => {
+  const text = ["{not json", readLine({ file_path: "/repo/specs/x/02-prd.md" })].join("\n");
+
+  assert.deepEqual(fullReadsOf(text), [{ file: "02-prd.md", count: 1 }]);
+});
+
+test("should not count a tool use that is not a Read of a governed file", () => {
+  const text = JSON.stringify({
+    type: "assistant",
+    message: { id: "b", usage: usage(1, 1, 1, 1), content: [{ type: "tool_use", name: "Bash", input: { file_path: "/repo/specs/x/03-spec.md" } }] },
+  });
+
+  assert.deepEqual(fullReadsOf(text), []);
 });
 
 test("should resolve the class to the plan value when only the plan declares it", () => {
@@ -470,10 +544,120 @@ test("should measure the commission and build the row, the marker and the log fi
       output: 27,
       file: join(claudeDir(project), "session-a", "subagents", "agent-1.jsonl"),
     },
+    fullReads: [],
+    forbiddenReads: [],
+    modelSource: "policy",
     row: COST_REVIEW_ROW,
     engineNames: ["claude-code"],
     file: COST_LOG_PATH,
   });
+});
+
+const withModel = (line, model) => {
+  const entry = JSON.parse(line);
+  entry.message.model = model;
+  return JSON.stringify(entry);
+};
+const modelTranscript = (...models) => [
+  costUserLine(COST_MARKER),
+  ...models.map((model, index) => withModel(assistantLine(`m${index}`, usage(1, 100, 5, 7)), model)),
+].join("\n");
+const modelCell = (result) => result.row.split(" | ")[2];
+
+test("should keep the policy value and mark the transcript source when the transcript model equals the config", () => {
+  const result = planFor(setupCostProject({ transcript: modelTranscript("claude-opus-5") }));
+
+  assert.equal(modelCell(result), "opus");
+  assert.equal(result.modelSource, "transcript");
+});
+
+test("should report the transcript model when it differs from the configured one", () => {
+  const project = setupCostProject({ transcript: modelTranscript("claude-sonnet-5-5") });
+  writeFileSync(
+    join(project.root, ".mgr-core", "config.json"),
+    JSON.stringify({ agents: { review: { model: { "claude-code": "haiku" }, effort: "high" } } }),
+  );
+
+  const result = planFor(project);
+
+  assert.equal(modelCell(result), "sonnet");
+  assert.equal(result.modelSource, "transcript");
+});
+
+test("should report the model id as is when it has no documented alias", () => {
+  const result = planFor(setupCostProject({ transcript: modelTranscript("glm-9") }));
+
+  assert.equal(modelCell(result), "glm-9");
+  assert.equal(result.modelSource, "transcript");
+});
+
+test("should join the distinct mapped models sorted with a plus sign and collapse equal aliases", () => {
+  const result = planFor(setupCostProject({
+    transcript: modelTranscript("claude-sonnet-5-5", "claude-haiku-5", "claude-sonnet-4"),
+  }));
+
+  assert.equal(modelCell(result), "haiku+sonnet");
+  assert.equal(result.modelSource, "transcript");
+});
+
+test("should use the policy model and the policy source when the transcript records no model", () => {
+  const result = planFor(setupCostProject({ transcript: modelTranscript(undefined, "") }));
+
+  assert.equal(modelCell(result), "opus");
+  assert.equal(result.modelSource, "policy");
+});
+
+test("should read the model only from assistant records", () => {
+  const userWithModel = JSON.stringify({ type: "user", message: { role: "user", model: "claude-haiku-5", content: "x" } });
+  const transcript = [modelTranscript("claude-sonnet-5-5"), userWithModel].join("\n");
+  const result = planFor(setupCostProject({ transcript }));
+
+  assert.equal(modelCell(result), "sonnet");
+});
+
+test("should leave the synthetic record out of the model cell", () => {
+  const result = planFor(setupCostProject({ transcript: modelTranscript("<synthetic>", "claude-sonnet-5-5") }));
+
+  assert.equal(modelCell(result), "sonnet");
+  assert.equal(result.modelSource, "transcript");
+});
+
+test("should use the policy model when the only recorded model is synthetic", () => {
+  const result = planFor(setupCostProject({ transcript: modelTranscript("<synthetic>") }));
+
+  assert.equal(modelCell(result), "opus");
+  assert.equal(result.modelSource, "policy");
+});
+
+test("should keep the effort from the policy when the transcript model is used", () => {
+  const result = planFor(setupCostProject({ transcript: modelTranscript("claude-sonnet-5-5") }));
+
+  assert.equal(result.row.split(" | ")[3], "high");
+});
+
+test("should return the whole-file reads of the commission transcript in the measured result", () => {
+  const transcript = [
+    costUserLine(COST_MARKER),
+    readLine({ file_path: "/repo/specs/x/04-plan.md" }),
+    readLine({ file_path: "/repo/specs/x/04-plan.md", offset: 1 }),
+    assistantLine("m1", usage(1, 100, 5, 7)),
+  ].join("\n");
+  const project = setupCostProject({ transcript });
+
+  assert.deepEqual(planFor(project).fullReads, [{ file: "04-plan.md", count: 1 }]);
+});
+
+test("should build the task-review row with the model and the effort of the task-review intent", () => {
+  const project = setupCostProject({ transcript: transcriptFor("mgr-commission: x P0.1 task-review 1") });
+  writeFileSync(
+    join(project.root, ".mgr-core", "config.json"),
+    JSON.stringify({ agents: { "task-review": { model: { "claude-code": "haiku" }, effort: "low" } } }),
+  );
+
+  const result = planFor(project, { role: "task-review" });
+
+  assert.equal(result.outcome, "measured");
+  assert.equal(result.row, "| P0.1 | mgr-task-review | haiku | low | 2 | 300 | 5 | 27 | forma | — |");
 });
 
 test("should use the task agent, its policy, the round and the lines of the request", () => {
@@ -741,4 +925,17 @@ test("should refuse write-failed with unexpected-type when the log path is a dir
   assert.deepEqual(applyCost(project.root, planFor(project), COST_HEADER).reasons, [
     { code: "write-failed", file: COST_LOG_PATH, error: "unexpected-type" },
   ]);
+});
+
+test("should forbid the whole-file reads only for the roles the pack mode binds", () => {
+  const spec = { file_path: "/repo/specs/x/03-spec.md" };
+  const forbidden = {};
+  for (const role of Object.keys(COST_ROLE_INTENT)) {
+    const transcript = [costUserLine(`mgr-commission: x P0.1 ${role} 1`), readLine(spec)].join("\n");
+    const result = planFor(setupCostProject({ transcript }), { role });
+    assert.deepEqual(result.fullReads, [{ file: "03-spec.md", count: 1 }], role);
+    forbidden[role] = result.forbiddenReads;
+  }
+  assert.deepEqual(forbidden, { task: [], review: [], "task-review": [{ file: "03-spec.md", count: 1 }] });
+  assert.deepEqual(PACK_MODE_ROLES, ["task-review"]);
 });

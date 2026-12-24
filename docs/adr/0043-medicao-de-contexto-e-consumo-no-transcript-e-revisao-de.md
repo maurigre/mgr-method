@@ -57,3 +57,44 @@ O modelo e o esforço do gate não mudam.
 - **Risk:** o revisor deixar de ler uma seção aplicável do guia e perder um achado. — **Mitigation:** toda seção não lida é listada com o motivo; o gate de fechamento roda completo; a perda é medida no aceite da fatia. — **proved by:** [NOT VERIFIED] (a provar pelo CA-18 e pelo CA-31, em sessão real).
 - **Risk:** projeto com runtime antigo, sem `spec review-pack`. — **Mitigation:** a revisão roda no modo completo e o log declara `independent · no review pack (motivo)`. — **proved by:** [NOT VERIFIED] (a provar pelo CA-19).
 - **Risk:** cópias de código em `.specs-cache/` commitadas por engano. — **Mitigation:** `.specs-cache/` no bloco gerenciado do `.gitignore`, entregue pelo `update`. — **proved by:** [NOT VERIFIED] (a provar pelo CA-32).
+
+## Emenda de 2026-12-18
+
+### Context
+
+A primeira sessão real no processo novo (UC-6, `specs/process-token-economy/evidence/uc6-medicao.md`) reprovou dois critérios:
+
+- **CA-30 falhou:** houve 1 compactação automática, com `preTokens: 291734`, abaixo do teto provisório de 450.000. O hand-off por teto não foi exercido.
+- **CA-31 falhou:** por task revisada, lidos do cache ×2,226, gravados ×1,266 e saída ×1,344.
+
+A mesma evidência mostra duas causas de compactação. Oito compactações vieram depois de exatamente 54 minutos sem turno, com qualquer tamanho (224.364 a 861.718 tokens). E, em dezembro, 5 de 5 compactações por tamanho ficaram entre 367.251 e 370.237 tokens, abaixo do teto de 450.000. O crescimento por task no UC-6 foi de cerca de 57.285 tokens. O autor aprovou o desenho abaixo em 2026-12-17. O texto das CA-29, CA-30 e CA-31 não muda; a emenda muda o mecanismo, e a P3.22 mede de novo.
+
+### Decision
+
+1. **DT-16: compactação por tempo parado desligada no Claude Code.** `session.idleCompaction` no `.mgr-core/config.json`, com `"disable"` (padrão) e `"keep"`. O `install` e o `update` gravam `idleCompaction: false` em `.claude/settings.local.json` só se a chave estiver ausente. A posse fica em `.mgr-core/config.local.json` como a chave pessoal de topo `idleCompactionWritten` (plano H-57: `session` é do time). O `uninstall` e a troca para `"keep"` removem a chave só se o valor ainda é `false` e a posse está gravada (plano H-58: a remoção vem antes do `installer.uninstall`, e o `update` só grava onde achou entrada do MGR).
+2. **DT-17: teto por motor, no lugar da constante 450.000.** `ceilingFor` resolve a cada medição: `context.ceilingTokens` do config; senão o ponto de compactação P do motor menos a margem de 60.000 (`TASK_MARGIN_TOKENS`, o crescimento médio medido de 57.285 arredondado para cima). Com a janela padrão de 400K, P é 367.000 e o teto é 307.000. Margem que não cabe abaixo de P dá o próprio P (plano H-51). Modelo ausente ou desconhecido usa P = 200.000, o menor ponto documentado. O modelo vem do `message.model` do último registro `assistant`. O `spec done` informa o teto e a origem (`config`, `env`, `settings`, `model-default` ou `conservative-default`). Motor sem medição não tem teto.
+3. **DT-18: aviso ao retomar com cache expirado.** Segunda entrada de `SessionStart`, matcher `resume|fork`, comando `mgr-runtime resume-notice`. Avisa quando `prompt_cache_likely_expired` é verdadeiro e `context_tokens` chega ao mínimo (200.000, ou o valor válido de `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`). Sai por `systemMessage`, sem bloquear, sempre com exit 0. O comando lê o texto cru do stdin por um leitor que mora em `bin/hook-io.js` (plano H-54 e H-64).
+4. **DT-19: o hand-off acompanha cada task.** O `spec done` regenera no `.handoff.md` o bloco entre `mgr-handoff-state:start` e `mgr-handoff-state:end` (progresso, a próxima task pronta do `spec next` ou `none`, data); o resto do arquivo não muda.
+5. **DT-20: revisão por task em intenção própria.** `INTENTS` ganha `task-review`, com o agente `mgr-task-review` (mesmo corpo do `mgr-review`, só `name` e `description` mudam), `--model-task-review` e `--effort-task-review`. O gate continua no `mgr-review`. O `spec cost --role task-review` tira o modelo do transcript, com `<synthetic>` fora da célula (plano H-50 e H-56). Instalação antiga cai no `mgr-review`, com a degradação declarada.
+6. **DT-21: o pacote substitui as leituras do disco.** O modo pacote proíbe ler inteiros `03-spec.md`, `04-plan.md`, `05-execution.md`, `02-prd.md`, `execution-laws.md` e o guia de revisão (seis arquivos). O `spec cost` conta essas leituras sem `offset` e sem `limit` em `fullReads`, e o aviso sai só com `--role task-review` (plano H-56).
+
+**Fontes literais** (lidas em 2026-12-17, citadas na spec):
+
+- `code.claude.com/docs/en/model-config.md#default-auto-compact-thresholds`: "Current models with a native 1M window compact near 400K tokens by default or later in some cases." e "On `auto` at 400K, compaction runs at about 367K tokens."
+- `env-vars.md`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`: "Set the auto-compact window, which is how full the context gets before compaction, to a token count of `100000` or more".
+- `settings-reference.md#idlecompaction`: "Idle compaction [compacts] a long conversation that you've stepped away from."; com `false`, "Claude Code doesn't compact while your session is idle or automatically on resume"; "The key requires Claude Code v2.1.290 or later."
+- `hooks.md`, `SessionStart`: "Your hook can use them to report what resuming a stale conversation costs before the first request, for example in a `systemMessage`."
+- `settings.md`: managed, depois linha de comando, depois `.claude/settings.local.json`, depois `.claude/settings.json`, depois `~/.claude/settings.json`.
+
+### Alternatives Considered
+
+- **`DISABLE_AUTO_COMPACT`:** rejeitada porque desliga também a compactação por tamanho (DT-16.4), que é a última defesa depois do teto.
+- **Manter o teto fixo de 450.000:** rejeitado porque fica acima do ponto de compactação por tamanho medido, cerca de 367K (`evidence/uc6-medicao.md`: 5 de 5 compactações de dezembro entre 367.251 e 370.237). O hand-off por teto não dispara antes dela.
+- **Teto fixo menor, sem ler o motor:** rejeitado porque a janela muda com o modelo e com `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, ambos documentados.
+- **Ler o `/autocompact` salvo por modelo:** a documentação não diz onde ele fica. O `context.ceilingTokens` é o meio de alinhar o teto.
+
+### Consequences
+
+- **Positive:** a compactação por perda no tempo parado deixa de acontecer por padrão no Claude Code v2.1.290 ou mais novo, a versão em que a chave `idleCompaction` existe. O teto acompanha o ponto de compactação do modelo. A retomada com cache expirado é avisada antes do primeiro pedido. Uma sessão nova retoma pelo disco a qualquer momento (L3.4).
+- **Negative:** o método passa a escrever uma chave no `.claude/settings.local.json` do usuário, com posse rastreada. O `spec done` ganha mais uma gravação por task. O modo pacote é instrução, e a conferência só acusa a leitura integral depois do fato; um `Read` com `offset: 1` e sem `limit` escapa da contagem.
+- **Open limit:** a configuração gerenciada pela organização e o `--settings` vencem o `settings.local.json` (`settings.md`), e o `doctor` não confere esse caso. Voltar a um terminal aberto, sem `--resume`, não dispara o `SessionStart`; o `UserPromptSubmit` cobriria, mas só foi lido em resumo da página: [A CONFIRMAR]. A página do VS Code sobre compactação do Copilot não pôde ser lida: [A CONFIRMAR].

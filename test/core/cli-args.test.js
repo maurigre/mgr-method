@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  FLAGS,
   parseArgs,
   checkEffortFlags,
   resolveEffortFlags,
+  resolveModelFlags,
   checkBareModelFlag,
   mergeEfforts,
   PACKAGE_COMMANDS,
@@ -11,6 +13,7 @@ import {
   resolveEntry,
   checkFlags,
 } from "../../src/core/cli-args.js";
+import { INTENTS } from "../../src/core/catalog.js";
 
 const ENGINES = ["claude-code", "codex"];
 const LEVELS = ["low", "medium", "high", "xhigh", "max", "inherit"];
@@ -457,4 +460,32 @@ test("should refuse --role on spec review-pack naming spec cost as the acceptor"
 
 test("should pass when no entry matches the command", () => {
   assert.deepEqual(judge(PACKAGE_COMMANDS, null, ["hooks", "--dry-run"]), { ok: true });
+});
+
+test("should declare a model and an effort flag of the install for every intent of the catalog", () => {
+  const install = PACKAGE_COMMANDS.install;
+  for (const intent of INTENTS) {
+    for (const prefix of ["model", "effort"]) {
+      const flag = FLAGS.find(({ tokens }) => tokens.includes(`--${prefix}-${intent}`));
+      assert.ok(flag, `--${prefix}-${intent}`);
+      assert.ok(install.reads.includes(flag.key), flag.key);
+    }
+  }
+});
+
+test("should keep the task-review flags of the install spelled out", () => {
+  assert.ok(FLAGS.some(({ tokens, key }) => tokens.includes("--model-task-review") && key === "modelTaskReview"));
+  assert.ok(FLAGS.some(({ tokens, key }) => tokens.includes("--effort-task-review") && key === "effortTaskReview"));
+});
+
+test("should resolve the task-review model and effort flags of the install", () => {
+  const args = parseArgs(["--model-task-review", "opus", "--effort-task-review", "xhigh"], { engines: ENGINES });
+  assert.deepEqual(resolveModelFlags(args.flags, { engines: ["claude-code"], supportsModel: supportsClaudeCode }), {
+    ok: true,
+    models: { "task-review": { "claude-code": "opus" } },
+  });
+  assert.deepEqual(resolveEffortFlags(args.flags, { engines: ["claude-code"], supportsEffort: supportsClaudeCode, levels: LEVELS }), {
+    ok: true,
+    efforts: { "task-review": "xhigh" },
+  });
 });

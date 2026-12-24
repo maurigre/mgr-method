@@ -10,7 +10,7 @@ import path from "node:path";
 import { get as engineDescriptor } from "../engines/index.js";
 import { slugs } from "../sdd/artifacts.js";
 import { nextTask } from "../sdd/plan-next.js";
-import { statusFor } from "../sdd/spec-status.js";
+import { handoffPath, statusFor } from "../sdd/spec-status.js";
 import { InvariantError } from "../core/errors.js";
 
 // Os dois gatilhos que as plataformas declaram. Qualquer outro valor é DESCONHECIDO, e desconhecido
@@ -110,7 +110,7 @@ export function assemble(repo, { engine, trigger, changedFiles = [], now = new D
     outcome: ASSEMBLED,
     slug: escolhida.slug,
     others: outras,
-    destination: path.join("specs", escolhida.slug, ".handoff.md"),
+    destination: path.normalize(handoffPath(escolhida.slug)),
     text: texto({ repo, escolhida, outras, engine, trigger, changedFiles, now, tabela }),
   };
 }

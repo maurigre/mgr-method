@@ -15,13 +15,14 @@ import { review } from "../src/commands/review.js";
 import { sddCheck } from "../src/commands/sdd-check.js";
 import { specArchive, specCost, specDone, specNext, specProgress, specReviewPack, specStatus, specValidate } from "../src/commands/spec.js";
 import { PACKAGE_COMMANDS, RUNTIME_COMMANDS, checkFlags, parseArgs, resolveEntry } from "../src/core/cli-args.js";
-import { ids as engineIds } from "../src/engines/index.js";
+import { get as engineDescriptor, ids as engineIds } from "../src/engines/index.js";
 import { readManifest, readUserLanguage } from "../src/install/manifest.js";
 import { renderError } from "../src/core/errors.js";
 import { getMessages } from "../src/core/messages.js";
 import { projectRoot } from "../src/sdd/project-root.js";
+import { resumeNotice, resumeNoticeOutput } from "../src/session/resume-notice.js";
 import { confirmInTerminal, detectUserLanguage } from "../src/install/prompts.js";
-import { escreverSync, lerPayload, modificados } from "./hook-io.js";
+import { escreverSync, lerPayload, modificados, readStdinText } from "./hook-io.js";
 import { createReviewIo } from "./review-io.js";
 
 const hookProc = {
@@ -66,6 +67,20 @@ function reviewCommand(base, positional, lang) {
     return 1;
   }
   return review({ ...base, reviewIo: createReviewIo(), confirm: confirmInTerminal({}, false), language: lang });
+}
+
+// The edge only reads stdin and looks up the descriptor; the decision (silent engine, invalid input) is the core's.
+async function resumeNoticeCommand(messages, engineId) {
+  try {
+    const engine = engineIds().includes(engineId) ? engineDescriptor(engineId) : undefined;
+    const text = engine === undefined ? "" : await readStdinText();
+    const result = resumeNotice({ text, env: process.env, engine });
+    const output = resumeNoticeOutput(result, messages);
+    if (output !== "") process.stdout.write(`${output}\n`);
+  } catch {
+    process.stdout.write(`${resumeNoticeOutput({ state: "invalid" }, messages)}\n`);
+  }
+  return 0;
 }
 
 async function main() {
@@ -122,6 +137,7 @@ async function main() {
         if (!flags.hook) { console.error(M.runtimeDetectNeedsHook()); return 1; }
         try { return await detectHook({ ...base, proc: hookProc }); } catch { return 0; }
       case "precompact": return await precompactHook({ ...base, positional: [], proc: hookProc });
+      case "resume-notice": return await resumeNoticeCommand(M, flags.hook);
       case "version": case "--version": case "-v": {
         let version = manifest.version;
         try { version = readVersion(); } catch { /* fica a versão do manifesto */ }

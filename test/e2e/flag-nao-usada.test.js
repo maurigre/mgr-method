@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
 import { fotografar } from "../../scripts/check-update.mjs";
 import { getMessages } from "../../src/core/messages.js";
+import { INTENTS } from "../../src/core/catalog.js";
 import { effortFlagLevels } from "../../src/core/cli-args.js";
 import { criarCodexFalso } from "../helpers/codex-falso.js";
 
@@ -132,8 +133,8 @@ test("should judge each subcommand by its own set of flags", () => {
 test("should keep the own refusals of the flags read only to refuse", () => {
   const propria = getMessages("en");
   const casos = [
-    [["install", "--model", "x"], propria.modelFlagBare()],
-    [["install", "--effort", "max"], propria.effortFlagBare(effortFlagLevels.join(" | "))],
+    [["install", "--model", "x"], propria.modelFlagBare(INTENTS)],
+    [["install", "--effort", "max"], propria.effortFlagBare(effortFlagLevels.join(" | "), INTENTS)],
     [["spec", "next", "--all"], propria.specNextAllRefused],
     [["spec", "archive", "x", "--all"], propria.specArchiveAllRefused],
     [["review", "external", "x", "--all"], propria.reviewNeedsSlug],

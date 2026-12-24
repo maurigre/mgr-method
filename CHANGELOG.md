@@ -4,6 +4,33 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
 
 ## [Não lançado]
 ### Adicionado
+- **Compactação por tempo parado desligada por padrão** (emenda de 2026-12-18, DT-16): o config ganha
+  `session.idleCompaction` (`"disable"` padrão, `"keep"`). O `install` e o `update` gravam
+  `idleCompaction: false` no `.claude/settings.local.json` só se a chave estiver ausente, com a posse na
+  chave pessoal `idleCompactionWritten` do `config.local.json`. O `uninstall` e a troca para `"keep"`
+  removem a chave só se o valor ainda é `false` e a posse está gravada. Configuração gerenciada pela
+  organização e `--settings` vencem o arquivo local.
+- **Teto de contexto por motor** (DT-17): `context.ceilingTokens` no config, ou o ponto de compactação do
+  motor menos a margem de 60000, no lugar da constante de 450000. O `spec done` informa o teto e a origem
+  (`config`, `env`, `settings`, `model-default` ou `conservative-default`).
+- **Aviso de retomada** (DT-18): hook `SessionStart` com matcher `resume|fork` e o comando
+  `mgr-runtime resume-notice`, que avisa em `systemMessage` quando o cache expirou e o contexto é grande.
+  Nunca bloqueia a sessão.
+- **Estado do hand-off por task** (DT-19): o `spec done` regenera, no `.handoff.md`, o bloco entre
+  `mgr-handoff-state:start` e `mgr-handoff-state:end` com progresso, a próxima task pronta (a do `spec next`,
+  ou `none`) e data. O `.handoff.md` é conferido antes de gravar o plano: `not-a-regular-file` (link),
+  `no-permission`, `write-failed` com `error: not-utf8` ou, com uma pasta acima ausente,
+  `error: ancestor-absent`, `handoff-state-duplicated` ou
+  `handoff-state-unpaired` recusam com exit 1 sem tocar o plano; se a gravação do bloco falhar depois do
+  plano, sai o código do estado relido (os mesmos acima), `write-failed` com o erro do sistema quando a
+  própria gravação falha, ou `handoff-changed` quando o arquivo ou uma pasta acima dele mudou desde a
+  releitura; o plano fica `done` e o comando sai 1. Uma troca entre a última conferência e o `rename` não é
+  detectada (limite declarado).
+- **Intenção `task-review` e agente `mgr-task-review`** (DT-20), com `--model-task-review` e
+  `--effort-task-review`; a revisão por task sai do gate (`mgr-review`).
+- **`spec cost --role task-review`** (DT-20.6, DT-21): o modelo vem do transcript (`<synthetic>` fora), e o
+  JSON traz `fullReads` com as leituras inteiras de spec, plano, execução, PRD, leis de execução e guia. O
+  aviso de leitura integral sai só com `--role task-review`.
 - **`spec done <slug> <taskId>` e `spec progress <slug> [--write]`** (fatia `task-progress-log`), na CLI do
   pacote e no runtime do projeto (CA-10). O `spec done` marca a task `done` e regenera o bloco de progresso
   do `04-plan.md` numa gravação só (CA-3), e recusa com exit 1, sem mudar o plano (CA-4), com um destes

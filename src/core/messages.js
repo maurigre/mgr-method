@@ -22,6 +22,11 @@ function migrationText({ kept, replaced }, { head, keptLabel, replacedLabel, non
 // ESTADO do campo, nunca uma palavra traduzida para encaixar; cada idioma escreve a linha inteira.
 // `campo` e `{ value, state }`, com `state` em `value | configured | default | unsupported | inherited`
 // (agents) ou `value | unsupported | inherited` (gate). `kind` e `model | effort`.
+// A list of choices in prose, so a sentence that names every intent follows the catalog instead of a copy.
+const orList = (items, word) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} ${word} ${items.at(-1)}`);
+const orListEn = (items) => orList(items, "or");
+const orListPt = (items) => orList(items, "ou");
+
 const campoDoAgenteEn = ({ value, state }) => ({
   value, configured: `${value} (configured)`, default: `${value} (default)`,
   unsupported: "not supported by this engine", inherited: "inherited from the session",
@@ -229,6 +234,18 @@ const en = ({ invocation, lifecycle }) => ({
   // Nomeia os eventos, e não "o hook": desde o ADR-0018 o arquivo carrega dois, e anunciar um só
   // esconderia do usuário metade do que o método tirou do arquivo dele.
   hookRemoved: (file, events) => `  hooks removed from ${file}: ${events}`,
+  idleCompactionWritten: (file, key) => `  ${key}: false written to ${file} (idle compaction off)`,
+  idleCompactionKeptUserValue: (file, key) => `  ${key} already set in ${file}: your value was kept`,
+  idleCompactionRemoved: (file, key) => `  ${key} removed from ${file}`,
+  idleCompactionNotOwned: (file, key) => `  ${key} left in ${file}: the MGR did not write it or the value changed`,
+  idleCompactionWriting: (file, key) => `  writing ${key} to ${file}`,
+  idleCompactionRemoving: (file, key) => `  removing ${key} from ${file}`,
+  idleCompactionFileDeleting: (file, key) => `  deleting ${file}: it held only ${key}`,
+  idleCompactionFileDeleted: (file, key) => `  ${file} deleted: it held only ${key}`,
+  idleCompactionOwnershipRecording: (file) => `  recording the idle compaction ownership in ${file}`,
+  idleCompactionOwnershipRecorded: (file) => `  idle compaction ownership recorded in ${file}`,
+  idleCompactionOwnershipClearing: (file) => `  clearing the idle compaction ownership in ${file}`,
+  idleCompactionOwnershipCleared: (file) => `  idle compaction ownership cleared in ${file}`,
   hookCopilotTrust: "Copilot only loads the repository hook after you trust the folder: the first session will ask, and nothing happens until you accept.",
 
   planGate: (dir) => `agents   →   ${dir}`,
@@ -465,7 +482,7 @@ const en = ({ invocation, lifecycle }) => ({
     "  spec status|validate|next|initials",
     "  spec archive <slug> [--date YYYY-MM-DD] · spec status --archived",
     "  spec done <slug> <task> [--json] · spec progress <slug> [--write] [--json]",
-    "  spec cost <slug> <task> --role task|review [--round n] [--determined forma|decisao] [--lines n] [--write] [--json]",
+    "  spec cost <slug> <task> --role task|review|task-review [--round n] [--determined forma|decisao] [--lines n] [--write] [--json]",
     "  spec review-pack <slug> <task> [--json]",
     "  review external <slug> --base <ref> · review status [--json]",
     "  spec initials set <value>",
@@ -477,6 +494,7 @@ const en = ({ invocation, lifecycle }) => ({
     "  instructions [--json] | instructions write [--engine <id>]",
     "  detect --hook <engine>",
     "  precompact --hook <engine>",
+    "  resume-notice --hook <engine>",
     "  version",
     "",
     `Lifecycle commands (install, update, add...) run through ${lifecycle}.`,
@@ -496,6 +514,7 @@ const en = ({ invocation, lifecycle }) => ({
   specCostRefusedNoPermission: (file) => `no permission to read or write ${file}: nothing was written`,
   specCostRefusedWriteFailed: (file, code) => `could not write ${file} (${code}): nothing was written`,
   specCostMeasured: (task, row) => `${task} measured, not written: ${row}`,
+  specCostFullReads: (list) => `whole-file reads in the transcript: ${list.map(({ file, count }) => `${file} ×${count}`).join(", ")}; the pack mode forbids these reads in a per-task review`,
   specCostWriting: (task, file) => `writing the cost row of ${task}: ${file}`,
   specCostWritten: (task, file) => `${task} cost row written: ${file}`,
   specCostEngineWithoutUsage: (engine) => `${engine} does not record token usage in its transcript: the four measured columns are — and no value stands in for them`,
@@ -664,7 +683,13 @@ specArchiveDone: (from, to) => `archived: ${from} → ${to}`,
   specDoneTaskDuplicated: (file, ids) => `  ${file} has task IDs written more than once (${ids}): give each task its own ID and run again`,
   specDoneBlockMalformed: (file) => `  ${file} has a progress border followed by more than one carriage return: rewrite that line as the border alone and run again`,
   // Lines of `spec done` (DT-3, DT-4, DT-6). A code with no sentence of its own is named, never hidden.
-  specDoneContextMeasured: (tokens, ceiling) => `context: ${tokens} of ${ceiling} tokens, measured from the transcript`,
+  specDoneContextMeasured: (tokens, ceiling, origin) => `context: ${tokens} of ${ceiling} tokens, measured from the transcript; the ceiling comes from ${({
+    config: "the MGR config `context.ceilingTokens`",
+    env: "the environment variable `CLAUDE_CODE_AUTO_COMPACT_WINDOW`",
+    settings: "the Claude Code settings `autoCompactWindow`",
+    "model-default": "the documented default of the model",
+    "conservative-default": "the conservative default of 200K for an unknown model",
+  }[origin] ?? `origin ${origin}`)}`,
   specDoneContextAmbiguous: (files) => `context not chosen: ${files.join(", ")} were modified within the same window, so this command does not pick one; the hand-off trigger goes back to the end of the block and to \`L3.8\``,
   specDoneContextUnavailable: (reason) => `context not measured: ${({
     "engine-without-usage": "the engine does not record token usage in its transcript",
@@ -679,6 +704,10 @@ specArchiveDone: (from, to) => `archived: ${from} → ${to}`,
   specDoneHandoffBlockEnd: (block) => `hand-off due, reason \`block-end\`: block ${block} is closed`,
   specDoneHandoffCeiling: "hand-off due, reason `ceiling`: the context reached the declared ceiling",
   specDoneHandoffBoth: (block) => `hand-off due, reasons \`block-end\` and \`ceiling\`: block ${block} is closed and the context reached the declared ceiling`,
+  specDoneHandoffStateWriting: (file) => `writing the progress state block in ${file}`,
+  specDoneHandoffStateWritten: (file) => `progress state block written in ${file}`,
+  specDoneHandoffStateFailed: (code, file) => `the plan stays marked done, but the progress state block was not written in ${file} (${code})`,
+  specDoneHandoffPrecheckRefused: (code, file) => `the task was not marked done: the hand-off ${file} cannot be updated (${code})`,
   specDoneSnapshotWriting: (task) => `taking the review snapshot of ${task} in .specs-cache`,
   specDoneSnapshotWritten: (count) => `snapshot: ${count} changed path(s) recorded in .specs-cache`,
   specDoneSnapshotSkipped: "snapshot not taken: this is not a git repository",
@@ -829,10 +858,10 @@ specArchiveDone: (from, to) => `archived: ${from} → ${to}`,
   modelFlagEngineNotChosen: (intent, engine, chosen) => `--model-${intent}: engine ${engine} was not chosen for this install (chosen: ${chosen})`,
   qEffort: (intent, engines) => `Effort for ${intent} (${engines})`,
   effortSkipLabel: (level) => `skip — keeps the default (${level})`,
-  effortFlagBare: (levels) => `--effort is not an install flag: declare the effort per intent with --effort-drafting, --effort-execution or --effort-review <${levels}> (--effort belongs to agents set)`,
+  effortFlagBare: (levels, intents) => `--effort is not an install flag: declare the effort per intent with ${orListEn(intents.map((intent) => `--effort-${intent}`))} <${levels}> (--effort belongs to agents set)`,
   effortFlagInvalid: (intent, value, levels) => `--effort-${intent}: "${value}" is not an effort level (expected ${levels})`,
   effortFlagNoEffortEngine: (intent, list) => `--effort-${intent}: none of the chosen engines (${list}) takes an effort`,
-  modelFlagBare: () => `--model is not an install flag: declare the model per intent with --model-drafting, --model-execution or --model-review <id> (--model belongs to agents set)`,
+  modelFlagBare: (intents) => `--model is not an install flag: declare the model per intent with ${orListEn(intents.map((intent) => `--model-${intent}`))} <id> (--model belongs to agents set)`,
 
   help: `MGR — Método Governado por Rastreabilidade (Traceability-Governed Method)
 
@@ -856,7 +885,7 @@ Usage: mgr <command> [options]
   spec archive     moves a finished feature to specs/archive/ (<slug> [--date YYYY-MM-DD]); spec status --archived lists them
   spec done        marks a plan task done and regenerates the progress list (<slug> <task>, --json)
   spec progress    the progress list derived from the status of the tasks (<slug>, --write, --json)
-  spec cost        the token cost of one commission, read from its transcript (<slug> <task> --role task|review, --round, --determined, --lines, --write, --json)
+  spec cost        the token cost of one commission, read from its transcript (<slug> <task> --role task|review|task-review, --round, --determined, --lines, --write, --json)
   spec review-pack the review pack of one task: provenance, task section, changed files and diff (<slug> <task>, --json)
   review           external review by another provider, off by default (enable | disable | consent |
                    revoke | set --model --effort | status | external <slug> --base <ref> |
@@ -972,6 +1001,8 @@ Plugin skills (https://github.com/maurigre/mgr-method/blob/main/docs/plugins.md)
   detectionModeInvalid: (got, allowed) => `invalid detectionMode: ${got} (expected ${allowed.join(" | ")})`,
   modelShapeInvalid: (label, got) => `invalid ${label}.model: ${got} (expected a map of engine to model, e.g. {"claude-code": "opus"})`,
   configValueNotObject: (label, got) => `invalid ${label}: ${got} (expected an object)`,
+  configValueNotAllowed: (label, got, allowed) => `invalid ${label}: ${got} (expected ${allowed.join(" | ")})`,
+  configValueNotPositiveInteger: (label, got) => `invalid ${label}: ${got} (expected a positive integer)`,
   configEnabledInvalid: (label, got) => `invalid ${label}.enabled: ${got} (expected true | false)`,
   policyEffortInvalid: (label, got, allowed) => `invalid ${label}.effort: ${got} (expected ${allowed.join(" | ")})`,
   policyModelEngineInvalid: (label, engine, got) => `invalid ${label}.model.${engine}: ${got} (expected a non-empty model name)`,
@@ -1162,6 +1193,9 @@ Plugin skills (https://github.com/maurigre/mgr-method/blob/main/docs/plugins.md)
   runtimeVersionLineUnknown: "mgr-method, version unknown (project runtime)",
   runtimeVersionSkew: (runtime, manifest) => `runtime at ${runtime}, manifest at ${manifest}: run npx mgr-method@${manifest} update`,
   nodeTooOld: (min, found) => `mgr-method requires Node >= ${min} (found ${found}).\nUpdate Node (e.g. nvm install ${min}) and run again.`,
+  resumeNotice: ({ hours, contextTokens, costUsd }) =>
+    `The prompt cache has likely expired after ${hours} h idle: resuming rewrites ${contextTokens} context tokens${costUsd === undefined ? "" : ` (estimated cache write: US$ ${costUsd})`}. Alternative: run /clear and resume from the hand-off with spec-execute <slug>.`,
+  resumeNoticeInvalid: "The resume notice could not be computed (invalid SessionStart input). The session opens normally.",
 });
 
 const ptBR = ({ invocation, lifecycle }) => ({
@@ -1335,6 +1369,18 @@ const ptBR = ({ invocation, lifecycle }) => ({
   // Nomeia os eventos, e não "o hook": desde o ADR-0018 o arquivo carrega dois, e anunciar um só
   // esconderia do usuário metade do que o método tirou do arquivo dele.
   hookRemoved: (file, events) => `  hooks removidos de ${file}: ${events}`,
+  idleCompactionWritten: (file, key) => `  ${key}: false gravado em ${file} (compactação por tempo parado desligada)`,
+  idleCompactionKeptUserValue: (file, key) => `  ${key} já definido em ${file}: seu valor foi mantido`,
+  idleCompactionRemoved: (file, key) => `  ${key} removido de ${file}`,
+  idleCompactionNotOwned: (file, key) => `  ${key} mantido em ${file}: o MGR não o gravou ou o valor mudou`,
+  idleCompactionWriting: (file, key) => `  gravando ${key} em ${file}`,
+  idleCompactionRemoving: (file, key) => `  removendo ${key} de ${file}`,
+  idleCompactionFileDeleting: (file, key) => `  apagando ${file}: só tinha ${key}`,
+  idleCompactionFileDeleted: (file, key) => `  ${file} apagado: só tinha ${key}`,
+  idleCompactionOwnershipRecording: (file) => `  registrando a posse da compactação por tempo parado em ${file}`,
+  idleCompactionOwnershipRecorded: (file) => `  posse da compactação por tempo parado registrada em ${file}`,
+  idleCompactionOwnershipClearing: (file) => `  limpando a posse da compactação por tempo parado em ${file}`,
+  idleCompactionOwnershipCleared: (file) => `  posse da compactação por tempo parado limpa em ${file}`,
   hookCopilotTrust: "O Copilot só carrega o hook do repositório depois que você confia na pasta: a primeira sessão vai perguntar, e nada acontece até você aceitar.",
 
   planGate: (dir) => `agentes  →   ${dir}`,
@@ -1568,7 +1614,7 @@ const ptBR = ({ invocation, lifecycle }) => ({
     "  spec status|validate|next|initials",
     "  spec archive <slug> [--date AAAA-MM-DD] · spec status --archived",
     "  spec done <slug> <task> [--json] · spec progress <slug> [--write] [--json]",
-    "  spec cost <slug> <task> --role task|review [--round n] [--determined forma|decisao] [--lines n] [--write] [--json]",
+    "  spec cost <slug> <task> --role task|review|task-review [--round n] [--determined forma|decisao] [--lines n] [--write] [--json]",
     "  spec review-pack <slug> <task> [--json]",
     "  review external <slug> --base <ref> · review status [--json]",
     "  spec initials set <valor>",
@@ -1580,6 +1626,7 @@ const ptBR = ({ invocation, lifecycle }) => ({
     "  instructions [--json] | instructions write [--engine <id>]",
     "  detect --hook <motor>",
     "  precompact --hook <motor>",
+    "  resume-notice --hook <motor>",
     "  version",
     "",
     `Comandos de ciclo de vida (install, update, add...) rodam por ${lifecycle}.`,
@@ -1599,6 +1646,7 @@ const ptBR = ({ invocation, lifecycle }) => ({
   specCostRefusedNoPermission: (file) => `sem permissão para ler ou gravar ${file}: nada foi gravado`,
   specCostRefusedWriteFailed: (file, code) => `não foi possível gravar ${file} (${code}): nada foi gravado`,
   specCostMeasured: (task, row) => `${task} medida, não gravada: ${row}`,
+  specCostFullReads: (list) => `leituras integrais no transcript: ${list.map(({ file, count }) => `${file} ×${count}`).join(", ")}; o modo pacote proíbe essas leituras numa revisão por task`,
   specCostWriting: (task, file) => `gravando a linha de custo de ${task}: ${file}`,
   specCostWritten: (task, file) => `${task} linha de custo gravada: ${file}`,
   specCostEngineWithoutUsage: (engine) => `${engine} não grava o uso de tokens no transcript: as quatro colunas medidas ficam — e nenhum valor as substitui`,
@@ -1767,7 +1815,13 @@ specArchiveDone: (from, to) => `arquivada: ${from} → ${to}`,
   specDoneTaskDuplicated: (file, ids) => `  ${file} tem IDs de task escritos mais de uma vez (${ids}): dê a cada task um ID próprio e rode de novo`,
   specDoneBlockMalformed: (file) => `  ${file} tem uma borda do bloco de progresso seguida de mais de um retorno de carro: reescreva essa linha só com a borda e rode de novo`,
   // Lines of `spec done` (DT-3, DT-4, DT-6). A code with no sentence of its own is named, never hidden.
-  specDoneContextMeasured: (tokens, ceiling) => `contexto: ${tokens} de ${ceiling} tokens, medido no transcript`,
+  specDoneContextMeasured: (tokens, ceiling, origin) => `contexto: ${tokens} de ${ceiling} tokens, medido no transcript; o teto vem ${({
+    config: "da config do MGR `context.ceilingTokens`",
+    env: "da variável de ambiente `CLAUDE_CODE_AUTO_COMPACT_WINDOW`",
+    settings: "do `autoCompactWindow` das configurações do Claude Code",
+    "model-default": "do padrão documentado do modelo",
+    "conservative-default": "do padrão conservador de 200K para modelo desconhecido",
+  }[origin] ?? `da origem ${origin}`)}`,
   specDoneContextAmbiguous: (files) => `contexto não escolhido: ${files.join(", ")} foram modificados dentro da mesma janela, então este comando não escolhe um; o gatilho do hand-off volta a ser o fim do bloco e a \`L3.8\``,
   specDoneContextUnavailable: (reason) => `contexto não medido: ${({
     "engine-without-usage": "o motor não grava o uso de tokens no transcript",
@@ -1782,6 +1836,10 @@ specArchiveDone: (from, to) => `arquivada: ${from} → ${to}`,
   specDoneHandoffBlockEnd: (block) => `hand-off devido, motivo \`block-end\`: o bloco ${block} está fechado`,
   specDoneHandoffCeiling: "hand-off devido, motivo `ceiling`: o contexto chegou ao teto declarado",
   specDoneHandoffBoth: (block) => `hand-off devido, motivos \`block-end\` e \`ceiling\`: o bloco ${block} está fechado e o contexto chegou ao teto declarado`,
+  specDoneHandoffStateWriting: (file) => `gravando o bloco de estado do progresso em ${file}`,
+  specDoneHandoffStateWritten: (file) => `bloco de estado do progresso gravado em ${file}`,
+  specDoneHandoffStateFailed: (code, file) => `o plano continua marcado como feito, mas o bloco de estado do progresso não foi gravado em ${file} (${code})`,
+  specDoneHandoffPrecheckRefused: (code, file) => `a task não foi marcada como feita: o hand-off ${file} não pode ser atualizado (${code})`,
   specDoneSnapshotWriting: (task) => `tirando o snapshot de revisão de ${task} em .specs-cache`,
   specDoneSnapshotWritten: (count) => `snapshot: ${count} caminho(s) alterado(s) registrado(s) em .specs-cache`,
   specDoneSnapshotSkipped: "snapshot não feito: este diretório não é um repositório git",
@@ -1932,10 +1990,10 @@ specArchiveDone: (from, to) => `arquivada: ${from} → ${to}`,
   modelFlagEngineNotChosen: (intent, engine, chosen) => `--model-${intent}: o motor ${engine} não foi escolhido nesta instalação (escolhidos: ${chosen})`,
   qEffort: (intent, engines) => `Esforço para ${intent} (${engines})`,
   effortSkipLabel: (level) => `pular — fica o padrão (${level})`,
-  effortFlagBare: (levels) => `--effort não é flag do install: declare o esforço por intenção com --effort-drafting, --effort-execution ou --effort-review <${levels}> (o --effort é do agents set)`,
+  effortFlagBare: (levels, intents) => `--effort não é flag do install: declare o esforço por intenção com ${orListPt(intents.map((intent) => `--effort-${intent}`))} <${levels}> (o --effort é do agents set)`,
   effortFlagInvalid: (intent, value, levels) => `--effort-${intent}: "${value}" não é um nível de esforço (esperado ${levels})`,
   effortFlagNoEffortEngine: (intent, list) => `--effort-${intent}: nenhum dos motores escolhidos (${list}) aceita esforço`,
-  modelFlagBare: () => `--model não é flag do install: declare o modelo por intenção com --model-drafting, --model-execution ou --model-review <id> (o --model é do agents set)`,
+  modelFlagBare: (intents) => `--model não é flag do install: declare o modelo por intenção com ${orListPt(intents.map((intent) => `--model-${intent}`))} <id> (o --model é do agents set)`,
 
   help: `MGR — Método Governado por Rastreabilidade
 
@@ -1959,7 +2017,7 @@ Uso: mgr <comando> [opções]
   spec archive     move uma feature concluída para specs/archive/ (<slug> [--date AAAA-MM-DD]); spec status --archived lista as arquivadas
   spec done        marca uma task do plano como concluída e regenera a lista de progresso (<slug> <task>, --json)
   spec progress    a lista de progresso derivada do status das tasks (<slug>, --write, --json)
-  spec cost        o custo em tokens de uma comissão, lido do seu transcript (<slug> <task> --role task|review, --round, --determined, --lines, --write, --json)
+  spec cost        o custo em tokens de uma comissão, lido do seu transcript (<slug> <task> --role task|review|task-review, --round, --determined, --lines, --write, --json)
   spec review-pack o pacote de revisão de uma task: proveniência, seção da task, arquivos alterados e diff (<slug> <task>, --json)
   review           revisão externa por outro fornecedor, desligada por padrão (enable | disable |
                    consent | revoke | set --model --effort | status | external <slug> --base <ref> |
@@ -2073,6 +2131,8 @@ Skills plugáveis (ver https://github.com/maurigre/mgr-method/blob/main/docs/plu
   detectionModeInvalid: (got, allowed) => `detectionMode inválido: ${got} (esperado ${allowed.join(" | ")})`,
   modelShapeInvalid: (label, got) => `${label}.model inválido: ${got} (esperado um mapa de motor para modelo, por exemplo {"claude-code": "opus"})`,
   configValueNotObject: (label, got) => `${label} inválido: ${got} (esperado um objeto)`,
+  configValueNotAllowed: (label, got, allowed) => `${label} inválido: ${got} (esperado ${allowed.join(" | ")})`,
+  configValueNotPositiveInteger: (label, got) => `${label} inválido: ${got} (esperado um inteiro positivo)`,
   configEnabledInvalid: (label, got) => `${label}.enabled inválido: ${got} (esperado true | false)`,
   policyEffortInvalid: (label, got, allowed) => `${label}.effort inválido: ${got} (esperado ${allowed.join(" | ")})`,
   policyModelEngineInvalid: (label, engine, got) => `${label}.model.${engine} inválido: ${got} (esperado um nome de modelo não vazio)`,
@@ -2263,6 +2323,9 @@ Skills plugáveis (ver https://github.com/maurigre/mgr-method/blob/main/docs/plu
   runtimeVersionLineUnknown: "mgr-method, versão desconhecida (runtime do projeto)",
   runtimeVersionSkew: (runtime, manifest) => `runtime em ${runtime}, manifesto em ${manifest}: rode npx mgr-method@${manifest} update`,
   nodeTooOld: (min, found) => `mgr-method requer Node >= ${min} (encontrado ${found}).\nAtualize o Node (ex.: nvm install ${min}) e rode de novo.`,
+  resumeNotice: ({ hours, contextTokens, costUsd }) =>
+    `O cache do prompt provavelmente expirou após ${hours} h parado: retomar regrava ${contextTokens} tokens de contexto${costUsd === undefined ? "" : ` (gravação de cache estimada: US$ ${costUsd})`}. Alternativa: rode /clear e retome pelo hand-off com spec-execute <slug>.`,
+  resumeNoticeInvalid: "O aviso de retomada não pôde ser calculado (entrada inválida do SessionStart). A sessão abre normalmente.",
 });
 
 // Seleciona a tabela pelo userLanguage: qualquer variante pt-* cai na pt-BR; o resto, en.

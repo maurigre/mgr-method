@@ -222,6 +222,20 @@ sections by their role.
 6. **Read the disk when the pack is not enough.** An empty diff, a stale hash, an absent source or an
    unresolved ID is a reason to read, not to guess.
 
+**Pack-mode reading rule.** It holds only while the commission names a pack; the closing gate, which
+hands over no pack, reads the whole feature and is not bound by it.
+
+- **Never read whole:** `03-spec.md`, `04-plan.md`, `05-execution.md`, `02-prd.md` and
+  `execution-laws.md`. Those whole-file reads belong to the closing gate.
+- **Reads beyond the pack** are by line range only, each with its reason in one line, listed in the
+  report under `## Disk reads beyond the pack`.
+- **The guide** is read through the index sections that cover the file types of the diff; list the
+  sections not read, as in step 3.
+- **Independent reads** go together, in the same turn.
+
+The rule is an instruction: `spec cost` reports afterwards the whole-file reads of those files and of
+the guide (`fullReads`), without preventing them.
+
 The rest of the procedure (two axes, origin, `L6.6`, report format) is the same as in the full mode.
 
 ## Integration with the SDD flow

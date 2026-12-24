@@ -19,6 +19,9 @@ import { get as engineDescriptor, ids as engineIds } from "../engines/index.js";
 import { RUNTIME_ENTRY } from "../core/catalog.js";
 import { runtimeDir } from "./installer.js";
 import { UsageError } from "../core/errors.js";
+import {
+  LOCAL_CONFIG_NAME, readIdleCompactionOwnership, writeIdleCompactionOwnership,
+} from "../plugins/registry.js";
 
 export const runtimeCommand = (scope, root) => `node "${path.join(runtimeDir(scope, root), ...RUNTIME_ENTRY)}"`;
 
@@ -82,6 +85,14 @@ export const eventsFor = (motor, engine, command) => {
     timeout: motor.hookTimeouts.sessionStart,
     command: hookCommand(command, engine),
   }];
+  if (motor.hookEvents.sessionResume) {
+    entradas.push({
+      event: motor.hookEvents.sessionResume,
+      matcher: motor.hookMatchers.sessionResume,
+      timeout: motor.hookTimeouts.sessionResume,
+      command: resumeCommand(command, engine),
+    });
+  }
   if (motor.compaction.event) {
     entradas.push({
       event: motor.compaction.event,
@@ -95,12 +106,37 @@ export const eventsFor = (motor, engine, command) => {
 
 const eventosDe = (engine, command) => eventsFor(descritor(engine), engine, command);
 
+const unique = (list) => [...new Set(list)];
+
 // Os eventos que o MGR grava neste motor, para a borda ANUNCIAR o que vai escrever. Sai daqui, e
 // não da borda remontando a regra, porque quem sabe quais eventos o método usa é este módulo.
-export const writtenEvents = (engine) => eventosDe(engine, "").map(({ event }) => event);
+export const writtenEvents = (engine) => unique(eventosDe(engine, "").map(({ event }) => event));
 
 const precompactCommand = (command, engine) =>
   `${command} precompact --hook ${engine} # ${HOOK_MARKER}`;
+
+const resumeCommand = (command, engine) =>
+  `${command} resume-notice --hook ${engine} # ${HOOK_MARKER}`;
+
+const subcommandOf = (text) => /(\S+) --hook/.exec(text)?.[1];
+
+// Two MGR entries can share one event (SessionStart: startup and resume|fork). Ownership stays the
+// marker, and only then does the matcher tell the entries apart. When the user edited a matcher so
+// that it equals none of the slots' matchers, the subcommand of the entry's command attributes it
+// (the first slot when even that matches none), so a marked entry is never orphaned.
+const isOwnerOf = (slots, slot, entry) => {
+  if (!isOurs(entry)) return false;
+  const sameEvent = slots.filter(({ event }) => event === slot.event);
+  if (sameEvent.length < 2) return true;
+  const matcher = entry.matcher ?? null;
+  if (sameEvent.some((other) => (other.matcher ?? null) === matcher)) return (slot.matcher ?? null) === matcher;
+  const subcommand = subcommandOf(JSON.stringify(entry));
+  const target = sameEvent.find((other) => subcommandOf(other.command) === subcommand) ?? sameEvent[0];
+  return target === slot;
+};
+
+const hasOwner = (slots, slot, hooks) =>
+  Array.isArray(hooks?.[slot.event]) && hooks[slot.event].some((entry) => isOwnerOf(slots, slot, entry));
 
 // Instala os hooks do motor. Idempotente: a entrada do MGR é substituída, nunca duplicada.
 export function writeHook(engine, repo, { command }) {
@@ -109,9 +145,11 @@ export function writeHook(engine, repo, { command }) {
   const settings = readSettings(file);
 
   const hooks = { ...settings.hooks };
-  for (const { event, matcher, timeout, command: comando } of eventosDe(engine, command)) {
-    const existentes = (hooks[event] || []).filter((entry) => !isOurs(entry));
-    hooks[event] = [...existentes, motor.hookEntry(comando, matcher, timeout)];
+  const slots = eventosDe(engine, command);
+  for (const slot of slots) {
+    const { event, matcher, timeout, command: slotCommand } = slot;
+    const kept = (hooks[event] || []).filter((entry) => !isOwnerOf(slots, slot, entry));
+    hooks[event] = [...kept, motor.hookEntry(slotCommand, matcher, timeout)];
   }
 
   const atualizado = { ...settings, hooks };
@@ -145,20 +183,23 @@ export function rewriteOwnedHooks(engine, repo, { command }) {
   const settings = readSettings(file);
   const hooks = { ...settings.hooks };
   const events = [];
-  for (const { event, command: comando } of eventosDe(engine, command)) {
-    if (!Array.isArray(hooks[event]) || !hooks[event].some(isOurs)) continue;
-    hooks[event] = hooks[event].map((entry) => (isOurs(entry) ? trocar(entry, comando) : entry));
+  const slots = eventosDe(engine, command);
+  for (const slot of slots) {
+    const { event, command: slotCommand } = slot;
+    if (!hasOwner(slots, slot, hooks)) continue;
+    hooks[event] = hooks[event].map((entry) => (isOwnerOf(slots, slot, entry) ? trocar(entry, slotCommand) : entry));
     events.push(event);
   }
   if (!events.length) return null;
-  return { file: writeSettings(file, { ...settings, hooks }), events };
+  return { file: writeSettings(file, { ...settings, hooks }), events: unique(events) };
 }
 
-// Eventos que o MGR grava neste motor e em que o arquivo JÁ tem entrada do MGR. É a prova de posse do
-// `update` (DT-12): vazio significa "o MGR não instalou hook aqui" (p.ex. `--no-hooks`).
-const eventosComEntradaNossa = (engine, settings) =>
-  eventosDe(engine, "").map(({ event }) => event)
-    .filter((event) => Array.isArray(settings.hooks?.[event]) && settings.hooks[event].some(isOurs));
+// The slots the MGR writes for this engine that the file ALREADY holds from the MGR. It is the ownership
+// proof of `update` (DT-12): empty means "the MGR installed no hook here" (e.g. `--no-hooks`).
+const ownedSlots = (engine, settings) => {
+  const slots = eventosDe(engine, "");
+  return slots.filter((slot) => hasOwner(slots, slot, settings.hooks));
+};
 
 // CÁLCULO PURO (L-5, X-25): o que o `syncOwnedHooks` faria, sem escrever nada, para o plano do `update`
 // anunciar ANTES de gravar. `added` são os eventos que seriam acrescentados; `rewrite`, os eventos com
@@ -168,14 +209,17 @@ export function planOwnedHooks(engine, repo, { command } = {}) {
   const file = hookFilePath(engine, repo);
   if (!existsSync(file)) return { added: [], rewrite: [] };
   const settings = readSettings(file);
-  const donos = eventosComEntradaNossa(engine, settings);
-  if (!donos.length) return { added: [], rewrite: [] };
-  const rewrite = command === undefined ? [] : eventosDe(engine, command)
-    .filter(({ event }) => donos.includes(event))
-    .filter(({ event, command: comando }) => settings.hooks[event]
-      .some((entry) => isOurs(entry) && JSON.stringify(trocar(entry, comando)) !== JSON.stringify(entry)))
+  const owned = ownedSlots(engine, settings);
+  if (!owned.length) return { added: [], rewrite: [] };
+  const slots = eventosDe(engine, command ?? "");
+  const rewrite = command === undefined ? [] : slots
+    .filter((slot) => hasOwner(slots, slot, settings.hooks))
+    .filter((slot) => settings.hooks[slot.event]
+      .some((entry) => isOwnerOf(slots, slot, entry)
+        && JSON.stringify(trocar(entry, slot.command)) !== JSON.stringify(entry)))
     .map(({ event }) => event);
-  return { added: writtenEvents(engine).filter((event) => !donos.includes(event)), rewrite };
+  const added = slots.filter((slot) => !hasOwner(slots, slot, settings.hooks)).map(({ event }) => event);
+  return { added: unique(added), rewrite: unique(rewrite) };
 }
 
 // Converge os hooks do `update` (DT-12): só mexe em arquivo onde o MGR já tem entrada. Reescreve o
@@ -184,7 +228,7 @@ export function planOwnedHooks(engine, repo, { command } = {}) {
 export function syncOwnedHooks(engine, repo, { command }) {
   const motor = descritor(engine);
   const file = hookFilePath(engine, repo);
-  if (!existsSync(file) || !eventosComEntradaNossa(engine, readSettings(file)).length) {
+  if (!existsSync(file) || !ownedSlots(engine, readSettings(file)).length) {
     return { outcome: "no-owned-entry", file };
   }
 
@@ -198,13 +242,106 @@ export function syncOwnedHooks(engine, repo, { command }) {
   const settings = readSettings(file);
   if (added.length) {
     const hooks = { ...settings.hooks };
-    for (const { event, matcher, timeout, command: comando } of eventosDe(engine, command)) {
-      if (!added.includes(event)) continue;
-      hooks[event] = [...(hooks[event] || []), motor.hookEntry(comando, matcher, timeout)];
+    const slots = eventosDe(engine, command);
+    for (const slot of slots) {
+      if (hasOwner(slots, slot, settings.hooks)) continue;
+      const { event, matcher, timeout, command: slotCommand } = slot;
+      hooks[event] = [...(hooks[event] || []), motor.hookEntry(slotCommand, matcher, timeout)];
     }
     writeSettings(file, { ...settings, hooks });
   }
   return { outcome: "synced", file, added, rewritten };
+}
+
+const silent = () => {};
+
+// LOG-1 through an injected adapter (Humble Object): `announce` is called right before and right after
+// each persisted change, so this module never prints.
+const persist = (announce, event, change) => {
+  announce({ ...event, phase: "before" });
+  change();
+  announce({ ...event, phase: "after" });
+};
+
+const ownershipFile = (coreDir) => path.join(coreDir, LOCAL_CONFIG_NAME);
+
+const setOwnership = (coreDir, written, announce) => persist(
+  announce,
+  { target: "ownership", action: written ? "write" : "remove", file: ownershipFile(coreDir) },
+  () => writeIdleCompactionOwnership(coreDir, written),
+);
+
+// Writes the engine's `idleCompaction` key (DT-16) only when the key is absent: a user value, true or
+// false, is never overwritten. Ownership is recorded by the caller.
+export function writeIdleCompaction(engine, repo, announce = silent) {
+  const spec = descritor(engine).idleCompaction;
+  if (!spec) return { outcome: "not-applicable" };
+  const file = hookFilePath(engine, repo);
+  const settings = readSettings(file);
+  if (Object.hasOwn(settings, spec.key)) return { outcome: "kept-user-value", file, key: spec.key };
+  persist(
+    announce,
+    { target: "key", action: "write", file, key: spec.key },
+    () => writeSettings(file, { ...settings, [spec.key]: spec.value }),
+  );
+  return { outcome: "written", file, key: spec.key };
+}
+
+// Removes the key only when the MGR owns it and the value is still the one it wrote. A file left empty
+// is deleted, since the MGR is what created it.
+export function removeIdleCompaction(engine, repo, owned, announce = silent) {
+  const spec = descritor(engine).idleCompaction;
+  if (!spec) return { outcome: "not-applicable" };
+  const file = hookFilePath(engine, repo);
+  const settings = readSettings(file);
+  if (!Object.hasOwn(settings, spec.key)) return { outcome: "absent", file, key: spec.key };
+  if (owned !== true || settings[spec.key] !== spec.value) return { outcome: "not-owned", file, key: spec.key };
+  const rest = Object.fromEntries(Object.entries(settings).filter(([name]) => name !== spec.key));
+  const fileDeleted = Object.keys(rest).length === 0;
+  persist(
+    announce,
+    { target: "key", action: "remove", file, key: spec.key, fileDeleted },
+    () => (fileDeleted ? rmSync(file, { force: true }) : writeSettings(file, rest)),
+  );
+  return { outcome: "removed", file, key: spec.key, fileDeleted };
+}
+
+const disableIdleCompaction = ({ engine, repo, coreDir, hooksOwned, announce }) => {
+  if (!hooksOwned) return { outcome: "no-hooks" };
+  const result = writeIdleCompaction(engine, repo, announce);
+  if (result.outcome === "written") {
+    setOwnership(coreDir, true, announce);
+    return result;
+  }
+  const { value } = descritor(engine).idleCompaction;
+  if (readIdleCompactionOwnership(coreDir) && readSettings(result.file)[result.key] === value) {
+    return { ...result, outcome: "already-written" };
+  }
+  return result;
+};
+
+const keepIdleCompaction = ({ engine, repo, coreDir, announce }) => {
+  const result = removeIdleCompaction(engine, repo, readIdleCompactionOwnership(coreDir), announce);
+  if (result.outcome === "removed") setOwnership(coreDir, false, announce);
+  return result;
+};
+
+// DT-16: applies the idle-compaction policy to one engine and records or clears the ownership. "disable"
+// writes the key only where the MGR owns the hooks (`hooksOwned`); "keep" removes an owned key
+// everywhere. Outcomes: not-applicable, no-hooks, written, already-written, kept-user-value, removed
+// (`fileDeleted` when the file became empty), absent, not-owned.
+export function applyIdleCompactionPolicy({ engine, repo, coreDir, policy, hooksOwned, announce = silent }) {
+  if (!descritor(engine).idleCompaction) return { outcome: "not-applicable" };
+  const apply = policy === "disable" ? disableIdleCompaction : keepIdleCompaction;
+  return apply({ engine, repo, coreDir, hooksOwned, announce });
+}
+
+// Uninstall order (plan H-58): each owned key goes as under "keep", then the ownership is cleared, before
+// the uninstall removes `.mgr-core`, where the ownership lives.
+export function uninstallIdleCompaction({ engines, repo, coreDir, announce = silent }) {
+  const results = engines.map((engine) => applyIdleCompactionPolicy({ engine, repo, coreDir, policy: "keep", announce }));
+  if (readIdleCompactionOwnership(coreDir)) setOwnership(coreDir, false, announce);
+  return results;
 }
 
 // Remove a entrada do MGR e devolve o arquivo ao que era. Contêiner que ficou vazio some;

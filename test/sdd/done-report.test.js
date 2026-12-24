@@ -6,7 +6,9 @@ import { tempDir } from "../../scripts/lib/tmp.mjs";
 import { handoffDecision } from "../../src/sdd/plan-progress.js";
 import { isDiskError } from "../../src/sdd/local-copy.js";
 import { manifestEngines, sessionContext } from "../../src/session/measuring-engines.js";
-import { CONTEXT_CEILING_TOKENS } from "../../src/session/transcript-usage.js";
+import { CONSERVATIVE_COMPACTION_POINT, TASK_MARGIN_TOKENS } from "../../src/session/context-ceiling.js";
+
+const CONTEXT_CEILING_TOKENS = CONSERVATIVE_COMPACTION_POINT - TASK_MARGIN_TOKENS;
 import { claudeProjectDir } from "../helpers/cost-project.js";
 
 const task = (id, status) => [
@@ -105,6 +107,7 @@ test("should measure the context as the sum of the three input categories of the
     state: "measured",
     tokens: 450000,
     ceiling: CONTEXT_CEILING_TOKENS,
+    ceilingOrigin: "conservative-default",
     file: join(claudeProjectDir(project.configDir, project.repo), "session.jsonl"),
   });
 });
@@ -115,6 +118,7 @@ test("should measure with claude-code when a manifest engine before it does not 
     state: "measured",
     tokens: 450000,
     ceiling: CONTEXT_CEILING_TOKENS,
+    ceilingOrigin: "conservative-default",
     file: join(claudeProjectDir(project.configDir, project.repo), "session.jsonl"),
   });
 });
@@ -169,6 +173,14 @@ test("should give ceiling alone and no block when the ceiling is reached while t
   assert.deepEqual(handoffDecision({ planText: planWith([["P1.1", "todo"], ["P1.2", "done"]]), taskId: "P1.2", context }), {
     due: true,
     reasons: ["ceiling"],
+  });
+});
+
+test("should give no ceiling reason when the engine has no ceiling", () => {
+  const context = { ...measured(CONTEXT_CEILING_TOKENS), ceiling: null };
+  assert.deepEqual(handoffDecision({ planText: planWith([["P1.1", "todo"], ["P1.2", "done"]]), taskId: "P1.2", context }), {
+    due: false,
+    reasons: [],
   });
 });
 

@@ -155,7 +155,7 @@ export function blockClosed(parsed, taskId) {
 // so the block is judged on the status the command just wrote.
 export function handoffDecision({ planText, taskId, context }) {
   const { closed, block } = blockClosed(parse(planText), taskId);
-  const atCeiling = context.state === "measured" && context.tokens >= context.ceiling;
+  const atCeiling = context.state === "measured" && Number.isInteger(context.ceiling) && context.tokens >= context.ceiling;
   const reasons = [...(closed ? ["block-end"] : []), ...(atCeiling ? ["ceiling"] : [])];
   return { due: reasons.length > 0, reasons, ...(closed ? { block } : {}) };
 }

@@ -7,7 +7,6 @@ import claudeCode from "../../src/engines/claude-code.js";
 import copilot from "../../src/engines/copilot.js";
 import {
   AMBIGUITY_WINDOW_MS,
-  CONTEXT_CEILING_TOKENS,
   contextOf,
   currentContext,
   sumByCategory,
@@ -16,6 +15,9 @@ import {
 } from "../../src/session/transcript-usage.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
 import { assistantLine as assistant, usage } from "../helpers/cost-project.js";
+import { CONSERVATIVE_COMPACTION_POINT, TASK_MARGIN_TOKENS } from "../../src/session/context-ceiling.js";
+
+const CONSERVATIVE_CEILING = CONSERVATIVE_COMPACTION_POINT - TASK_MARGIN_TOKENS;
 
 const transcript = [
   assistant("m1", usage(10, 100, 5, 7)),
@@ -201,16 +203,145 @@ test("should measure the context of the assistant record latest by timestamp", (
   assert.deepEqual(contextFor(home), {
     state: "measured",
     tokens: 115,
-    ceiling: CONTEXT_CEILING_TOKENS,
+    ceiling: CONSERVATIVE_CEILING,
+    ceilingOrigin: "conservative-default",
     file,
   });
 });
 
-test("should report the ceiling of 450000 tokens on a measured context", () => {
+const modelLine = (model) => JSON.stringify({
+  type: "assistant",
+  timestamp: "2026-12-10T10:00:00Z",
+  cwd: ROOT,
+  message: { id: "m1", model, usage: usage(1, 0, 0, 1) },
+});
+
+const writeSettings = (dir, name, content) => {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, name), content);
+};
+
+const contextWithModel = (home) => {
+  writeTranscript(projectDirOf(home), "main.jsonl", [modelLine("claude-opus-5-5")]);
+  return home;
+};
+
+test("should reach the model-default origin from the model of the last assistant record", () => {
+  const home = contextWithModel(tempDir("home"));
+
+  const context = contextFor(home);
+
+  assert.equal(context.ceiling, 307000);
+  assert.equal(context.ceilingOrigin, "model-default");
+});
+
+test("should reach the conservative-default origin when the record has no model", () => {
   const home = tempDir("home");
   writeTranscript(projectDirOf(home), "main.jsonl", [assistantLine("m1", usage(1, 0, 0, 1))]);
 
-  assert.equal(contextFor(home).ceiling, 450000);
+  const context = contextFor(home);
+
+  assert.equal(context.ceiling, CONSERVATIVE_CEILING);
+  assert.equal(context.ceilingOrigin, "conservative-default");
+});
+
+test("should reach the settings origin from the project settings file", () => {
+  const home = tempDir("home");
+  const root = tempDir("root");
+  writeSettings(join(root, ".claude"), "settings.json", JSON.stringify({ autoCompactWindow: 200000 }));
+  writeTranscript(claudeCode.transcripts.projectDir(root, home), "main.jsonl", [
+    modelLine("claude-opus-5-5").replace(ROOT, root),
+  ]);
+
+  const context = contextFor(home, { root });
+
+  assert.equal(context.ceilingOrigin, "settings");
+  assert.equal(context.ceiling, Math.floor((200000 * 367000) / 400000) - 60000);
+});
+
+test("should reach the env origin from CLAUDE_CODE_AUTO_COMPACT_WINDOW", () => {
+  const home = contextWithModel(tempDir("home"));
+
+  const context = contextFor(home, { env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "200000" } });
+
+  assert.equal(context.ceilingOrigin, "env");
+});
+
+test("should reach the config origin from the injected configCeiling", () => {
+  const home = contextWithModel(tempDir("home"));
+
+  const context = contextFor(home, { configCeiling: 123456 });
+
+  assert.equal(context.ceiling, 123456);
+  assert.equal(context.ceilingOrigin, "config");
+});
+
+test("should declare a malformed settings file as ignored and keep measuring", () => {
+  const home = contextWithModel(tempDir("home"));
+  writeSettings(join(home, ".claude"), "settings.json", "{not json");
+
+  const context = contextFor(home);
+
+  assert.deepEqual(context.settingsIgnored, [join(home, ".claude", "settings.json")]);
+  assert.equal(context.ceilingOrigin, "model-default");
+});
+
+test("should declare a settings file that is not an object as ignored", () => {
+  const home = contextWithModel(tempDir("home"));
+  writeSettings(join(home, ".claude"), "settings.json", "[1]");
+
+  assert.deepEqual(contextFor(home).settingsIgnored, [join(home, ".claude", "settings.json")]);
+});
+
+test("should declare an unreadable settings file as ignored and keep measuring", () => {
+  const home = contextWithModel(tempDir("home"));
+  mkdirSync(join(home, ".claude", "settings.json"), { recursive: true });
+
+  const context = contextFor(home);
+
+  assert.deepEqual(context.settingsIgnored, [join(home, ".claude", "settings.json")]);
+  assert.equal(context.ceilingOrigin, "model-default");
+});
+
+test("should treat a settings path under a file as absent", () => {
+  const home = tempDir("home");
+  const root = tempDir("root");
+  writeFileSync(join(root, ".claude"), "");
+  writeTranscript(claudeCode.transcripts.projectDir(root, home), "main.jsonl", [
+    modelLine("claude-opus-5-5").replace(ROOT, root),
+  ]);
+
+  const context = contextFor(home, { root });
+
+  assert.equal("settingsIgnored" in context, false);
+  assert.equal(context.ceilingOrigin, "model-default");
+});
+
+test("should skip a null modelSettings and read the plain key of the same file", () => {
+  const home = contextWithModel(tempDir("home"));
+  writeSettings(join(home, ".claude"), "settings.json", JSON.stringify({ modelSettings: null, autoCompactWindow: 200000 }));
+
+  const context = contextFor(home);
+
+  assert.equal(context.ceilingOrigin, "settings");
+});
+
+test("should measure a last assistant record without a message with the conservative ceiling", () => {
+  const home = tempDir("home");
+  writeTranscript(projectDirOf(home), "main.jsonl", [
+    JSON.stringify({ type: "assistant", timestamp: "2026-12-10T10:00:00Z", cwd: ROOT }),
+  ]);
+
+  const context = contextFor(home);
+
+  assert.equal(context.state, "measured");
+  assert.equal(context.ceilingOrigin, "conservative-default");
+});
+
+test("should not report settingsIgnored when every settings file is absent", () => {
+  const home = contextWithModel(tempDir("home"));
+
+  assert.equal("settingsIgnored" in contextFor(home), false);
 });
 
 test("should measure zero tokens for a latest assistant record without usage", () => {
@@ -307,7 +438,8 @@ test("should not report ambiguous when the other transcript is older than the wi
   assert.deepEqual(contextFor(home), {
     state: "measured",
     tokens: 2,
-    ceiling: CONTEXT_CEILING_TOKENS,
+    ceiling: CONSERVATIVE_CEILING,
+    ceilingOrigin: "conservative-default",
     file: newer,
   });
 });
@@ -322,7 +454,8 @@ test("should not report ambiguous when the other transcript is exactly at the wi
   assert.deepEqual(contextFor(home), {
     state: "measured",
     tokens: 2,
-    ceiling: CONTEXT_CEILING_TOKENS,
+    ceiling: CONSERVATIVE_CEILING,
+    ceilingOrigin: "conservative-default",
     file: newer,
   });
 });
@@ -345,7 +478,8 @@ test("should measure the newest transcript aged five seconds inside the window",
   assert.deepEqual(contextFor(home), {
     state: "measured",
     tokens: 1,
-    ceiling: CONTEXT_CEILING_TOKENS,
+    ceiling: CONSERVATIVE_CEILING,
+    ceilingOrigin: "conservative-default",
     file,
   });
 });
@@ -418,7 +552,8 @@ test("should measure a root with a trailing slash when the assistant cwd is insi
   assert.deepEqual(contextFor(home, { root }), {
     state: "measured",
     tokens: 115,
-    ceiling: CONTEXT_CEILING_TOKENS,
+    ceiling: CONSERVATIVE_CEILING,
+    ceilingOrigin: "conservative-default",
     file,
   });
 });
@@ -493,7 +628,8 @@ test("should look in CLAUDE_CONFIG_DIR when it is defined", () => {
   assert.deepEqual(contextFor(home, { env: { CLAUDE_CONFIG_DIR: custom } }), {
     state: "measured",
     tokens: 6,
-    ceiling: CONTEXT_CEILING_TOKENS,
+    ceiling: CONSERVATIVE_CEILING,
+    ceilingOrigin: "conservative-default",
     file,
   });
 });
@@ -516,7 +652,8 @@ test("should treat an empty CLAUDE_CONFIG_DIR as undefined and look in the defau
   assert.deepEqual(contextFor(home, { env: { CLAUDE_CONFIG_DIR: "" } }), {
     state: "measured",
     tokens: 6,
-    ceiling: CONTEXT_CEILING_TOKENS,
+    ceiling: CONSERVATIVE_CEILING,
+    ceilingOrigin: "conservative-default",
     file,
   });
 });
@@ -528,7 +665,8 @@ test("should look in the default dir when env is undefined", () => {
   assert.deepEqual(contextFor(home, { env: undefined }), {
     state: "measured",
     tokens: 6,
-    ceiling: CONTEXT_CEILING_TOKENS,
+    ceiling: CONSERVATIVE_CEILING,
+    ceilingOrigin: "conservative-default",
     file,
   });
 });

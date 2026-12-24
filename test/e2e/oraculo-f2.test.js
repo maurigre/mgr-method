@@ -77,7 +77,7 @@ test("should record the answered team policy, origin and personal id", () => {
     assert.ok(lines.includes(line), `${file} must contain the line "${line}"`);
   }
 
-  assert.deepEqual(readJson(path.join(project, ".mgr-core", "config.local.json")), { projectId: PERSONAL_ID });
+  assert.deepEqual(readJson(path.join(project, ".mgr-core", "config.local.json")), { projectId: PERSONAL_ID, idleCompactionWritten: true });
   assert.ok(
     fs.readFileSync(path.join(project, ".mgr-core", ".env"), "utf8").includes(`MGR_PROJECT_ID=${PERSONAL_ID}`),
     ".mgr-core/.env must carry MGR_PROJECT_ID",

@@ -359,3 +359,13 @@ test("should print the unknown runtime version as one whole sentence in each lan
     assert.equal(resultado.stdout.trim(), frase);
   }
 });
+
+test("should record the model and the effort of the task-review intent with agents set", () => {
+  const { project, home } = fixture("task-review-effort");
+  const runtime = path.join(project, RUNTIME);
+  const set = runNode([runtime, "agents", "set", "task-review", "--model", "sonnet", "--effort", "low"], { cwd: project, env: runtimeEnv(home) });
+  assert.equal(set.status, 0, set.stderr);
+  const config = JSON.parse(fs.readFileSync(path.join(project, ".mgr-core", "config.json"), "utf8"));
+  assert.equal(config.agents["task-review"].effort, "low");
+  assert.equal(config.agents["task-review"].model["claude-code"], "sonnet");
+});

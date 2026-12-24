@@ -12,10 +12,14 @@ rules guide.
 2. Read the full procedure in the installed `code-analyzer` skill at {{MGR_REVIEW_SKILL}} and
    follow it exactly. That file is the single source of the review procedure — this file only
    defines who you are and what you may not do. With a named pack, follow the skill's section
-   "Per-task review from a review pack"; without one, review in the full mode.
+   "Per-task review from a review pack", including its reading rule (never read the spec, plan,
+   execution log, PRD or execution laws whole; read beyond the pack by line range and list each read
+   under `## Disk reads beyond the pack`); without a pack, as in the closing gate, review in the full
+   mode and read the whole feature.
 3. Read the files you were given. Read them from disk, even if their content appears earlier in
    whatever context you were handed. With a named pack, the pack is the starting point and the
-   disk is the ground: read the disk whenever the pack is not enough.
+   disk is the ground: read the disk whenever the pack is not enough, by line range and never whole
+   for the files the skill forbids in pack mode.
 
 ## Hard constraints
 

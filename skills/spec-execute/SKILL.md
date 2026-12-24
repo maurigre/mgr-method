@@ -157,9 +157,11 @@ worst auditor of it. Cost never decides whether the gate runs.
   applied; quality/language idiom per the guide) → fix or, in doubt, ask → record (task,
   files, decisions, premises, result). Test task in a Java project → invoke `junit-clean`
   with the scope.
-- **Who reviews is not who wrote.** Send that per-task review to the `code-analyzer`, which
-  runs in the validation gate — its own context, reloaded from disk, without the conversation
-  that produced the code. The window that wrote an artifact carries the reasoning that
+- **Who reviews is not who wrote.** Commission the per-task review to `mgr-task-review`, which runs the
+  `code-analyzer` (`node {{MGR_RUNTIME}} agents task-review --json` gives its model and effort). If the
+  installation has no `mgr-task-review` (an old one), commission `mgr-review` instead and declare the
+  degradation in the log. The closing gate stays on `mgr-review`. Either agent reviews in its own
+  context, reloaded from disk, without the conversation that produced the code. The window that wrote an artifact carries the reasoning that
   produced its defect, and is the worst auditor of it. Where the engine cannot isolate the
   context, review anyway and say so in the log, as the `review` field: `degraded · reviewed in the authoring context`
   (a marked log accepts a `review` that starts with `independent` or `degraded`, nothing else). Declared
@@ -213,7 +215,7 @@ worst auditor of it. Cost never decides whether the gate runs.
   mgr-commission: <slug> <taskId> <role> <round>
   ```
 
-  `role` is `task` or `review`; `round` is an integer from 1, with no leading zero. The marker is how
+  `role` is `task`, `task-review` (the per-task review) or `review` (the closing gate); `round` is an integer from 1, with no leading zero. The marker is how
   the runtime finds the subagent transcript, so a commission without it cannot be measured. A new
   commission of the same task and role takes the **next** round number (2, then 3), never a number
   already used: after an interrupted commission, redo it with the next round, because two transcripts
@@ -222,7 +224,7 @@ worst auditor of it. Cost never decides whether the gate runs.
   When the commission ends, record its cost with the runtime instead of copying a number:
 
   ```text
-  node {{MGR_RUNTIME}} spec cost <slug> <taskId> --role <task|review> [--round <n>] [--determined <forma|decisao>] [--lines <n>] --write
+  node {{MGR_RUNTIME}} spec cost <slug> <taskId> --role <task|task-review|review> [--round <n>] [--determined <forma|decisao>] [--lines <n>] --write
   ```
 
   `--round` defaults to 1 and must be the round of the marker: a round no commission carries is
@@ -239,6 +241,10 @@ worst auditor of it. Cost never decides whether the gate runs.
   declaration of that degradation, with or without `--write`. With `--write`, the row is written with `—`
   in the four measured columns: the row stays, and no substitute value is ever written. `--json` prints
   the result as JSON.
+
+  With `--role task-review`, `spec cost` also prints a warning line when the reviewer read whole one of
+  the files that pack mode governs (counted in `fullReads`, which the JSON carries for every role). Put that warning in the task's log
+  block; it is reported after the fact and does not undo the review.
 
   The row has ten columns, and the four measured ones are separate counts that are never summed:
 

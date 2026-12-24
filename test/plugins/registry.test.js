@@ -367,7 +367,7 @@ test("override parcial de uma intenção não apaga o default do outro motor", (
 test("intenção desconhecida reprova dizendo quais existem", () => {
   const core = diretorioTemporario();
   writeConfig(core, { registries: [], agents: { revisao: {} } });
-  assert.throws(() => readAgents(core), /unknown agent intent\(s\): revisao \(expected drafting \| execution \| review\)/);
+  assert.throws(() => readAgents(core), /unknown agent intent\(s\): revisao \(expected drafting \| execution \| task-review \| review\)/);
 });
 
 test("a mensagem de erro nomeia o caminho REAL no config", () => {
@@ -605,7 +605,7 @@ test("intenção desconhecida é recusada, e nada é gravado", () => {
   const core = diretorioTemporario();
   writeConfig(core, { registries: [] });
   assert.throws(() => writeAgentPolicy(core, "revisao", { effort: "max" }),
-    /unknown agent intent: "revisao" \(expected drafting \| execution \| review\)/);
+    /unknown agent intent: "revisao" \(expected drafting \| execution \| task-review \| review\)/);
   assert.equal(Object.hasOwn(readConfig(core), "agents"), false, "config intocado");
 });
 

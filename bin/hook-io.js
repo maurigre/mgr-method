@@ -42,13 +42,18 @@ export const escreverSync = (fd, texto) => {
   return true;
 };
 
+export async function readStdinText() {
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 // O payload chega por stdin. Vazio e JSON inválido são entrada legítima de uma sessão estranha, não
 // erro do usuário: viram objeto vazio, e o gatilho desconhecido não bloqueia (`decide`).
 export async function lerPayload() {
-  const pedacos = [];
-  for await (const pedaco of process.stdin) pedacos.push(pedaco);
+  const text = await readStdinText();
   try {
-    return JSON.parse(Buffer.concat(pedacos).toString("utf8")) ?? {};
+    return JSON.parse(text) ?? {};
   } catch {
     return {};
   }

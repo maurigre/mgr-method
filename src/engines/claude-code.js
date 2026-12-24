@@ -64,11 +64,15 @@ export default {
   // importa; o import é ignorado em code span e bloco cercado; comentário HTML de bloco é removido antes
   // do contexto; import dentro do diretório de trabalho não pede aprovação.
   instructions: { file: ["CLAUDE.md"], constitution: "import" },
-  hookEvents: { sessionStart: "SessionStart" },
+  // `sessionResume` is the second SessionStart entry, for resumed sessions. Source values, read in
+  // https://code.claude.com/docs/en/hooks on 2026-12-17: "`resume` (`--resume`, `--continue`, `/resume`)"
+  // and "`fork`" (forked session); with either, the input also carries `seconds_since_last_response`,
+  // `context_tokens`, `prompt_cache_likely_expired` and `estimated_cache_write_usd` (v2.1.251 or later).
+  hookEvents: { sessionStart: "SessionStart", sessionResume: "SessionStart" },
   // O matcher é POR EVENTO, e não por motor: `startup` é do `SessionStart`, e o `PreCompact` filtra
   // por gatilho de compactação. Trocar um pelo outro faz o hook não disparar, em silêncio — é o
   // mesmo modo de falha do alias `view` que o gate do copilot sofreu em 2026-09-11.
-  hookMatchers: { sessionStart: "startup", preCompact: "manual|auto" },
+  hookMatchers: { sessionStart: "startup", sessionResume: "resume|fork", preCompact: "manual|auto" },
   // Timeout POR EVENTO, pela mesma razão do matcher. A doc declara, textualmente, "Seconds before
   // canceling (...) Defaults: 600 for `command`" — dez minutos. O `precompact` lê o stdin e espera
   // EOF, então sem teto uma invocação à mão fica pendurada. 15s é escolha de desenho, igual à do
@@ -76,7 +80,13 @@ export default {
   //
   // `null` no `sessionStart` de propósito: declarar um teto ali mudaria a entrada já instalada na
   // máquina de quem tem o MGR, e a invariante 8 desta fatia proíbe tocar o hook de sessão.
-  hookTimeouts: { sessionStart: null, preCompact: 15 },
+  // `sessionResume` gets 15s because it is a NEW entry; the same design choice as `preCompact`, not a measurement.
+  hookTimeouts: { sessionStart: null, sessionResume: 15, preCompact: 15 },
+  // Idle auto-compaction setting, as data. Source:
+  // https://code.claude.com/docs/en/settings-reference#idlecompaction (2026-12-17). Quoted:
+  //   "`false`: Claude Code doesn't compact while your session is idle or automatically on resume"
+  //   "The key requires Claude Code v2.1.290 or later."
+  idleCompaction: { key: "idleCompaction", value: false, source: "https://code.claude.com/docs/en/settings-reference#idlecompaction (2026-12-17)" },
   // `hookEvents` NÃO repete o evento de compactação: ele vem de `PRE_COMPACT`, que `compaction.event`
   // e o envelope leem. Duas fontes para o mesmo nome divergiriam, e o motor que preenchesse uma e
   // esquecesse a outra não receberia entrada nenhuma, em silêncio.
@@ -157,6 +167,26 @@ export default {
   transcripts: {
     projectDir: (root, home, configDir = `${home}/.claude`) =>
       `${configDir}/projects/${root.replace(/[^A-Za-z0-9]/g, "-")}`,
+  },
+  // Model families by default auto-compact window, as data. Source:
+  // https://code.claude.com/docs/en/model-config.md#default-auto-compact-thresholds (2026-12-17):
+  //   "Current models with a native 1M window compact near 400K tokens by default or later in some
+  //    cases. These models include the Fable models, Sonnet 5 and later, Haiku 5.5, and Opus 4.7
+  //    and later." and "Sonnet 4.6 and Opus 4.6 without extended context compact at the 200K
+  //    boundary". The regexes match the id shape (`claude-opus-5-5`, with an optional date or
+  //    `[1m]` suffix) and are anchored so that `claude-opus-4-20250514` is not read as minor 20. Haiku is matched
+  //    only at 5.5: the page writes "and later" for Sonnet and Opus, not for Haiku.
+  // A `[1m]` suffix on a 4.6 id is NOT read as extended context: the page gives no number for it, so
+  // it keeps the 200K boundary, the lowest documented point.
+  compactionDefaults: {
+    nativeOneMillion: [
+      /^claude-fable-/,
+      /^claude-sonnet-(?:[5-9]|[1-9]\d)(?!\d)/,
+      /^claude-haiku-5-5(?!\d)/,
+      /^claude-opus-(?:4-(?:[7-9]|[1-9]\d)|(?:[5-9]|[1-9]\d))(?!\d)/,
+    ],
+    fourSix: [/^claude-(?:sonnet|opus)-4-6(?!\d)/],
+    source: "https://code.claude.com/docs/en/model-config.md#default-auto-compact-thresholds (2026-12-17)",
   },
   capabilities: {
     agentModel: true,

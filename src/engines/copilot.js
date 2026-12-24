@@ -80,6 +80,8 @@ export default {
   // O teto já era 15s nos dois eventos deste motor; passou a DADO por evento, no lugar de literal
   // dentro do `hookEntry`, para que a entrada gravada continue byte a byte a mesma.
   hookTimeouts: { sessionStart: 15, preCompact: 15 },
+  // `null`: no documented idle compaction key for this engine; an invented key would be a guess (RN-2).
+  idleCompaction: null,
   hookEntry: (command, matcher, timeout) => ({
     type: "command",
     bash: command,

@@ -4,6 +4,7 @@ import { Buffer } from "node:buffer";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { specCost } from "../../src/commands/spec.js";
+import { COST_ROLE_INTENT } from "../../src/session/cost-record.js";
 import { getMessages } from "../../src/core/messages.js";
 import { parse } from "../../src/sdd/execution-parser.js";
 import { DISK_QUERIES } from "../../src/sdd/local-copy.js";
@@ -14,9 +15,11 @@ import {
   COST_REVIEW_ROW,
   COST_TRANSCRIPT,
   addSubagent,
+  assistantLine,
   claudeProjectDir,
   costUserLine,
   setupCostProject,
+  usage,
 } from "../helpers/cost-project.js";
 
 const messages = getMessages("en");
@@ -58,6 +61,8 @@ test("should answer the JSON of contract 3 for a measured row", () => {
     marker: COST_MARKER,
     measurement: { state: "measured", turns: 2, cacheRead: 300, cacheCreate: 5, output: 27, file },
     row: COST_REVIEW_ROW,
+    modelSource: "policy",
+    fullReads: [],
     reasons: [],
   });
 });
@@ -354,7 +359,7 @@ const INVALID_ARGUMENTS = [
   [["x", "P0.1"], { role: "review", lines: ABOVE_SAFE_MAX }, "--lines"],
 ];
 
-const EXPECTED = { "--role": ["task", "review"], "--round": "positive-integer", "--determined": ["forma", "decisao"], "--lines": "count" };
+const EXPECTED = { "--role": Object.keys(COST_ROLE_INTENT), "--round": "positive-integer", "--determined": ["forma", "decisao"], "--lines": "count" };
 const sentenceOf = (M, flag, flags) => (flag === "<slug> <task>"
   ? M.specCostNeedsArgs
   : M.specCostFlagInvalid(flag, flags[flag.slice(2)], EXPECTED[flag]));
@@ -399,8 +404,8 @@ test("should say that the flag is absent when the value is missing and name the 
   const project = setupCostProject();
   const english = run(project, ["x", "P0.1"], {});
   const portuguese = run(project, ["x", "P0.1"], {}, { M: messagesPt });
-  assert.ok(english.err[0].includes("--role is absent: expected task | review"), english.err[0]);
-  assert.ok(portuguese.err[0].includes("--role está ausente: esperado task | review"), portuguese.err[0]);
+  assert.ok(english.err[0].includes(`--role is absent: expected ${Object.keys(COST_ROLE_INTENT).join(" | ")}`), english.err[0]);
+  assert.ok(portuguese.err[0].includes(`--role está ausente: esperado ${Object.keys(COST_ROLE_INTENT).join(" | ")}`), portuguese.err[0]);
 });
 
 test("should say the missing slug and task in both languages with distinct sentences", () => {
@@ -410,4 +415,102 @@ test("should say the missing slug and task in both languages with distinct sente
   assert.deepEqual(english.err, [messages.errorPrefix(messages.specCostNeedsArgs)]);
   assert.deepEqual(portuguese.err, [messagesPt.errorPrefix(messagesPt.specCostNeedsArgs)]);
   assert.notEqual(messages.specCostNeedsArgs, messagesPt.specCostNeedsArgs);
+});
+
+const PLAN_PATH = "/repo/specs/x/04-plan.md";
+const PLAN_READ = { type: "tool_use", name: "Read", input: { file_path: PLAN_PATH } };
+const RANGED_PLAN_READ = { type: "tool_use", name: "Read", input: { file_path: PLAN_PATH, offset: 1, limit: 20 } };
+const TASK_REVIEW_MARKER = "mgr-commission: x P0.1 task-review 1";
+const transcriptWithMarker = (marker, ...reads) => [
+  costUserLine(marker),
+  assistantLine("m1", usage(1, 100, 5, 7)),
+  assistantLine("m1", usage(1, 100, 5, 7)),
+  JSON.stringify({ type: "assistant", timestamp: "2026-12-01T10:00:00Z", message: { id: "m2", content: reads, usage: usage(1, 200, 0, 20) } }),
+].join("\n");
+const transcriptWithReads = (...reads) => transcriptWithMarker(COST_MARKER, ...reads);
+const taskReviewWithReads = (...reads) => transcriptWithMarker(TASK_REVIEW_MARKER, ...reads);
+const rowFor = (project, M = messages) => JSON.parse(run(project, ["x", "P0.1"], { role: "task-review", json: true }, { M }).out[0]).row;
+
+test("should print the full-read line after the measured line when the transcript reads a governed file whole", () => {
+  const project = setupCostProject({ transcript: taskReviewWithReads(PLAN_READ, PLAN_READ) });
+  const { exitCode, out, err } = run(project, ["x", "P0.1"], { role: "task-review" });
+  assert.equal(exitCode, 0);
+  assert.deepEqual(out, [messages.specCostMeasured("P0.1", rowFor(project)), messages.specCostFullReads([{ file: "04-plan.md", count: 2 }])]);
+  assert.deepEqual(err, []);
+});
+
+test("should print the full-read line in the language of the messages", () => {
+  const project = setupCostProject({ transcript: taskReviewWithReads(PLAN_READ, PLAN_READ) });
+  const { out } = run(project, ["x", "P0.1"], { role: "task-review" }, { M: messagesPt });
+  assert.deepEqual(out, [messagesPt.specCostMeasured("P0.1", rowFor(project, messagesPt)), messagesPt.specCostFullReads([{ file: "04-plan.md", count: 2 }])]);
+  assert.notEqual(messagesPt.specCostFullReads([{ file: "04-plan.md", count: 2 }]), messages.specCostFullReads([{ file: "04-plan.md", count: 2 }]));
+  assert.ok(out[1].includes("04-plan.md ×2"), out[1]);
+});
+
+test("should print no full-read line for a per-task review that read every governed file by range", () => {
+  const project = setupCostProject({ transcript: taskReviewWithReads(RANGED_PLAN_READ) });
+  const { exitCode, out } = run(project, ["x", "P0.1"], { role: "task-review" });
+  assert.equal(exitCode, 0);
+  assert.deepEqual(out, [messages.specCostMeasured("P0.1", rowFor(project))]);
+});
+
+test("should print no full-read line for the gate", () => {
+  const project = setupCostProject({ transcript: transcriptWithReads(PLAN_READ, PLAN_READ) });
+  const { exitCode, out, err } = run(project, ["x", "P0.1"], { role: "review" });
+  assert.equal(exitCode, 0);
+  assert.deepEqual(out, [messages.specCostMeasured("P0.1", COST_REVIEW_ROW)]);
+  assert.deepEqual(err, []);
+});
+
+test("should send the full-read line to stderr with the JSON on stdout", () => {
+  const project = setupCostProject({ transcript: taskReviewWithReads(PLAN_READ) });
+  const { exitCode, out, err } = run(project, ["x", "P0.1"], { role: "task-review", json: true });
+  assert.equal(exitCode, 0);
+  assert.deepEqual(JSON.parse(out[0]).fullReads, [{ file: "04-plan.md", count: 1 }]);
+  assert.deepEqual(err, [messages.specCostFullReads([{ file: "04-plan.md", count: 1 }])]);
+});
+
+test("should answer the whole-file reads in the JSON with the file and the count", () => {
+  const project = setupCostProject({ transcript: transcriptWithReads(PLAN_READ, PLAN_READ) });
+  const { exitCode, out } = run(project, ["x", "P0.1"], { role: "review", json: true });
+  assert.equal(exitCode, 0);
+  assert.deepEqual(JSON.parse(out[0]).fullReads, [{ file: "04-plan.md", count: 2 }]);
+});
+
+test("should answer an empty list of whole-file reads in the JSON when the transcript has none", () => {
+  const project = setupCostProject({ transcript: transcriptWithReads(RANGED_PLAN_READ) });
+  const { exitCode, out } = run(project, ["x", "P0.1"], { role: "review", json: true });
+  assert.equal(exitCode, 0);
+  assert.deepEqual(JSON.parse(out[0]).fullReads, []);
+});
+
+test("should print the full-read line after the written line when writing", () => {
+  const project = setupCostProject({ transcript: taskReviewWithReads(PLAN_READ) });
+  const { exitCode, out } = run(project, ["x", "P0.1"], { role: "task-review", write: true });
+  assert.equal(exitCode, 0);
+  assert.deepEqual(out, [
+    messages.specCostWriting("P0.1", COST_LOG_PATH),
+    messages.specCostWritten("P0.1", COST_LOG_PATH),
+    messages.specCostFullReads([{ file: "04-plan.md", count: 1 }]),
+  ]);
+});
+
+test("should write the same row byte for byte with and without a whole-file read", () => {
+  const plain = setupCostProject();
+  const withReads = setupCostProject({ transcript: transcriptWithReads(PLAN_READ) });
+  const plainRun = run(plain, ["x", "P0.1"], { role: "review", write: true });
+  const readRun = run(withReads, ["x", "P0.1"], { role: "review", write: true });
+  assert.equal(plainRun.exitCode, 0);
+  assert.equal(readRun.exitCode, 0);
+  assert.equal(logOf(withReads), logOf(plain));
+  assert.equal(logOf(plain), COST_LOG.replace("| 5 |\n", `| 5 |\n${COST_REVIEW_ROW}\n`));
+});
+
+test("should name every cost role in the help of both languages", () => {
+  const roles = `--role ${Object.keys(COST_ROLE_INTENT).join("|")}`;
+  for (const language of ["en", "pt"]) {
+    const languageMessages = getMessages(language);
+    assert.ok(languageMessages.runtimeHelp.includes(roles), language);
+    assert.ok(languageMessages.help.includes(roles), language);
+  }
 });

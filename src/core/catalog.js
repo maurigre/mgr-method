@@ -147,6 +147,7 @@ export const RUNTIME_FILES = [
   "src/sdd/external-review.js",
   "src/sdd/findings.js",
   "src/sdd/handoff-state.js",
+  "src/sdd/internal-review.js",
   "src/sdd/local-copy.js",
   "src/sdd/plan-next.js",
   "src/sdd/plan-parser.js",

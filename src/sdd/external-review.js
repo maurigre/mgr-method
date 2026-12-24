@@ -122,7 +122,7 @@ function conferirLista(valor, schema, caminho) {
   return certo;
 }
 
-function conferirObjeto(valor, schema, caminho) {
+export function conferirObjeto(valor, schema, caminho) {
   if (!isPlainObject(valor)) return errado(caminho);
   const extra = Object.keys(valor).find((chave) => !Object.hasOwn(schema.properties, chave));
   if (extra !== undefined) return errado(`${caminho}.${extra}`);
@@ -298,9 +298,9 @@ export function reviewedPaths(changed) {
     .sort();
 }
 
-const sha256 = (conteudo) => createHash("sha256").update(conteudo).digest("hex");
+export const sha256 = (conteudo) => createHash("sha256").update(conteudo).digest("hex");
 
-const ehUtf8 = (bytes) => Buffer.from(bytes.toString("utf8"), "utf8").equals(bytes);
+export const ehUtf8 = (bytes) => Buffer.from(bytes.toString("utf8"), "utf8").equals(bytes);
 
 // O nome como o git o mostra com `core.quotePath`: entre aspas, com `\ooo` para o byte fora do ASCII
 // imprimível. É a forma legível de um nome que não cabe numa string UTF-8 (R4-P2).
@@ -414,7 +414,7 @@ export function staleFiles(revisados, atuais) {
 }
 
 const ENTRY_KINDS = ["review", "failure", "waiver"];
-const HEX64 = /^[0-9a-f]{64}$/;
+export const HEX64 = /^[0-9a-f]{64}$/;
 export const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const textoNaoVazio = (valor) => typeof valor === "string" && valor !== "";
 

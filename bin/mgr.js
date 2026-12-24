@@ -8,7 +8,7 @@ import * as bundle from "../src/core/bundle.js";
 import * as installer from "../src/install/installer.js";
 import * as catalogo from "../src/core/catalog.js";
 import { agents } from "../src/commands/agents.js";
-import { specArchive, specCost, specDone, specNext, specProgress, specReviewPack, specStatus, specValidate } from "../src/commands/spec.js";
+import { specArchive, specCommitCheck, specCost, specDone, specNext, specProgress, specReviewPack, specReviewed, specStatus, specValidate } from "../src/commands/spec.js";
 import { review } from "../src/commands/review.js";
 import { isEnabled } from "../src/sdd/review-run.js";
 import { createReviewIo } from "./review-io.js";
@@ -881,6 +881,8 @@ function cmdSpec(flags, positional) {
   if (sub === "progress") return specProgress(commandIo(flags, positional.slice(1)));
   if (sub === "cost") return specCost(commandIo(flags, positional.slice(1)));
   if (sub === "review-pack") return specReviewPack({ ...commandIo(flags, positional.slice(1)), reviewIo: createReviewIo() });
+  if (sub === "reviewed") return specReviewed({ ...commandIo(flags, positional.slice(1)), reviewIo: createReviewIo() });
+  if (sub === "commit-check") return specCommitCheck({ ...commandIo(flags, positional.slice(1)), reviewIo: createReviewIo() });
   console.error(M.errorPrefix(M.unknownCommand(`${COMANDO_SPEC} ${sub || ""}`.trim())));
   return 1;
 }

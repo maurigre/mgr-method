@@ -190,11 +190,13 @@ const deuCerto = (resultado) => (typeof resultado === "boolean" ? resultado : re
 
 // LOG-2: o git é subprocesso, então cada chamada ganha uma linha antes e outra depois. O núcleo recebe
 // este invólucro e não sabe que há log.
-export function gitComLog(git, io, M) {
+// The lines go to `out`, `io.out` by default; `spec reviewed` and `spec commit-check` pass the error output
+// when there is `--json`. Each new entry runs exactly one subprocess, so each has its own pair of lines.
+export function gitComLog(git, io, M, out = io.out) {
   const comLog = (nome, chamada) => (...argumentos) => {
-    io.out(M.reviewGitCalling(nome));
+    out(M.reviewGitCalling(nome));
     const resultado = chamada(...argumentos);
-    io.out(M.reviewGitCalled(nome, deuCerto(resultado)));
+    out(M.reviewGitCalled(nome, deuCerto(resultado)));
     return resultado;
   };
   return {
@@ -204,9 +206,15 @@ export function gitComLog(git, io, M) {
     dirty: comLog("status --porcelain", git.dirty),
     changedFiles: comLog("diff --name-only", git.changedFiles),
     treeAt: comLog("ls-tree -r", git.treeAt),
-    // Sem oid pedido a borda não roda o git; anunciar a chamada seria afirmar o que não aconteceu (LOG-1).
+    // Sem oid pedido a borda não roda o git; anunciar a chamada seria afirmar o que não aconteceu (LOG-2).
     objects: (cwd, oids) => (oids.length ? comLog("cat-file --batch", git.objects)(cwd, oids) : git.objects(cwd, oids)),
     submoduleHead: comLog("rev-parse --show-toplevel HEAD", git.submoduleHead),
+    changed: comLog("status --porcelain", git.changed),
+    stagedNames: comLog("diff --cached --name-only", git.stagedNames),
+    index: comLog("ls-files -s", git.index),
+    // With no path the border runs no git; announcing the call would claim a subprocess that never ran (LOG-2).
+    blobOids: (cwd, paths) => (paths.length ? comLog("hash-object", git.blobOids)(cwd, paths) : git.blobOids(cwd, paths)),
+    toplevel: comLog("rev-parse --show-toplevel", git.toplevel),
   };
 }
 

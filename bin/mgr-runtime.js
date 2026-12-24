@@ -13,7 +13,7 @@ import { instructions } from "../src/commands/instructions.js";
 import { origin } from "../src/commands/origin.js";
 import { review } from "../src/commands/review.js";
 import { sddCheck } from "../src/commands/sdd-check.js";
-import { specArchive, specCost, specDone, specNext, specProgress, specReviewPack, specStatus, specValidate } from "../src/commands/spec.js";
+import { specArchive, specCommitCheck, specCost, specDone, specNext, specProgress, specReviewPack, specReviewed, specStatus, specValidate } from "../src/commands/spec.js";
 import { PACKAGE_COMMANDS, RUNTIME_COMMANDS, checkFlags, parseArgs, resolveEntry } from "../src/core/cli-args.js";
 import { get as engineDescriptor, ids as engineIds } from "../src/engines/index.js";
 import { readManifest, readUserLanguage } from "../src/install/manifest.js";
@@ -48,7 +48,12 @@ function specCommand(base, positional) {
   // review-pack reads the repository through it to build the pack.
   const markDone = (context) => specDone({ ...context, reviewIo: createReviewIo() });
   const reviewPack = (context) => specReviewPack({ ...context, reviewIo: createReviewIo() });
-  const table = { status: specStatus, validate: specValidate, next: specNext, initials, archive: arquivar, done: markDone, progress: specProgress, cost: specCost, "review-pack": reviewPack };
+  const reviewed = (context) => specReviewed({ ...context, reviewIo: createReviewIo() });
+  const commitCheck = (context) => specCommitCheck({ ...context, reviewIo: createReviewIo() });
+  const table = {
+    status: specStatus, validate: specValidate, next: specNext, initials, archive: arquivar, done: markDone, progress: specProgress,
+    cost: specCost, "review-pack": reviewPack, reviewed, "commit-check": commitCheck,
+  };
   if (!Object.hasOwn(table, sub ?? "")) {
     console.error(base.M.runtimeUnknownSpecSub(sub || ""));
     return 1;

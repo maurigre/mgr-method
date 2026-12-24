@@ -110,6 +110,8 @@ const PACOTE = [
   { entrada: "spec progress", argv: ["spec", "progress", "x", "--write", "--json"] },
   { entrada: "spec review-pack", argv: ["spec", "review-pack", "x", "P0.1", "--json"] },
   { entrada: "spec cost", argv: ["spec", "cost", "x", "P0.1", "--role", "task", "--round", "1", "--determined", "forma", "--lines", "1", "--write", "--json"], prepare: prepareCostScenario },
+  { entrada: "spec reviewed", argv: ["spec", "reviewed", "x", "P0.1", "--degraded", "no isolated reviewer", "--json"] },
+  { entrada: "spec commit-check", argv: ["spec", "commit-check", "x", "--json"] },
 ];
 
 const DO_RUNTIME = [
@@ -139,6 +141,8 @@ const DO_RUNTIME = [
   { entrada: "spec progress", argv: ["spec", "progress", "x", "--write", "--json"] },
   { entrada: "spec review-pack", argv: ["spec", "review-pack", "x", "P0.1", "--json"] },
   { entrada: "spec cost", argv: ["spec", "cost", "x", "P0.1", "--role", "task", "--round", "1", "--determined", "forma", "--lines", "1", "--write", "--json"], prepare: prepareCostScenario },
+  { entrada: "spec reviewed", argv: ["spec", "reviewed", "x", "P0.1", "--degraded", "no isolated reviewer", "--json"] },
+  { entrada: "spec commit-check", argv: ["spec", "commit-check", "x", "--json"] },
 ];
 
 // Toda invocação leva `--user-language en`: a guarda também prova que a flag global passa pelos pontos de

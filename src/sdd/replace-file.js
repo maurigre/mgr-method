@@ -8,11 +8,12 @@ import { DISK_QUERIES, ancestorsChange, readLocalCopy } from "./local-copy.js";
 
 const DISK = { writeFileSync, closeSync, renameSync, rmSync };
 
-// The reread against the first read: `original: null` means the file was absent, and it has to be absent
-// again, so one created in between is a change too; otherwise it has to be the same regular file, byte for byte.
+// The reread against the first read, an explicit union (DES-1, amendment of the closing gate): `{ kind: "absent" }`
+// has to be absent again, so one created in between is a change too; `{ kind: "file", content }` has to be the
+// same regular file, byte for byte.
 function foundAsRead(again, original) {
-  if (original === null) return again.kind === "absent";
-  return again.kind === "file" && again.content.equals(original);
+  if (original.kind === "absent") return again.kind === "absent";
+  return again.kind === "file" && again.content.equals(original.content);
 }
 
 // The file is reread and compared byte for byte with the first read, and its ancestors by identity with the
@@ -47,14 +48,18 @@ export function replaceFile(repo, { file, ancestors, original, text }, injected 
   let descriptor;
   let created = false;
   try {
-    // A file that was absent is born with the default mode of the open (`0o666` minus the umask); one that
-    // existed keeps its bits.
-    const mode = original === null ? undefined : lstatSync(absolute).mode & 0o777;
-    // Exclusive create, which never follows a link; the bits of a file that existed go through the descriptor,
-    // because the `mode` of the open goes through the umask and a path could be swapped for a link in between.
-    descriptor = openSync(temporary, "wx", mode);
-    created = true;
-    if (mode !== undefined) fchmodSync(descriptor, mode);
+    // Exclusive create, which never follows a link. A file that was absent is born with the default mode of the
+    // open (`0o666` minus the umask); the bits of a file that existed go through the descriptor, because the
+    // `mode` of the open goes through the umask and a path could be swapped for a link in between.
+    if (original.kind === "absent") {
+      descriptor = openSync(temporary, "wx");
+      created = true;
+    } else {
+      const mode = lstatSync(absolute).mode & 0o777;
+      descriptor = openSync(temporary, "wx", mode);
+      created = true;
+      fchmodSync(descriptor, mode);
+    }
     disk.writeFileSync(descriptor, text);
     // The descriptor leaves the variable BEFORE the close, so a failed close is never retried: Linux
     // releases it early in the close, and `close(2)` says "Retrying the close() after a failure return is

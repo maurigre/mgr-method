@@ -16,7 +16,7 @@ const repoWithFeatureFolder = () => {
   return repo;
 };
 
-const absentTarget = (repo) => ({ file: FILE, ancestors: ancestorsOf(repo, FILE).ids, original: null, text: TEXT });
+const absentTarget = (repo) => ({ file: FILE, ancestors: ancestorsOf(repo, FILE).ids, original: { kind: "absent" }, text: TEXT });
 
 const defaultMode = (repo) => {
   const probe = path.join(repo, "probe");

@@ -608,7 +608,7 @@ export function planReviewPack(root, { slug, task, git }, messages) {
 }
 
 // The current copy of the pack: `{state: "absent", ancestors}`, `{state: "regular", original, ancestors}` or
-// `{state: "refused", code}`. The `original: null` of the `replaceFile` contract appears only in the call to it.
+// `{state: "refused", code}`. The `replaceFile` union (`{ kind: "absent" }` or `{ kind: "file", content }`) is built only in the call to it.
 function packCopy(root, file) {
   const current = readState(root, file);
   if (current.state === "regular") return { state: "regular", original: current.content, ancestors: current.ancestors };
@@ -627,7 +627,7 @@ export function writeReviewPack(root, { file, text }, injected = {}) {
     mkdirSync(path.join(root, path.posix.dirname(file)), { recursive: true });
     const copy = packCopy(root, file);
     if (copy.state === "refused") return writeFailure(copy.code, file);
-    const original = copy.state === "absent" ? null : copy.original;
+    const original = copy.state === "absent" ? { kind: "absent" } : { kind: "file", content: copy.original };
     const replaced = replaceFile(root, { file, ancestors: copy.ancestors, original, text }, injected);
     if (replaced.outcome === "written") return { state: "written" };
     return writeFailure(replaced.cause === "no-permission" ? "no-permission" : "write-failed", file);

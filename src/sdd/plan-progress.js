@@ -233,7 +233,7 @@ function refusal(code, slug, file) {
 
 // Only a slug `slugs(repo)` lists is a feature (DT-1; P0.1 f): `..`, `a/b` and `archive` never become a path.
 // A `specs/` that cannot be listed is a refusal too.
-function slugRefusals(repo, slug) {
+export function slugRefusals(repo, slug) {
   const known = lookupUnlessChanged(() => slugs(repo));
   if (known === ACCESS_DENIED) return [{ code: REASONS.noPermission, file: SPECS_DIR }];
   return Array.isArray(known) && known.includes(slug) ? [] : [{ code: REASONS.noPlan, slug }];
@@ -320,7 +320,7 @@ const CAUSE_REFUSALS = Object.freeze({
 // the reread, the comparison of the ancestors and the `rename` live there. `injected` passes through, only in
 // the tests, to make the write or the reread fail.
 function writePlan(repo, plan, injected = {}) {
-  const replaced = replaceFile(repo, { file: plan.file, ancestors: plan.ancestors, original: plan.original, text: plan.text }, injected);
+  const replaced = replaceFile(repo, { file: plan.file, ancestors: plan.ancestors, original: { kind: "file", content: plan.original }, text: plan.text }, injected);
   if (replaced.outcome === "written") return { outcome: "written", file: plan.file };
   const reason = { code: CAUSE_REFUSALS[replaced.cause], file: plan.file };
   return { outcome: "refused", reasons: [replaced.error === undefined ? reason : { ...reason, error: replaced.error }] };

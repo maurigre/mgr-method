@@ -146,7 +146,7 @@ export function writeHandoffState(repo, file, block, injected = {}) {
   const updated = withHandoffState(before, block);
   if (updated.refused) return refusal({ code: updated.refused, file });
   const { text } = updated;
-  const original = current.state === "regular" ? current.original : null;
+  const original = current.state === "regular" ? { kind: "file", content: current.original } : { kind: "absent" };
   const replaced = replaceFile(repo, { file, ancestors: current.ancestors, original, text }, injected);
   if (replaced.outcome === "written") return { outcome: "written", file };
   const reason = { code: CAUSE_REFUSALS[replaced.cause], file };

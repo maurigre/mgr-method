@@ -385,7 +385,7 @@ export function applyCost(repo, plan, headerLine, injected = {}) {
   if (!Buffer.from(logText, "utf8").equals(read.content)) return refusal({ code: "write-failed", file, error: "not-utf8" });
   const appended = appendCostRow(logText, plan.row, headerLine);
   if (appended.state === "refused") return refusal({ code: appended.code });
-  const replaced = replaceFile(repo, { file, ancestors: read.ancestors, original: read.content, text: appended.text }, injected);
+  const replaced = replaceFile(repo, { file, ancestors: read.ancestors, original: { kind: "file", content: read.content }, text: appended.text }, injected);
   if (replaced.outcome === "written") return { outcome: "written", file };
   const reason = { code: CAUSE_REFUSAL[replaced.cause], file };
   return refusal(replaced.error === undefined ? reason : { ...reason, error: replaced.error });

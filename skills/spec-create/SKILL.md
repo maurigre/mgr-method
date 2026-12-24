@@ -208,7 +208,14 @@ planning again.
 
 ### Phase 6 — Completion (`06-completion.md`)
 Summary of what changed · tests (green?) · INCREMENTAL update of `/docs/sdd/` (diff)
-· links to created ADRs · pending items. **Commit (with confirmation, never automatic):**
+· links to created ADRs · pending items.
+**Before the commit: `commit-check`.** Before displaying the commit message and asking, run
+`node {{MGR_RUNTIME}} spec commit-check <slug>`. On exit 1, do not ask: show the refusal, send the
+paths it names to an independent review (`mgr-review`, which did not write them), record that review
+with `node {{MGR_RUNTIME}} spec reviewed <slug> <taskId>` (or `--degraded <reason>`, with the reason
+declared) and run the check again. Stage each reviewed file whole: a partial staging is refused. A
+review that covers more than one task is recorded with the plan task that asked for it.
+**Commit (with confirmation, never automatic):**
 if the policy is enabled, PREPARE the commit per the `### Commits` rules of the CONSTITUTION
 (header limit from `Commit header max:` — absent or `[TO CONFIRM]`: the header limit written in
 §5; more than one number or unclear → STOP and ask; none → 72; the what not the how), DISPLAY message + files and ASK; execute

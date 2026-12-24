@@ -4,6 +4,19 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
 
 ## [Não lançado]
 ### Adicionado
+- **`spec reviewed <slug> <taskId> [--degraded <razão>]` e `spec commit-check <slug>`** (fatia
+  `review-proof-by-hash`, ADR-0042), na CLI do pacote e no runtime do projeto, com `--json` nos dois. O
+  `spec reviewed` grava em `specs/<slug>/internal-review.json` cada arquivo fora de `specs/` alterado contra
+  o HEAD, com o `sha256` da cópia local e o `oid` que o git daria a ele (`deleted` para o removido, também
+  o tirado do índice com `git rm --cached`, e o `commit` para o submódulo), e recusa com exit 1, sem gravar, com
+  um destes códigos: `no-plan`, `not-a-regular-file`, `no-permission`, `unknown-task`,
+  `degraded-needs-reason`, `internal-review-invalid`, `not-a-git-repo`, `not-repo-root`, `nothing-changed`,
+  `path-not-utf8`, `path-unsafe`, `unreadable-path`, `changed-while-recording`, `internal-review-changed` e
+  `write-failed`. O `spec commit-check` nunca grava: compara o `oid` de cada arquivo preparado fora de
+  `specs/` com a entrada mais recente que o lista, e recusa com exit 1 com `no-plan`, `no-permission`,
+  `internal-review-invalid`, `not-a-git-repo`, `not-repo-root`, `path-not-utf8`, `index-unmerged`,
+  `uncovered` e `changed-after-review`. As skills `spec-create` e `spec-execute` passam a rodá-lo antes de
+  pedir o commit (provado por `test/conteudo/review-proof-by-hash.test.js`).
 - **`spec done <slug> <taskId>` e `spec progress <slug> [--write]`** (fatia `task-progress-log`), na CLI do
   pacote e no runtime do projeto (CA-10). O `spec done` marca a task `done` e regenera o bloco de progresso
   do `04-plan.md` numa gravação só (CA-3), e recusa com exit 1, sem mudar o plano (CA-4), com um destes

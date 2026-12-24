@@ -9,6 +9,13 @@ import { renderText } from "./ui-text.js";
 // (flag > manifesto > locale) e passa a tabela pronta via getMessages().
 
 // A montagem do texto da migração do `reviewGate` (ADR-0031) é uma só; cada idioma dá só os rótulos.
+// One whole sentence per state of the reader (`UNREADABLE_STATES`); a state with no sentence fails loud instead of
+// printing `undefined` (the precedent of `prov-rules.js`).
+const stateSentence = (sentences, state) => {
+  if (!Object.hasOwn(sentences, state)) throw new Error(`no sentence for the state ${state}`);
+  return sentences[state];
+};
+
 function migrationText({ kept, replaced }, { head, keptLabel, replacedLabel, none }) {
   const fmt = ({ field, value }) => `${field}=${JSON.stringify(value)}`;
   const troca = ({ field, from, to }) => `${field} ${JSON.stringify(from)} -> ${JSON.stringify(to)}`;
@@ -455,6 +462,8 @@ const en = ({ invocation, lifecycle }) => ({
     "  spec status|validate|next|initials",
     "  spec archive <slug> [--date YYYY-MM-DD] · spec status --archived",
     "  spec done <slug> <task> [--json] · spec progress <slug> [--write] [--json]",
+    "  spec reviewed <slug> <task> [--degraded <why>] [--json]",
+    "  spec commit-check <slug> [--json]",
     "  review external <slug> --base <ref> · review status [--json]",
     "  spec initials set <value>",
     "  agents [<intent>|set|apply]",
@@ -595,6 +604,50 @@ specArchiveDone: (from, to) => `archived: ${from} → ${to}`,
   specProgressCurrent: (file) => `the progress list is already current: ${file}`,
   specDoneNeedsArgs: `\`${invocation} spec done\` needs the feature slug and the task id: the plan it changes is never decided by the current directory`,
   specProgressNeedsSlug: `\`${invocation} spec progress\` needs the feature slug: the plan it reads and writes is never decided by the current directory`,
+  specReviewedNeedsArgs: `\`${invocation} spec reviewed\` needs the feature slug and the id of the task whose review it records: the proof it writes is never decided by the current directory`,
+  specReviewedRecording: (task, file) => `recording the review of ${task}: ${file}`,
+  specReviewedRecorded: (task, file) => `review of ${task} recorded: ${file}`,
+  specReviewedUnchanged: (task) => `the review of ${task} is already the last one recorded for these same files: nothing was written`,
+  specReviewedRefused: (slug, task) => `the review of ${task} was not recorded in \`${slug}\` — the proof was not changed`,
+  specReviewedNoPlan: (reason) => `  no plan: \`${reason.slug}\` is not a feature with 04-plan.md in specs/`,
+  specReviewedNotARegularFile: (reason) => `  ${reason.file} is not a regular file inside real directories: it is not read`,
+  specReviewedNoPermission: (reason) => `  no permission to read ${reason.file}`,
+  specReviewedUnknownTask: (reason) => `  the plan has no task ${reason.task}`,
+  specReviewedDegradedNeedsReason: () => "  --degraded needs a reason with some text: say why the review is not independent",
+  specReviewedInternalReviewInvalid: (reason) => (reason.state === undefined ? `  ${reason.file} is not a valid internal review proof (first wrong field: ${reason.detail}): it is never overwritten; fix or remove it by hand` : stateSentence({
+    "unexpected-type": `  ${reason.file} cannot be read (it is not a regular file): it is never overwritten; fix or remove it by hand`,
+    "no-permission": `  ${reason.file} cannot be read (no permission to read it): it is never overwritten; fix the permission and run again`,
+    "ancestor-swapped": `  ${reason.file} cannot be read (a folder above it is not a real directory): it is never overwritten; fix the folder and run again`,
+  }, reason.state)),
+  specReviewedNotAGitRepo: () => "  the project root is not a git work tree, or git did not answer: the changed files cannot be listed or hashed",
+  specReviewedNotRepoRoot: () => "  the project root is not the root of its git work tree: the paths git gives would not match the files read",
+  specReviewedNothingChanged: () => "  no file outside specs/ changed against HEAD: there is nothing to record",
+  specReviewedPathNotUtf8: (reason) => `  these changed names are not UTF-8 and cannot be recorded: ${reason.paths.join(", ")}`,
+  specReviewedPathUnsafe: (reason) => `  these changed paths are not safe relative paths and are not read: ${reason.paths.join(", ")}`,
+  specReviewedUnreadablePath: (reason) => reason.paths.map(({ path, state }) => stateSentence({
+    "unexpected-type": `  ${path} is neither a regular file nor a submodule (a symbolic link, a directory, a FIFO): its content cannot be recorded`,
+    "no-permission": `  ${path} cannot be read (no permission to read it): its content cannot be recorded`,
+    "ancestor-swapped": `  ${path} cannot be read (a folder above it is not a real directory): its content cannot be recorded`,
+  }, state)).join("\n"),
+  specReviewedChangedWhileRecording: (reason) => `  these files changed while the review was recorded: ${reason.paths.join(", ")}; run it again`,
+  specReviewedInternalReviewChanged: (reason) => `  ${reason.file} changed while the command ran: run it again`,
+  specReviewedWriteFailed: (reason) => `  could not write ${reason.file} (${reason.error})`,
+  specCommitCheckNeedsArgs: `\`${invocation} spec commit-check\` needs the feature slug: the proof it checks is never decided by the current directory`,
+  specCommitCheckCovered: (count) => `every staged file outside specs/ is covered by its most recent recorded review (files checked: ${count})`,
+  specCommitCheckRefused: (slug) => `do not commit: it could not be confirmed that the staged files are covered by the reviews recorded in \`${slug}\``,
+  specCommitCheckNoPlan: (reason) => `  \`${reason.slug}\` is not an active feature in specs/`,
+  specCommitCheckNoPermission: (reason) => `  no permission to read ${reason.file}`,
+  specCommitCheckInternalReviewInvalid: (reason) => (reason.state === undefined ? `  ${reason.file} is not a valid internal review proof (first wrong field: ${reason.detail}): no review can be checked against it` : stateSentence({
+    "unexpected-type": `  ${reason.file} cannot be read (it is not a regular file): no review can be checked against it`,
+    "no-permission": `  ${reason.file} cannot be read (no permission to read it): no review can be checked against it`,
+    "ancestor-swapped": `  ${reason.file} cannot be read (a folder above it is not a real directory): no review can be checked against it`,
+  }, reason.state)),
+  specCommitCheckNotAGitRepo: () => "  the project root is not a git work tree, or git did not answer: the staged files cannot be listed",
+  specCommitCheckNotRepoRoot: () => "  the project root is not the root of its git work tree: the staged paths would not match the reviewed ones",
+  specCommitCheckPathNotUtf8: (reason) => `  these staged names are not UTF-8 and no review can cover them: ${reason.paths.join(", ")}`,
+  specCommitCheckUncovered: (reason) => `  staged with no recorded review: ${reason.paths.join(", ")}; review them and run \`${invocation} spec reviewed\``,
+  specCommitCheckChangedAfterReview: (reason) => `  staged with other content than the one reviewed: ${reason.paths.join(", ")}; review them again`,
+  specCommitCheckIndexUnmerged: (reason) => `  the index has an unresolved conflict in: ${reason.paths.join(", ")}; resolve it before the commit`,
   specStatusArchivedLine: (date, slug) => `  ${date}  ${slug}`,
   specStatusArchivedUnrecognized: (name) => `  ${name}  (name outside YYYY-MM-DD-<slug>)`,
   specStatusArchivedEmpty: (dir) => `no archived feature in ${dir}`,
@@ -752,6 +805,8 @@ Usage: mgr <command> [options]
   spec archive     moves a finished feature to specs/archive/ (<slug> [--date YYYY-MM-DD]); spec status --archived lists them
   spec done        marks a plan task done and regenerates the progress list (<slug> <task>, --json)
   spec progress    the progress list derived from the status of the tasks (<slug>, --write, --json)
+  spec reviewed    records the hash of each changed file as reviewed for a task (<slug> <task>, --degraded <why>, --json)
+  spec commit-check  confirms each staged file outside specs/ is covered by a recorded review (<slug>, --json)
   review           external review by another provider, off by default (enable | disable | consent |
                    revoke | set --model --effort | status | external <slug> --base <ref> |
                    waive <slug> --reason <why>)
@@ -1453,6 +1508,8 @@ const ptBR = ({ invocation, lifecycle }) => ({
     "  spec status|validate|next|initials",
     "  spec archive <slug> [--date AAAA-MM-DD] · spec status --archived",
     "  spec done <slug> <task> [--json] · spec progress <slug> [--write] [--json]",
+    "  spec reviewed <slug> <task> [--degraded <motivo>] [--json]",
+    "  spec commit-check <slug> [--json]",
     "  review external <slug> --base <ref> · review status [--json]",
     "  spec initials set <valor>",
     "  agents [<intencao>|set|apply]",
@@ -1593,6 +1650,50 @@ specArchiveDone: (from, to) => `arquivada: ${from} → ${to}`,
   specProgressCurrent: (file) => `a lista de progresso já está em dia: ${file}`,
   specDoneNeedsArgs: `\`${invocation} spec done\` precisa do slug da feature e do id da task: o plano que ele altera nunca é decidido pelo diretório atual`,
   specProgressNeedsSlug: `\`${invocation} spec progress\` precisa do slug da feature: o plano que ele lê e grava nunca é decidido pelo diretório atual`,
+  specReviewedNeedsArgs: `\`${invocation} spec reviewed\` precisa do slug da feature e do id da task cuja revisão ele registra: a prova que ele grava nunca é decidida pelo diretório atual`,
+  specReviewedRecording: (task, file) => `registrando a revisão de ${task}: ${file}`,
+  specReviewedRecorded: (task, file) => `revisão de ${task} registrada: ${file}`,
+  specReviewedUnchanged: (task) => `a revisão de ${task} já é a última registrada para estes mesmos arquivos: nada foi gravado`,
+  specReviewedRefused: (slug, task) => `a revisão de ${task} não foi registrada em \`${slug}\` — a prova não foi alterada`,
+  specReviewedNoPlan: (reason) => `  não há plano: \`${reason.slug}\` não é uma fatia com 04-plan.md em specs/`,
+  specReviewedNotARegularFile: (reason) => `  ${reason.file} não é um arquivo comum dentro de diretórios de verdade: ele não é lido`,
+  specReviewedNoPermission: (reason) => `  sem permissão para ler ${reason.file}`,
+  specReviewedUnknownTask: (reason) => `  o plano não tem a task ${reason.task}`,
+  specReviewedDegradedNeedsReason: () => "  o --degraded precisa de uma razão com algum texto: diga por que a revisão não é independente",
+  specReviewedInternalReviewInvalid: (reason) => (reason.state === undefined ? `  ${reason.file} não é uma prova de revisão interna válida (primeiro campo errado: ${reason.detail}): ele nunca é sobrescrito; corrija ou remova à mão` : stateSentence({
+    "unexpected-type": `  ${reason.file} não pode ser lido (não é um arquivo comum): ele nunca é sobrescrito; corrija ou remova à mão`,
+    "no-permission": `  ${reason.file} não pode ser lido (sem permissão de leitura): ele nunca é sobrescrito; corrija a permissão e rode de novo`,
+    "ancestor-swapped": `  ${reason.file} não pode ser lido (uma pasta acima dele não é um diretório de verdade): ele nunca é sobrescrito; corrija a pasta e rode de novo`,
+  }, reason.state)),
+  specReviewedNotAGitRepo: () => "  a raiz do projeto não é uma árvore de trabalho do git, ou o git não respondeu: os arquivos alterados não podem ser listados nem ter o hash calculado",
+  specReviewedNotRepoRoot: () => "  a raiz do projeto não é a raiz da sua árvore de trabalho do git: os caminhos que o git dá não corresponderiam aos arquivos lidos",
+  specReviewedNothingChanged: () => "  nenhum arquivo fora de specs/ mudou em relação ao HEAD: não há o que registrar",
+  specReviewedPathNotUtf8: (reason) => `  estes nomes alterados não são UTF-8 e não podem ser registrados: ${reason.paths.join(", ")}`,
+  specReviewedPathUnsafe: (reason) => `  estes caminhos alterados não são caminhos relativos seguros e não são lidos: ${reason.paths.join(", ")}`,
+  specReviewedUnreadablePath: (reason) => reason.paths.map(({ path, state }) => stateSentence({
+    "unexpected-type": `  ${path} não é arquivo comum nem submódulo (um link simbólico, um diretório, um FIFO): o conteúdo dele não pode ser registrado`,
+    "no-permission": `  ${path} não pode ser lido (sem permissão de leitura): o conteúdo dele não pode ser registrado`,
+    "ancestor-swapped": `  ${path} não pode ser lido (uma pasta acima dele não é um diretório de verdade): o conteúdo dele não pode ser registrado`,
+  }, state)).join("\n"),
+  specReviewedChangedWhileRecording: (reason) => `  estes arquivos mudaram enquanto a revisão era registrada: ${reason.paths.join(", ")}; rode de novo`,
+  specReviewedInternalReviewChanged: (reason) => `  ${reason.file} mudou enquanto o comando rodava: rode de novo`,
+  specReviewedWriteFailed: (reason) => `  não foi possível gravar ${reason.file} (${reason.error})`,
+  specCommitCheckNeedsArgs: `\`${invocation} spec commit-check\` precisa do slug da feature: a prova que ele confere nunca é decidida pelo diretório atual`,
+  specCommitCheckCovered: (count) => `todo arquivo preparado fora de specs/ está coberto pela revisão registrada mais recente (arquivos conferidos: ${count})`,
+  specCommitCheckRefused: (slug) => `não faça o commit: não foi possível confirmar que os arquivos preparados estão cobertos pelas revisões registradas em \`${slug}\``,
+  specCommitCheckNoPlan: (reason) => `  \`${reason.slug}\` não é uma fatia ativa em specs/`,
+  specCommitCheckNoPermission: (reason) => `  sem permissão para ler ${reason.file}`,
+  specCommitCheckInternalReviewInvalid: (reason) => (reason.state === undefined ? `  ${reason.file} não é uma prova de revisão interna válida (primeiro campo errado: ${reason.detail}): nenhuma revisão pode ser conferida contra ele` : stateSentence({
+    "unexpected-type": `  ${reason.file} não pode ser lido (não é um arquivo comum): nenhuma revisão pode ser conferida contra ele`,
+    "no-permission": `  ${reason.file} não pode ser lido (sem permissão de leitura): nenhuma revisão pode ser conferida contra ele`,
+    "ancestor-swapped": `  ${reason.file} não pode ser lido (uma pasta acima dele não é um diretório de verdade): nenhuma revisão pode ser conferida contra ele`,
+  }, reason.state)),
+  specCommitCheckNotAGitRepo: () => "  a raiz do projeto não é uma árvore de trabalho do git, ou o git não respondeu: os arquivos preparados não podem ser listados",
+  specCommitCheckNotRepoRoot: () => "  a raiz do projeto não é a raiz da sua árvore de trabalho do git: os caminhos preparados não corresponderiam aos revisados",
+  specCommitCheckPathNotUtf8: (reason) => `  estes nomes preparados não são UTF-8 e nenhuma revisão pode cobri-los: ${reason.paths.join(", ")}`,
+  specCommitCheckUncovered: (reason) => `  preparados sem revisão registrada: ${reason.paths.join(", ")}; revise-os e rode \`${invocation} spec reviewed\``,
+  specCommitCheckChangedAfterReview: (reason) => `  preparados com conteúdo diferente do revisado: ${reason.paths.join(", ")}; revise-os de novo`,
+  specCommitCheckIndexUnmerged: (reason) => `  o índice tem um conflito não resolvido em: ${reason.paths.join(", ")}; resolva-o antes do commit`,
   specStatusArchivedLine: (date, slug) => `  ${date}  ${slug}`,
   specStatusArchivedUnrecognized: (name) => `  ${name}  (nome fora de AAAA-MM-DD-<slug>)`,
   specStatusArchivedEmpty: (dir) => `nenhuma feature arquivada em ${dir}`,
@@ -1750,6 +1851,8 @@ Uso: mgr <comando> [opções]
   spec archive     move uma feature concluída para specs/archive/ (<slug> [--date AAAA-MM-DD]); spec status --archived lista as arquivadas
   spec done        marca uma task do plano como concluída e regenera a lista de progresso (<slug> <task>, --json)
   spec progress    a lista de progresso derivada do status das tasks (<slug>, --write, --json)
+  spec reviewed    registra o hash de cada arquivo alterado como revisado para uma task (<slug> <task>, --degraded <motivo>, --json)
+  spec commit-check  confere se cada arquivo preparado fora de specs/ está coberto por uma revisão registrada (<slug>, --json)
   review           revisão externa por outro fornecedor, desligada por padrão (enable | disable |
                    consent | revoke | set --model --effort | status | external <slug> --base <ref> |
                    waive <slug> --reason <motivo>)

@@ -1286,3 +1286,61 @@ for (const language of IDIOMAS) {
     exigirChavesNoIdioma(language, result.out, chavesDosTextos(findings), [repo], "PLAN-7 and EXEC in spec validate");
   });
 }
+
+import { gitIn, writeCommandPlans } from "../helpers/review-proof-git.js";
+
+const REVIEW_PROOF_KEYS = /^(errorPrefix|specReviewed|specCommitCheck)/;
+const REVIEW_PROOF_FILE = "specs/x/internal-review.json";
+
+const ONLY_IN = Object.freeze({
+  en: ["the", "and", "them", "with", "was", "not", "has", "staged", "nothing", "against"],
+  "pt-BR": ["não", "sem", "uma", "foi", "nenhum", "está", "rode", "revise-os", "registrada", "preparados", "nada", "contra"],
+});
+const wordsOf = (text) => new Set(text.toLowerCase().match(/\p{L}[\p{L}'-]*/gu) ?? []);
+
+const requireNoWordOfTheOtherLanguage = (language, outputs, repo) => {
+  const foreign = ONLY_IN[OUTRO[language]];
+  const ownTable = wordsOf(corpoDe(language));
+  assert.deepEqual(foreign.filter((word) => ownTable.has(word)), [], `words of ${OUTRO[language]} in the ${language} table`);
+  const shown = wordsOf(mascarar(outputs.join("\n"), [repo]));
+  assert.deepEqual(foreign.filter((word) => shown.has(word)), [], `words of ${OUTRO[language]} in the ${language} output`);
+};
+
+const reviewProofRepo = () => {
+  const repo = tempDir("mgr-review-proof-lang-");
+  writeCommandPlans(repo);
+  writeFileSync(path.join(repo, "kept.js"), "kept\n");
+  gitIn(repo, "init", "-q");
+  gitIn(repo, "add", "kept.js");
+  gitIn(repo, "commit", "-qm", "base");
+  return repo;
+};
+
+for (const language of IDIOMAS) {
+  test(`should print the spec reviewed and spec commit-check refusals and LOG-1 lines only in ${language}`, () => {
+    const repo = reviewProofRepo();
+    const table = getMessages(language);
+    const run = (args) => cli([...args, "--user-language", language], { cwd: repo, env: { LC_ALL: LOCALE_CONTRARIO[language] } });
+    const nothing = run(["spec", "reviewed", "x", "P1.1"]);
+    assert.equal(nothing.status, 1, nothing.err);
+    assert.ok(nothing.err.includes(table.specReviewedRefused("x", "P1.1")) && nothing.err.includes(table.specReviewedNothingChanged({})), nothing.err);
+    const unknown = run(["spec", "reviewed", "x", "P9.9"]);
+    assert.ok(unknown.err.includes(table.specReviewedUnknownTask({ task: "P9.9" })), unknown.err);
+    writeFileSync(path.join(repo, "kept.js"), "edited\n");
+    gitIn(repo, "add", "kept.js");
+    const uncovered = run(["spec", "commit-check", "x"]);
+    assert.equal(uncovered.status, 1, uncovered.err);
+    assert.ok(uncovered.err.includes(table.specCommitCheckRefused("x")) && uncovered.err.includes(table.specCommitCheckUncovered({ paths: ["kept.js"] })), uncovered.err);
+    const recorded = run(["spec", "reviewed", "x", "P1.1"]);
+    assert.equal(recorded.status, 0, recorded.err);
+    assert.ok(recorded.out.includes(table.specReviewedRecording("P1.1", REVIEW_PROOF_FILE)), `the line before the write is said in ${language}`);
+    assert.ok(recorded.out.includes(table.specReviewedRecorded("P1.1", REVIEW_PROOF_FILE)), `the line after the write is said in ${language}`);
+    writeFileSync(path.join(repo, "kept.js"), "edited again\n");
+    gitIn(repo, "add", "kept.js");
+    const changed = run(["spec", "commit-check", "x"]);
+    assert.ok(changed.err.includes(table.specCommitCheckChangedAfterReview({ paths: ["kept.js"] })), changed.err);
+    const outputs = [nothing, unknown, uncovered, recorded, changed].flatMap((result) => [result.out, result.err]);
+    exigirIdiomaUnico(language, outputs, REVIEW_PROOF_KEYS, [repo], "spec reviewed and spec commit-check");
+    requireNoWordOfTheOtherLanguage(language, outputs, repo);
+  });
+}

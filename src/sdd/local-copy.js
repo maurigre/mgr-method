@@ -134,21 +134,38 @@ export const UNREADABLE_STATES = Object.freeze(["unexpected-type", "no-permissio
 export const ANCESTOR_STATES = Object.freeze({ blocked: "ancestor-swapped", denied: "no-permission", absent: "absent" });
 export const CHANGE_STATES = Object.freeze({ denied: "no-permission", changed: "ancestor-swapped" });
 const COPY_STATES = Object.freeze({
-  directory: "unexpected-type", link: "unexpected-type", other: "unexpected-type", unreadable: "no-permission", absent: "absent",
+  directory: "unexpected-type", other: "unexpected-type", unreadable: "no-permission", absent: "absent",
 });
+const ENTRY_KINDS = new Set(["file", "link"]);
 
-// A file as `{ state }`, with `content` when it is `regular`: the ancestors are checked before the read and
-// confirmed by identity after it, so a folder above swapped in between is `ancestor-swapped` and one that lost
-// its permission is `no-permission`, whatever the copy found (R1-P2, R2-P3, class C1). The single reader with
-// state of the log, of the provenance and of the plan (reviews of P2.35 and P2.50); a `regular` file carries the
-// identity of its ancestors, which the writer of `spec done` compares again. `read` and `disk` replace the
-// reader and the disk queries only in the tests.
-export function readState(repo, relativePath, { read = readLocalCopy, disk = DISK_QUERIES } = {}) {
+// The single composition of the reader with state (DT-2 of review-proof-by-hash): the ancestors are checked
+// before the read and confirmed by identity after it, so a folder above swapped in between is
+// `ancestor-swapped` and one that lost its permission is `no-permission`, whatever the copy found (R1-P2, R2-P3,
+// class C1). A file or a link carries its bytes (a link, the bytes of its target path, which is the blob git
+// stores) and the identity of its ancestors.
+function composeEntry(repo, relativePath, read, disk) {
   const ancestors = ancestorsOf(repo, relativePath, disk);
   if (ancestors.state !== "clear") return { state: ANCESTOR_STATES[ancestors.state] };
   const copy = read(repo, relativePath, disk);
   const change = ancestorsChange(ancestors, repo, relativePath, disk);
   if (change !== "same") return { state: CHANGE_STATES[change] };
-  if (copy.kind === "file") return { state: "regular", content: copy.content, ancestors: ancestors.ids };
+  if (ENTRY_KINDS.has(copy.kind)) return { state: copy.kind, content: copy.content, ancestors: ancestors.ids };
   return { state: COPY_STATES[copy.kind] };
+}
+
+// A path of the local copy as `{ state: "file" | "link", content, ancestors }` or `{ state }`, the reader of
+// the changed paths of `spec reviewed` (R3).
+export function readEntry(repo, relativePath, disk = DISK_QUERIES) {
+  return composeEntry(repo, relativePath, readLocalCopy, disk);
+}
+
+// A file as `{ state }`, with `content` when it is `regular`: the composition above, where a link is
+// `unexpected-type`. The single reader with state of the log, of the provenance and of the plan (reviews of
+// P2.35 and P2.50); a `regular` file carries the identity of its ancestors, which the writer of `spec done`
+// compares again. `read` and `disk` replace the reader and the disk queries only in the tests.
+export function readState(repo, relativePath, { read = readLocalCopy, disk = DISK_QUERIES } = {}) {
+  const entry = composeEntry(repo, relativePath, read, disk);
+  if (entry.state === "file") return { state: "regular", content: entry.content, ancestors: entry.ancestors };
+  if (entry.state === "link") return { state: "unexpected-type" };
+  return entry;
 }

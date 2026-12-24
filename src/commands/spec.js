@@ -15,6 +15,7 @@ import { REASONS, applyArchive, archivedWithWaivers, isWaivedEntry, planArchive 
 import { gitComLog } from "./review.js";
 import { REASONS as PROGRESS_REASONS, applyDone, applyProgress, planDone, planProgress, renderProgress } from "../sdd/plan-progress.js";
 import { blocking, findingTexts, summarize } from "../sdd/findings.js";
+import { REVIEWED_REASONS, applyReviewed, checkCommit, planReviewed } from "../sdd/internal-review.js";
 import { getMessages } from "../core/messages.js";
 import { renderText } from "../core/ui-text.js";
 
@@ -383,6 +384,60 @@ export function specDone({ root, flags, positional, io, M }) {
   return 0;
 }
 
+// The message key of a refusal code of the review proof: `specReviewed` + `no-plan` → `specReviewedNoPlan`. The
+// keys of both commands are derived the same way, and `messages-review-proof-keys.test.js` fails a code without one.
+const REVIEWED_KEY_PREFIX = "specReviewed";
+const reasonKey = (prefix, code) => `${prefix}${code.split("-").map((word) => word[0].toUpperCase() + word.slice(1)).join("")}`;
+
+// A path in the human output (DT-7): one with a control character is shown by `JSON.stringify`, as in
+// `review-run.js`. The codes whose paths the core already shows (`quoteGitPath`, `JSON.stringify`) pass as they are.
+const isControl = (character) => character.charCodeAt(0) < 0x20 || character.charCodeAt(0) === 0x7f;
+const shownPath = (relativePath) => ([...relativePath].some(isControl) ? JSON.stringify(relativePath) : relativePath);
+const ALREADY_SHOWN = new Set([REVIEWED_REASONS.pathNotUtf8, REVIEWED_REASONS.pathUnsafe]);
+const shownReason = (reason) => {
+  if (!Array.isArray(reason.paths) || ALREADY_SHOWN.has(reason.code)) return reason;
+  const paths = reason.paths.map((item) => (typeof item === "string" ? shownPath(item) : { ...item, path: shownPath(item.path) }));
+  return { ...reason, paths };
+};
+
+// `mgr spec reviewed <slug> <taskId> [--degraded <reason>]` — records the independent review of the changed
+// files outside specs/, by sha256 and oid, in specs/<slug>/internal-review.json (DT-1 of review-proof-by-hash).
+// Flag, text and exit only: the order, the disk and git live in `src/sdd/internal-review.js`.
+export function specReviewed({ root, flags, positional, io, M, reviewIo }) {
+  const [slug, taskId] = positional;
+  if (!slug || !taskId) {
+    io.err(M.errorPrefix(M.specReviewedNeedsArgs));
+    return 1;
+  }
+  const answer = (result) => io.out(JSON.stringify({
+    schemaVersion: 1, outcome: result.outcome, task: taskId,
+    ...(result.reviewer ? { reviewer: result.reviewer, files: result.files } : {}), reasons: result.reasons,
+  }, null, 2));
+  const refuse = (result) => {
+    if (flags.json) answer(result);
+    else {
+      io.err(M.errorPrefix(M.specReviewedRefused(slug, taskId)));
+      for (const reason of result.reasons) io.err(M[reasonKey(REVIEWED_KEY_PREFIX, reason.code)](shownReason(reason)));
+    }
+    return 1;
+  };
+  const git = gitComLog(reviewIo.git, io, M, logLine(io, flags));
+  const plan = planReviewed(root, slug, taskId, { degraded: flags.degraded, git });
+  if (plan.outcome === "refused") return refuse(plan);
+  if (plan.outcome === "unchanged") {
+    if (flags.json) answer(plan);
+    else io.out(M.specReviewedUnchanged(taskId));
+    return 0;
+  }
+  // LOG-1: one line right before and another right after writing the proof.
+  logLine(io, flags)(M.specReviewedRecording(taskId, plan.file));
+  const written = applyReviewed(root, plan);
+  if (written.outcome === "refused") return refuse(written);
+  logLine(io, flags)(M.specReviewedRecorded(taskId, plan.file));
+  if (flags.json) answer(written);
+  return 0;
+}
+
 // `mgr spec progress <slug> [--write]` — the progress list derived from the status; with `--write`, the
 // block of the plan regenerated, and nothing else in the file (RN-19; DT-1 of task-progress-log).
 export function specProgress({ root, flags, positional, io, M }) {
@@ -410,4 +465,30 @@ export function specProgress({ root, flags, positional, io, M }) {
   logLine(io, flags)(M.specProgressWritten(plan.file));
   if (flags.json) answer(plan.items, true);
   return 0;
+}
+
+const COMMIT_CHECK_KEY_PREFIX = "specCommitCheck";
+
+// `mgr spec commit-check <slug>` — checks that every staged file outside specs/ is covered, by oid, by the most
+// recent entry that lists it in specs/<slug>/internal-review.json (DT-6 of review-proof-by-hash). It never writes.
+// Flag, text and exit only: the order, the disk and git live in `src/sdd/internal-review.js`.
+export function specCommitCheck({ root, flags, positional, io, M, reviewIo }) {
+  const [slug] = positional;
+  if (!slug) {
+    io.err(M.errorPrefix(M.specCommitCheckNeedsArgs));
+    return 1;
+  }
+  const git = gitComLog(reviewIo.git, io, M, logLine(io, flags));
+  const result = checkCommit(root, slug, { git });
+  if (flags.json) {
+    io.out(JSON.stringify({ schemaVersion: 1, outcome: result.outcome, checked: result.checked, reasons: result.reasons }, null, 2));
+    return result.outcome === "covered" ? 0 : 1;
+  }
+  if (result.outcome === "covered") {
+    io.out(M.specCommitCheckCovered(result.checked.length));
+    return 0;
+  }
+  io.err(M.errorPrefix(M.specCommitCheckRefused(slug)));
+  for (const reason of result.reasons) io.err(M[reasonKey(COMMIT_CHECK_KEY_PREFIX, reason.code)](shownReason(reason)));
+  return 1;
 }

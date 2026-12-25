@@ -14,6 +14,8 @@ import {
 import { tempDir } from "../../scripts/lib/tmp.mjs";
 import { caminhoDaFatia } from "../helpers/fonte-presente.js";
 import { slugs } from "../../src/sdd/artifacts.js";
+import { ROW_PROBLEM_CODES, TABLE_PROBLEM_CODES, parse as parseExecution } from "../../src/sdd/execution-parser.js";
+import { getMessages } from "../../src/core/messages.js";
 
 const fatiaPresente = (slug) => {
   const existe = existsSync(caminhoDaFatia(slug));
@@ -77,7 +79,7 @@ test("shouldReportASixColumnRecordInsteadOfAcceptingIt", () => {
 `;
   const { linhas, problemas } = parseCostTable(texto);
   assert.equal(problemas.length, 1);
-  assert.ok(problemas[0].includes("obteve 6"));
+  assert.equal(problemas[0], 'a linha de custo da task P0.1 na linha 6 não tem 8 colunas (tem 6)');
   assert.equal(linhas.length, 0);
 });
 
@@ -91,7 +93,7 @@ test("shouldRejectADashAsDetermination", () => {
 `;
   const { linhas, problemas } = parseCostTable(texto);
   assert.equal(problemas.length, 1);
-  assert.equal(problemas[0], 'Linha 6: \'determinado\' nao e "forma" nem "decisao": "\u2014"');
+  assert.equal(problemas[0], 'a linha de custo da task P0.1 na linha 6 tem a coluna determinado diferente de forma e de decisao (é "—")');
   assert.equal(linhas.length, 0);
 });
 
@@ -119,7 +121,7 @@ test("shouldReportLinesDeliveredThatIsNeitherIntegerNorDash", () => {
 `;
   const { linhas, problemas } = parseCostTable(texto);
   assert.equal(problemas.length, 1);
-  assert.equal(problemas[0], "Linha 6: 'linhas' nao e inteiro nem travessao: \"muitas\"");
+  assert.equal(problemas[0], 'a linha de custo da task P0.1 na linha 6 tem linhas que não são inteiro nem — (é "muitas")');
   assert.equal(linhas.length, 0);
 });
 
@@ -139,6 +141,7 @@ test("shouldReportAMissingCostSection", () => {
   const texto = "## Outro cabeçalho\n\nAlgum texto";
   const { problemas } = parseCostTable(texto);
   assert.equal(problemas.length, 1);
+  assert.equal(problemas[0], getMessages("pt-BR").artifactExecCostSectionMissingMessage);
 });
 
 test("shouldReportACostSectionWithNoDataRow", () => {
@@ -150,6 +153,7 @@ test("shouldReportACostSectionWithNoDataRow", () => {
 `;
   const { problemas } = parseCostTable(texto);
   assert.equal(problemas.length, 1);
+  assert.equal(problemas[0], getMessages("pt-BR").artifactExecCostTableEmptyMessage);
 });
 
 test("shouldReportANonIntegerTokenCount", () => {
@@ -178,7 +182,7 @@ test("shouldReportARowWithTheWrongColumnCount", () => {
 `;
   const { problemas } = parseCostTable(texto);
   assert.equal(problemas.length, 1);
-  assert.equal(problemas[0], "Linha 6: esperadas 8 colunas, obteve 5");
+  assert.equal(problemas[0], 'a linha de custo da task P0.1 na linha 6 não tem 8 colunas (tem 5)');
 });
 
 test("shouldReportSevenColumnsWhenTheDeterminationCellIsEmpty", () => {
@@ -191,11 +195,11 @@ test("shouldReportSevenColumnsWhenTheDeterminationCellIsEmpty", () => {
 `;
   const { linhas, problemas } = parseCostTable(texto);
   assert.equal(problemas.length, 1);
-  assert.equal(problemas[0], "Linha 6: esperadas 8 colunas, obteve 7");
+  assert.equal(problemas[0], 'a linha de custo da task P0.1 na linha 6 não tem 8 colunas (tem 7)');
   assert.equal(linhas.length, 0);
 });
 
-test("shouldReportNineColumnsWithTheCountObtained", () => {
+test("shouldReportNineColumnsNamingTheTaskAndTheLine", () => {
   const texto = `
 ## Custo de comissão
 
@@ -205,7 +209,7 @@ test("shouldReportNineColumnsWithTheCountObtained", () => {
 `;
   const { linhas, problemas } = parseCostTable(texto);
   assert.equal(problemas.length, 1);
-  assert.equal(problemas[0], "Linha 6: esperadas 8 colunas, obteve 9");
+  assert.equal(problemas[0], 'a linha de custo da task P0.1 na linha 6 não tem 8 colunas (tem 9)');
   assert.equal(linhas.length, 0);
 });
 
@@ -219,7 +223,7 @@ test("shouldRejectADeterminationOutsideTheVocabularyNamingTheLine", () => {
 `;
   const { linhas, problemas } = parseCostTable(texto);
   assert.equal(problemas.length, 1);
-  assert.equal(problemas[0], 'Linha 6: \'determinado\' nao e "forma" nem "decisao": "talvez"');
+  assert.equal(problemas[0], 'a linha de custo da task P0.1 na linha 6 tem a coluna determinado diferente de forma e de decisao (é "talvez")');
   assert.equal(linhas.length, 0);
 });
 
@@ -375,6 +379,91 @@ test("shouldDetectADoneTaskWithTwoHashHeadersSoTheGapCheckCanActuallyFail", () =
     assert.doesNotMatch(saida, /Task P0\.1 com status done/);
   } finally {
     rmSync(base, { recursive: true, force: true });
+  }
+});
+
+const printedForPlan = (prefix, plan) => {
+  const record = `## Custo de comissão
+
+| task | agente | modelo | esforço | tokens | chamadas | determinado | linhas |
+|---|---|---|---|---|---|---|---|
+| P9.9 | mgr-task | haiku | low | 1000 | 5 | forma | 40 |
+`;
+  const base = montaFatia(prefix, plan, record);
+  try {
+    const printed = [];
+    assert.equal(main(["fatia-montada"], (line) => printed.push(line), base), 0);
+    return printed.join("\n");
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+};
+
+test("shouldNotCountAStatusDoneLineInsideAFenceAsADoneTask", () => {
+  const plan = `<!-- mgr-plan-format: 1 -->
+## P0.1 — first
+- **status:** todo
+
+\`\`\`
+- **status:** done
+
+## P0.3 — a whole task inside the fence
+- **status:** done
+\`\`\`
+
+## P0.2 — second
+- **status:** done
+`;
+  const output = printedForPlan("mc-fence-", plan);
+  assert.doesNotMatch(output, /Task P0\.1 com status done/);
+  assert.doesNotMatch(output, /Task P0\.3/);
+  assert.match(output, /Task P0\.2 com status done mas sem linha no registro de custo/);
+});
+
+test("shouldNotCountTheLinesOfTheProgressBlockAsADoneTask", () => {
+  const plan = `<!-- mgr-plan-format: 1 -->
+## P0.1 — first
+- **status:** todo
+
+<!-- >>> mgr-progress >>> -->
+- [x] P0.1 — first
+- **status:** done
+<!-- <<< mgr-progress <<< -->
+
+## P0.2 — second
+- **status:** done
+`;
+  const output = printedForPlan("mc-progress-", plan);
+  assert.doesNotMatch(output, /Task P0\.1 com status done/);
+  assert.match(output, /Task P0\.2 com status done mas sem linha no registro de custo/);
+});
+
+const costRecord = (row) => `## Custo de comissão
+
+| task | agente | modelo | esforço | tokens | chamadas | determinado | linhas |
+|---|---|---|---|---|---|---|---|
+${row}
+`;
+
+const RECORD_OF_PROBLEM = {
+  "cost-section-missing": "## Outro cabeçalho\n",
+  "cost-table-empty": costRecord(""),
+  "column-count": costRecord("| P0.1 | mgr-task |"),
+  "determined-invalid": costRecord("| P0.1 | mgr-task | haiku | low | 1000 | 5 | talvez | 40 |"),
+  "tokens-invalid": costRecord("| P0.1 | mgr-task | haiku | low | abc | 5 | forma | 40 |"),
+  "calls-invalid": costRecord("| P0.1 | mgr-task | haiku | low | 1000 | abc | forma | 40 |"),
+  "lines-invalid": costRecord("| P0.1 | mgr-task | haiku | low | 1000 | 5 | forma | abc |"),
+};
+
+test("shouldRenderASentenceForEveryProblemCodeOfTheExecutionParser", () => {
+  for (const code of [...TABLE_PROBLEM_CODES, ...ROW_PROBLEM_CODES]) {
+    const record = RECORD_OF_PROBLEM[code];
+    assert.deepEqual(parseExecution(record).problems.map((problem) => problem.code), [code], code);
+    const { problemas } = parseCostTable(record);
+    assert.equal(problemas.length, 1, code);
+    assert.equal(typeof problemas[0], "string", code);
+    assert.notEqual(problemas[0].trim(), "", code);
+    assert.notEqual(problemas[0], code, code);
   }
 });
 

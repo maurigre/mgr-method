@@ -2,7 +2,7 @@
 // review-proof-by-hash). This part is pure: the bytes of the proof go in and its state comes out.
 import path from "node:path";
 import { HEX64, OID, caminhoSeguro, conferirObjeto, decodePaths, ehUtf8, reviewedPaths, sha256 } from "./external-review.js";
-import { ACCESS_DENIED, DISK_QUERIES, ancestorsOf, lookupUnlessChanged, readEntry, readState } from "./local-copy.js";
+import { DISK_QUERIES, ancestorsOf, lookupUnlessChanged, readEntry, readState } from "./local-copy.js";
 import { readPlan, slugRefusals } from "./plan-progress.js";
 import { replaceFile } from "./replace-file.js";
 import { SPECS_DIR } from "./artifacts.js";
@@ -232,7 +232,7 @@ export function decideCommitCheck({ entries, staged }) {
 
 const sameIdentity = (left, right) => left.dev === right.dev && left.ino === right.ino;
 const statOf = (absolute, reads) => lookupUnlessChanged(() => reads.lstat(absolute));
-const usableStat = (stat) => stat !== null && stat !== ACCESS_DENIED;
+const usableStat = (outcome) => outcome.kind === "value";
 
 // R2, the same for both commands: the proof by `readState`. Absent is no entry yet; any other state but a valid
 // regular file is `internal-review-invalid` with its state or its field, never read as absent (DT-4, DT-6).
@@ -263,7 +263,7 @@ function repoRoot(repo, git, reads) {
   const top = git.toplevel(repo);
   if (!top.ok) return { refused: [{ code: REVIEWED_REASONS.notRepoRoot }] };
   const [mine, theirs] = [statOf(repo, reads), statOf(top.root, reads)];
-  return usableStat(mine) && usableStat(theirs) && sameIdentity(mine, theirs) ? { root: top.root } : { refused: [{ code: REVIEWED_REASONS.notRepoRoot }] };
+  return usableStat(mine) && usableStat(theirs) && sameIdentity(mine.value, theirs.value) ? { root: top.root } : { refused: [{ code: REVIEWED_REASONS.notRepoRoot }] };
 }
 
 // Steps 6 and 7: the changed entries outside `specs/`, filtered on the raw bytes before decoding (as

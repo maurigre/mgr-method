@@ -1286,13 +1286,15 @@ test("should treat a parent directory replaced by another directory after the fi
   assert.deepEqual(lerArquivoSemSeguir(repo, "d/a.js", absoluto, lstatSync(absoluto), antes), { kind: "other" });
 });
 
-test("should map a lookup that lost the race to null, a denied one to ACCESS_DENIED and let any other error through", () => {
+test("should answer a lookup that lost the race as changed, a denied one as denied instead of ACCESS_DENIED and let any other error through", () => {
   for (const code of ["ENOENT", "ENOTDIR", "ELOOP", "EINVAL"]) {
-    assert.equal(seNaoMudou(() => { throw Object.assign(new Error(code), { code }); }), null, code);
+    assert.deepEqual(seNaoMudou(() => { throw Object.assign(new Error(code), { code }); }), { kind: "changed" }, code);
   }
-  assert.equal(seNaoMudou(() => "lido"), "lido");
+  assert.deepEqual(seNaoMudou(() => "lido"), { kind: "value", value: "lido" });
   for (const code of ["EACCES", "EPERM"]) {
-    assert.equal(seNaoMudou(() => { throw Object.assign(new Error(code), { code }); }), ACCESS_DENIED, code);
+    const outcome = seNaoMudou(() => { throw Object.assign(new Error(code), { code }); });
+    assert.deepEqual(outcome, { kind: "denied" }, code);
+    assert.notEqual(outcome, ACCESS_DENIED, code);
   }
   assert.throws(() => seNaoMudou(() => { throw Object.assign(new Error("EIO"), { code: "EIO" }); }), /EIO/);
 });

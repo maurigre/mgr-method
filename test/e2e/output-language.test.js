@@ -1344,3 +1344,108 @@ for (const language of IDIOMAS) {
     requireNoWordOfTheOtherLanguage(language, outputs, repo);
   });
 }
+
+import { chmodSync } from "node:fs";
+import { ADVERSE_STATES } from "../../src/sdd/spec-parser.js";
+
+const SPEC_VALIDATE_KEYS = /^specValidate/;
+const UNLISTED_SPECS_KEYS = /^(errorPrefix|specsNotListed)/;
+const UNREAD_TARGET = "lib/target.js";
+
+const DISK_STATES_BUT_ABSENT = ADVERSE_STATES.disk
+  .filter((state) => state !== "absent")
+  .map((state) => `- **disk/${state}:** refused (CA-1)`);
+
+const NEW_SENTENCES = {
+  en: {
+    spec9: "format 1 or 0: the adverse-state inventory and the premises to measure were not checked",
+    spec6: "input `IN-1` does not close these required states: `disk/absent`",
+    unlisted: "`specs/` could not be listed (`no-permission`): no permission to read it",
+    unread: "pointer not checked: `lib/target.js` could not be read (`no-permission`): no permission to read it",
+  },
+  "pt-BR": {
+    spec9: "formato 1 ou 0: o inventário de estados adversos e as premissas a medir não foram verificados",
+    spec6: "a entrada `IN-1` não fecha estes estados obrigatórios: `disk/absent`",
+    unlisted: "não foi possível listar `specs/` (`no-permission`): sem permissão para lê-lo",
+    unread: "ponteiro não conferido: `lib/target.js` não pôde ser lido (`no-permission`): sem permissão para lê-lo",
+  },
+};
+
+const writeArtifact = (repo, relative, lines) => {
+  const file = path.join(repo, relative);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, `${lines.join("\n")}\n`, "utf8");
+};
+
+const validateAlfa = (repo, language) =>
+  pelRuntime(repo, ["spec", "validate", "alfa"], { LC_ALL: LOCALE_CONTRARIO[language] });
+
+const requireSentenceOnlyIn = (language, sentence, result, repo) => {
+  const shown = saidaJunta(result);
+  assert.ok(shown.includes(NEW_SENTENCES[language][sentence]), `the ${language} sentence must be shown: ${shown}`);
+  assert.ok(!shown.includes(NEW_SENTENCES[OUTRO[language]][sentence]), `the ${OUTRO[language]} sentence leaked: ${shown}`);
+  requireNoWordOfTheOtherLanguage(language, [result.out, result.err], repo);
+};
+
+const requireOneFindingOnlyIn = (language, { code, status, sentence }, repo) => {
+  const findings = achadosDoRepo(repo);
+  assert.deepEqual(findings.map((finding) => finding.code), [code]);
+  const result = validateAlfa(repo, language);
+  assert.equal(result.status, status, saidaJunta(result));
+  requireSentenceOnlyIn(language, sentence, result, repo);
+  exigirIdiomaUnico(language, [result.out, result.err], SPEC_VALIDATE_KEYS, [repo], `spec validate ${code}`);
+  exigirChavesNoIdioma(language, result.out, chavesDosTextos(findings), [repo], `spec validate ${code}`);
+};
+
+const withoutPermission = (target, mode, body) => {
+  chmodSync(target, 0o000);
+  try {
+    body();
+  } finally {
+    chmodSync(target, mode);
+  }
+};
+
+for (const language of IDIOMAS) {
+  test(`should print SPEC-9 of a format 1 spec only in ${language}`, () => {
+    comRepo(() => instalacaoLimpa({ userLanguage: language }), (repo) => {
+      writeArtifact(repo, "specs/alfa/03-spec.md", ["<!-- mgr-spec-format: 1 -->", "- [ ] **CA-1:** observed"]);
+      requireOneFindingOnlyIn(language, { code: "SPEC-9", status: 0, sentence: "spec9" }, repo);
+    });
+  });
+
+  test(`should print SPEC-6 of a format 2 spec only in ${language}`, () => {
+    comRepo(() => instalacaoLimpa({ userLanguage: language }), (repo) => {
+      writeArtifact(repo, "specs/alfa/03-spec.md", [
+        "<!-- mgr-spec-format: 2 -->",
+        "- [ ] **CA-1:** observed",
+        "**IN-1 [disk]:** the plan",
+        ...DISK_STATES_BUT_ABSENT,
+      ]);
+      requireOneFindingOnlyIn(language, { code: "SPEC-6", status: 1, sentence: "spec6" }, repo);
+    });
+  });
+
+  test(`should print the refusal of a specs folder without permission only in ${language}`, () => {
+    comRepo(() => instalacaoLimpa({ userLanguage: language }), (repo) => {
+      writeArtifact(repo, "specs/alfa/03-spec.md", ["<!-- mgr-spec-format: 2 -->"]);
+      withoutPermission(path.join(repo, "specs"), 0o700, () => {
+        const result = validateAlfa(repo, language);
+        assert.equal(result.status, 1, saidaJunta(result));
+        assert.equal(result.err, `${getMessages(language).errorPrefix(NEW_SENTENCES[language].unlisted)}\n`);
+        requireSentenceOnlyIn(language, "unlisted", result, repo);
+        exigirIdiomaUnico(language, [result.out, result.err], UNLISTED_SPECS_KEYS, [repo], "specs without permission");
+      });
+    });
+  });
+
+  test(`should print PROV-2 of a pointer target without permission only in ${language}`, () => {
+    comRepo(() => instalacaoLimpa({ userLanguage: language }), (repo) => {
+      writeArtifact(repo, UNREAD_TARGET, ["export const value = 1;"]);
+      writeArtifact(repo, "specs/alfa/01-brief.md", [`fact [code:${UNREAD_TARGET}:1]`]);
+      withoutPermission(path.join(repo, UNREAD_TARGET), 0o600, () => {
+        requireOneFindingOnlyIn(language, { code: "PROV-2", status: 1, sentence: "unread" }, repo);
+      });
+    });
+  });
+}

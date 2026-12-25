@@ -7,10 +7,10 @@
 //
 // A política de bloqueio subiu para `findings.js` quando passou a valer para dois artefatos:
 // bloquear é propriedade do achado, não do plano. Quem precisa dela importa de lá.
-import { readFileSync } from "node:fs";
 import path from "node:path";
-import { SPECS_DIR, artifactFiles } from "./artifacts.js";
+import { SPECS_DIR, featureEntries, featureNames } from "./artifacts.js";
 import { summarize } from "./findings.js";
+import { DISK_QUERIES, readState } from "./local-copy.js";
 import { PLAN_FILE, parse } from "./plan-parser.js";
 import { check } from "./plan-rules.js";
 
@@ -22,17 +22,31 @@ export function slugFromCwd(repo, cwd) {
   return relativo.split(path.sep)[0] || null;
 }
 
-export function validatePlans(repo, { slug = null } = {}) {
-  const arquivos = artifactFiles(repo, slug, PLAN_FILE);
+// The `file` of each feature that reads as `regular`, for the plan and the spec validators (DT-6 of
+// adverse-states-inventory). Only a slug that `specs/` lists is read: an allow list (SEC-1). Anything else is
+// skipped without a finding here, a `specs/` that cannot be listed included: reporting it is `PROV-0`'s.
+export function readFeatureArtifacts(repo, { slug, file, disk }) {
+  const listing = featureEntries(repo, disk);
+  if (listing.state !== "listed") return [];
+  const names = featureNames(listing, slug);
+  return names.flatMap((name) => {
+    const relativePath = path.posix.join(SPECS_DIR, name, file);
+    const { state, content } = readState(repo, relativePath, { disk });
+    return state === "regular" ? [{ relativePath, text: content.toString("utf8") }] : [];
+  });
+}
+
+export function validatePlans(repo, { slug = null, disk = DISK_QUERIES } = {}) {
+  const artifacts = readFeatureArtifacts(repo, { slug, file: PLAN_FILE, disk });
   const findings = [];
   let tasks = 0;
-  for (const arquivo of arquivos) {
-    const parsed = parse(readFileSync(arquivo, "utf8"));
+  for (const { relativePath, text } of artifacts) {
+    const parsed = parse(text);
     tasks += parsed.tasks.length;
-    findings.push(...check(parsed, path.relative(repo, arquivo)));
+    findings.push(...check(parsed, relativePath));
   }
   return {
-    files: arquivos.map((arquivo) => path.relative(repo, arquivo)),
+    files: artifacts.map((artifact) => artifact.relativePath),
     tasks,
     findings,
     summary: summarize(findings),

@@ -10,8 +10,9 @@
 //   measureSlice(slug)        — lê artefatos e registro, imprime saída
 //   main(argv)                — entry point, resolve exit code por DT-2
 
+import { getMessages } from "../src/core/messages.js";
 import { NOT_RETURNED as NAO_DEVOLVIDO, parse as parseExecution } from "../src/sdd/execution-parser.js";
-import { TASK_HEADER } from "../src/sdd/plan-parser.js";
+import { STATUS_DONE, parse as parsePlan } from "../src/sdd/plan-parser.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -41,17 +42,24 @@ export function estimateTokens(chars) {
 // "30.717" com ponto NAO e inteiro valido — separador de milhar e ambiguo
 // entre locales, e o parser nao deve adivinhar qual locale o usuario esperava.
 // The parse itself lives in `src/sdd/execution-parser.js` (single source, Q-7 of task-progress-log):
-// this function keeps its export and its output shape, and turns each problem code into the sentence
-// the script has always printed.
-const PROBLEM_SENTENCES = {
-  "cost-section-missing": () => "Secao '## Custo de comissao' nao encontrada",
-  "column-count": ({ line, count }) => `Linha ${line}: esperadas 8 colunas, obteve ${count}`,
-  "determined-invalid": ({ line, value }) => `Linha ${line}: 'determinado' nao e "forma" nem "decisao": "${value}"`,
-  "tokens-invalid": ({ line, value }) => `Linha ${line}: 'tokens' nao e inteiro valido: "${value}"`,
-  "calls-invalid": ({ line, value }) => `Linha ${line}: 'chamadas' nao e inteiro valido: "${value}"`,
-  "lines-invalid": ({ line, value }) => `Linha ${line}: 'linhas' nao e inteiro nem travessao: "${value}"`,
-  "cost-table-empty": () => "Tabela sob '## Custo de comissao' nao tem nenhuma linha de dado",
-};
+// this function keeps its export and its output shape, and turns each problem code into the pt-BR
+// sentence of the text layer (`src/core/messages.js`).
+const MESSAGES = getMessages("pt-BR");
+const TABLE_PROBLEM_KEYS = Object.freeze({
+  "cost-section-missing": "artifactExecCostSectionMissingMessage",
+  "cost-table-empty": "artifactExecCostTableEmptyMessage",
+});
+
+// A code with no sentence fails loudly, as the table it replaced did, instead of printing `undefined`.
+function problemSentence({ code, task, line, count, value }) {
+  const sentence = Object.hasOwn(TABLE_PROBLEM_KEYS, code)
+    ? MESSAGES[TABLE_PROBLEM_KEYS[code]]
+    : MESSAGES.artifactExec3Message(task, code, line, { count, value });
+  if (typeof sentence !== "string") {
+    throw new TypeError(`measure-cost: no sentence for the problem code ${code}`);
+  }
+  return sentence;
+}
 
 export function parseCostTable(texto) {
   const { costRows, problems } = parseExecution(texto);
@@ -66,7 +74,7 @@ export function parseCostTable(texto) {
       determinado: row.determined,
       linhasEntregues: row.delivered,
     })),
-    problemas: problems.map((problem) => PROBLEM_SENTENCES[problem.code](problem)),
+    problemas: problems.map(problemSentence),
   };
 }
 
@@ -209,8 +217,8 @@ function readExecutionRecord(sliceDir) {
 // Le o arquivo 04-plan.md e extrai tasks que estao com status: done.
 // Devolve lista de IDs de task (ex: ["P0.1", "P0.2"]).
 //
-// The task header form comes from `src/sdd/plan-parser.js` (`TASK_HEADER`), the single source: the
-// copy that lived here was removed by task-progress-log (E-A3).
+// The plan is read by `parse` of `src/sdd/plan-parser.js`, the single source: a `status` line inside a
+// fence or inside the progress block does not count.
 
 function readDoneTasks(sliceDir) {
   const planPath = join(sliceDir, "04-plan.md");
@@ -219,27 +227,9 @@ function readDoneTasks(sliceDir) {
     return [];
   }
 
-  const linhas = readFileSync(planPath, "utf8").split("\n");
-
-  // Os inicios primeiro, para que o fim de cada secao seja o inicio da seguinte. A versao
-  // anterior usava `linhas.indexOf(linha)`, que devolve a PRIMEIRA ocorrencia do texto da
-  // linha — dois cabecalhos iguais apontariam para a mesma secao.
-  const inicios = [];
-  for (let i = 0; i < linhas.length; i++) {
-    const match = linhas[i].match(TASK_HEADER);
-    if (match) inicios.push({ id: match[1], linha: i });
-  }
-
-  const tasks = [];
-  for (let k = 0; k < inicios.length; k++) {
-    const fim = k + 1 < inicios.length ? inicios[k + 1].linha : linhas.length;
-    const textoSecao = linhas.slice(inicios[k].linha, fim).join("\n");
-    if (textoSecao.includes("- **status:** done")) {
-      tasks.push(inicios[k].id);
-    }
-  }
-
-  return tasks;
+  return parsePlan(readFileSync(planPath, "utf8")).tasks
+    .filter((task) => task.status === STATUS_DONE)
+    .map((task) => task.id);
 }
 
 // Confere se tasks com status done tem linha correspondente no registro de custo.

@@ -9,8 +9,8 @@
 // chave em inglês reprovaria 35 tasks: 3 dos 9 planos são mistos — usam `depends_on` em inglês ao
 // lado de campos em português, e nenhum deles tem `done_when`.
 
-import { stripFencedBlocks } from "../core/markdown.js";
-import { findBorders, withoutCr } from "../install/managed-block.js";
+import { markdownLines, rawMarkdownLines } from "../core/markdown.js";
+import { findBorders } from "../install/managed-block.js";
 
 // Whole line, on purpose: `<!-- mgr-plan-format: 1 -->` quoted in the middle of a sentence is
 // documentation. Only a marker alone on one line declares the format, and on one line only: the inner
@@ -67,16 +67,15 @@ function parseList(raw) {
 }
 
 export function parse(rawText) {
-  // The lines are the ones the writer reads (`rewrite` in `plan-progress.js`): the raw text with the fenced
-  // blocks blanked, split on `\n`, each one without its final `\r` by the single `withoutCr` of
-  // `managed-block.js`. A CRLF plan once read as all `todo`, because the field form ends in `$` (P1.19); a
-  // last line ending in a lone `\r` was a field for the writer and not for the parser (class C4, review of
-  // P2.42). `stripFencedBlocks` finds a fence with or without its `\r`, and the line numbers do not change.
-  const raw = stripFencedBlocks(rawText).split("\n");
-  const linhas = raw.map(withoutCr);
-  const text = linhas.join("\n");
-  const progress = parseProgress(linhas, findBorders(raw, PROGRESS_OPEN, PROGRESS_CLOSE));
-  const marcador = text.match(FORMAT_MARKER);
+  // The lines are the ones the writer searches (`plan-progress.js`): `markdownLines`, with the fenced blocks
+  // blanked, no final `\r` at all and the line numbers of the original. A CRLF plan once read as all `todo`,
+  // because the field form ends in `$` (P1.19); a last line ending in a lone `\r` was a field for the writer
+  // and not for the parser (class C4, review of P2.42). The borders of the progress block are the exception:
+  // they are found on the lines that keep their `\r`, so a border ending in `\r\r\n` is not a border. The
+  // format marker counts only outside the closed block, whose lines are the runtime's (DT-4).
+  const linhas = markdownLines(rawText);
+  const progress = parseProgress(linhas, findBorders(rawMarkdownLines(rawText), PROGRESS_OPEN, PROGRESS_CLOSE));
+  const marcador = linhas.filter((_, indice) => !insideProgress(progress, indice)).join("\n").match(FORMAT_MARKER);
   const tasks = [];
   let atual = null;
 

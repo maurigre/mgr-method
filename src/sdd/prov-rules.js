@@ -11,7 +11,7 @@ import { create } from "./findings.js";
 import { UNREADABLE_STATES } from "./local-copy.js";
 import { InvariantError } from "../core/errors.js";
 import {
-  checkPointer, POINTER_ESCAPES_ROOT, POINTER_NO_FILE, POINTER_NO_LINE,
+  checkPointer, POINTER_ESCAPES_ROOT, POINTER_NO_FILE, POINTER_NO_LINE, POINTER_UNREADABLE,
 } from "./provenance.js";
 import { text } from "../core/ui-text.js";
 
@@ -30,12 +30,16 @@ function etiquetaMalformada(label, file) {
 
 // PROV-2 — o ponteiro não resolve em disco. Arquivo que sumiu e linha além do fim são o MESMO
 // defeito para quem lê: a âncora aponta para o nada, e a remediação é reancorar.
+function pointerMessage(result) {
+  if (result.outcome === POINTER_NO_LINE) return text("artifactProv2NoLineMessage", result.path, result.lines, result.line);
+  if (result.outcome === POINTER_UNREADABLE) return text("artifactProv2UnreadableMessage", result.path, result.state);
+  return text("artifactProv2NoFileMessage", result.path);
+}
+
 function ponteiroQuebrado(label, resultado, file) {
   return create({
     code: "PROV-2", severity: "error", file, line: label.line,
-    message: resultado.outcome === POINTER_NO_LINE
-      ? text("artifactProv2NoLineMessage", resultado.path, resultado.lines, resultado.line)
-      : text("artifactProv2NoFileMessage", resultado.path),
+    message: pointerMessage(resultado),
     remediation: text("artifactProv2Remediation"),
     example: text("artifactProvPointerExample"),
   });
@@ -87,7 +91,7 @@ export function unreadableArtifact(file, state) {
 // `closed` é a existência de `06-completion.md` na feature, resolvida por quem chama. A regra não
 // vai ao disco atrás dela: quem descobre artefato é o `artifacts`/`spec-status`, e duplicar essa
 // descoberta foi reprovação do gate isolado numa fatia anterior.
-export function check(parsed, file, { repo, closed = false } = {}) {
+export function check(parsed, file, { repo, closed = false, disk } = {}) {
   const findings = [];
 
   for (const label of parsed.labels) {
@@ -95,9 +99,9 @@ export function check(parsed, file, { repo, closed = false } = {}) {
     if (!label.wellFormed) { findings.push(etiquetaMalformada(label, file)); continue; }
     if (!label.pointer) continue;
 
-    const resultado = checkPointer(repo, label);
+    const resultado = checkPointer(repo, label, disk);
     if (resultado.outcome === POINTER_ESCAPES_ROOT) findings.push(ponteiroForaDaRaiz(label, resultado, file));
-    else if (resultado.outcome === POINTER_NO_FILE || resultado.outcome === POINTER_NO_LINE) {
+    else if ([POINTER_NO_FILE, POINTER_NO_LINE, POINTER_UNREADABLE].includes(resultado.outcome)) {
       findings.push(ponteiroQuebrado(label, resultado, file));
     }
   }

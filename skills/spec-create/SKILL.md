@@ -164,10 +164,17 @@ testable acceptance criteria. Every technical decision MUST respect the constitu
 declare a justified override, cite the project pattern it follows, and flag breaking
 changes.
 
-**Format:** the spec opens with `<!-- mgr-spec-format: 1 -->` and each acceptance criterion is
+**Format:** the spec opens with `<!-- mgr-spec-format: 2 -->` and each acceptance criterion is
 identified as `CA-<n>` — the identity is what a reproval cites (L1.1); the text is written in the
-user's language. Run `node {{MGR_RUNTIME}} spec validate` before the checkpoint; it checks structure only, never
-whether a criterion is good.
+user's language. Each external input the change reads is an `IN-<n> [<class>]` (several classes:
+comma-separated), and under it each state its classes require is one list item,
+`- **<class>/<state>:** <outcome> (CA-<n>)` or `- **<class>/<state>:** limit: <reason>`. A change
+that reads no external input says `**IN-none:** <reason>`. Each premise about a third-party tool
+with no source read is a `PM-<n>`, with the source to read or the command to run. Classes and states
+are a closed vocabulary: `spec validate` names the unknown and the missing ones. A list item that
+opens with `**<class>/<state>:**`, two lowercase words (hyphens allowed) joined by `/`, is reserved
+for states: anywhere else it is reported as `SPEC-6`. Run `node {{MGR_RUNTIME}} spec validate`
+before the checkpoint; it checks structure only, never whether a criterion is good.
 
 **Architectural change detection (mandatory):** if the spec introduces a new communication
 style, new persistence/messaging technology, new layering pattern, a public contract

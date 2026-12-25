@@ -7,11 +7,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { UsageError } from "../core/errors.js";
-
-// CRLF não muda a comparação: a marca é reconhecida com ou sem o `\r` do fim da linha. Exported as the single
-// form of "a line without its final `\r`": the plan parser and the writer of `spec done` use this one, so the
-// reader and the writer cannot diverge on a line with more than one `\r` (R3-S2, class C4).
-export const withoutCr = (line) => line.replace(/\r$/, "");
+import { withoutCr } from "../core/markdown.js";
 
 const lerTexto = (file) => (existsSync(file) ? readFileSync(file, "utf8") : null);
 

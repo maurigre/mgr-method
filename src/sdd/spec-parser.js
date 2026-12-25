@@ -9,27 +9,88 @@
 // `CA-<n>` já existia no repositório antes desta feature, inventado pelo autor na
 // skill-diagnosing-bugs sem que nenhuma regra pedisse.
 
-import { stripFencedBlocks } from "../core/markdown.js";
+import { HEADING_INDENT, HEADING_SPACE, markdownLines } from "../core/markdown.js";
+
+// Closed vocabulary of the adverse states of format 2, in English because it is identity (ADR-0012).
+// The single source of the rule, the messages and the matrix (DT-1).
+export const ADVERSE_STATES = Object.freeze({
+  "process-output": Object.freeze(["truncated", "empty-record", "extra-field", "missing-field", "out-of-domain"]),
+  disk: Object.freeze(["absent", "unexpected-type", "no-permission", "ancestor-swapped"]),
+  environment: Object.freeze(["inherited"]),
+  race: Object.freeze(["check-then-use"]),
+});
 
 // Linha inteira, de propósito: `<!-- mgr-spec-format: 1 -->` citado no meio de uma frase
 // é documentação. Só declara o formato quem o põe sozinho numa linha.
 // One line only, as the plan and log markers: `\s` matches a line break (R1-P4 of task-progress-log).
-const FORMAT_MARKER = /^[ \t]*<!--[ \t]*mgr-spec-format:[ \t]*(\d+)[ \t]*-->[ \t]*$/m;
+export const FORMAT_MARKER = /^[ \t]*<!--[ \t]*mgr-spec-format:[ \t]*(\d+)[ \t]*-->[ \t]*$/m;
 
 // Casa `**CA-1:**`, `- [ ] **CA-2 (validador):**` e variações com marcador de lista ou checkbox.
 // O rótulo entre parênteses é livre: é prosa do autor, não identidade.
-const CRITERION = /^\s*(?:[-*]\s+)?(?:\[[ xX]\]\s+)?\*\*(CA-(\d+))(?:\s*\([^)]*\))?:\*\*\s*(.*)$/;
+export const CRITERION = /^\s*(?:[-*]\s+)?(?:\[[ xX]\]\s+)?\*\*(CA-(\d+))(?:\s*\([^)]*\))?:\*\*\s*(.*)$/;
+
+// The identities of format 2. The separators are `[ \t]`, never `\s`, which also matches a no-break space.
+// The list marker is optional for an input, a premise and `IN-none`, and required for a state: one item each.
+// An input without brackets is still an input, with no class, so that a rule can report it.
+export const INPUT = /^[ \t]*(?:[-*][ \t]+)?(?:\[[ xX]\][ \t]+)?\*\*(IN-(\d+))(?:[ \t]*\[([^\]]*)\])?:\*\*[ \t]*(.*)$/;
+export const NO_INPUTS = /^[ \t]*(?:[-*][ \t]+)?(?:\[[ xX]\][ \t]+)?\*\*IN-none:\*\*[ \t]*(.*)$/;
+export const STATE = /^[ \t]*[-*][ \t]+(?:\[[ xX]\][ \t]+)?\*\*([a-z]+(?:-[a-z]+)*)\/([a-z]+(?:-[a-z]+)*):\*\*[ \t]*(.*)$/;
+export const PREMISE = /^[ \t]*(?:[-*][ \t]+)?(?:\[[ xX]\][ \t]+)?\*\*(PM-(\d+)):\*\*[ \t]*(.*)$/;
+
+// An ATX heading of any level ends the states of the input above it.
+const ATX_HEADING = new RegExp(`^${HEADING_INDENT}#{1,6}(?:${HEADING_SPACE}|$)`);
+const PARENTHESES = /\(([^()]*)\)/g;
+const CITED_CRITERION = /\bCA-(\d+)\b/g;
+const LIMIT = /^limit:[ \t]*(.*)$/;
+
+const identified = ([, id, number, body], line) => ({ id, number: Number(number), line, body: body.trim() });
+
+// The criteria are the ones of the last pair of parentheses, and that pair is not part of the outcome.
+// A field the line does not have is empty.
+function stateItem([, cls, state, body], line) {
+  const group = [...body.matchAll(PARENTHESES)].at(-1);
+  const criteria = group ? [...group[1].matchAll(CITED_CRITERION)].map(([, number]) => Number(number)) : [];
+  const text = (criteria.length ? body.slice(0, group.index) + body.slice(group.index + group[0].length) : body).trim();
+  const limit = LIMIT.exec(text);
+  return { cls, state, line, outcome: limit ? "" : text, criteria, limit: limit ? limit[1].trim() : "" };
+}
+
+const inputItem = ([, id, number, classes = ""], line) => ({
+  id,
+  number: Number(number),
+  line,
+  classes: classes.split(",").map((cls) => cls.trim()).filter(Boolean),
+  states: [],
+});
 
 export function parse(rawText) {
-  const text = stripFencedBlocks(rawText);
-  const marcador = text.match(FORMAT_MARKER);
+  const lines = markdownLines(rawText);
+  const marcador = lines.join("\n").match(FORMAT_MARKER);
   const criteria = [];
+  const inputs = [];
+  const premises = [];
+  const orphanStates = [];
+  let noInputs = { declared: false };
+  // Where the next state goes: the last input above it, or the orphans when there is none.
+  let states = orphanStates;
 
-  for (const [indice, linha] of text.split("\n").entries()) {
-    const encontrado = linha.match(CRITERION);
-    if (!encontrado) continue;
-    const [, id, numero, corpo] = encontrado;
-    criteria.push({ id, number: Number(numero), line: indice + 1, body: corpo.trim() });
+  for (const [index, text] of lines.entries()) {
+    const line = index + 1;
+    const criterion = CRITERION.exec(text);
+    const input = INPUT.exec(text);
+    const none = NO_INPUTS.exec(text);
+    const state = STATE.exec(text);
+    const premise = PREMISE.exec(text);
+
+    if (criterion) criteria.push(identified(criterion, line));
+    if (premise) premises.push(identified(premise, line));
+    if (state) states.push(stateItem(state, line));
+    if (input) {
+      inputs.push(inputItem(input, line));
+      states = inputs.at(-1).states;
+    }
+    if (none && !noInputs.declared) noInputs = { declared: true, reason: none[1].trim(), line };
+    if (none || ATX_HEADING.test(text)) states = orphanStates;
   }
 
   // Tipo explícito, nunca `null` como sentinela (DES-1/QUAL-1): "formato não declarado" é decisão
@@ -37,5 +98,9 @@ export function parse(rawText) {
   return {
     format: marcador ? { declared: true, version: Number(marcador[1]) } : { declared: false, version: 0 },
     criteria,
+    inputs,
+    noInputs,
+    premises,
+    orphanStates,
   };
 }

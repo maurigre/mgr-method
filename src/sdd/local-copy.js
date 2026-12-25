@@ -4,12 +4,14 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, rea
 import path from "node:path";
 
 // A lookup that can lose the race with a component of the path being swapped: ENOENT, ENOTDIR, ELOOP, EINVAL
-// and ENXIO become `null` (the path changed, which diverges); any other error is rethrown. ENXIO is the `open`
+// and ENXIO become `changed` (the path changed, which diverges); any other error is rethrown. ENXIO is the `open`
 // of a file swapped for a UNIX socket after the `lstat` (measured on 2026-12-02 on Linux, R3 review of P2.32).
 const CHANGED = new Set(["ENOENT", "ENOTDIR", "ELOOP", "EINVAL", "ENXIO"]);
+// No lookup answers with this symbol: a denial is the `denied` outcome. It stays exported because
+// `test/commands/review.test.js` imports it.
+export const ACCESS_DENIED = Symbol("access-denied");
 // A lookup the process has no permission for (R7-P1): the equality cannot be confirmed, so it diverges
 // as `unreadable` instead of ending the review with an exception.
-export const ACCESS_DENIED = Symbol("access-denied");
 const DENIED = new Set(["EACCES", "EPERM"]);
 
 // Every call the readers of this slice make to the disk: this module's, and the `readdir` with which the
@@ -25,10 +27,10 @@ export const DISK_QUERIES = Object.freeze({
 
 export function lookupUnlessChanged(query) {
   try {
-    return query();
+    return { kind: "value", value: query() };
   } catch (error) {
-    if (CHANGED.has(error.code)) return null;
-    if (DENIED.has(error.code)) return ACCESS_DENIED;
+    if (CHANGED.has(error.code)) return { kind: "changed" };
+    if (DENIED.has(error.code)) return { kind: "denied" };
     throw error;
   }
 }
@@ -40,10 +42,12 @@ export function ancestorsOf(repo, reviewedPath, disk = DISK_QUERIES) {
   const parts = reviewedPath.split("/");
   const ids = [];
   for (let end = 1; end < parts.length; end += 1) {
-    const ancestor = lookupUnlessChanged(() => disk.lstat(path.join(repo, ...parts.slice(0, end)), { throwIfNoEntry: false }));
-    if (ancestor === ACCESS_DENIED) return { state: "denied" };
+    const lookup = lookupUnlessChanged(() => disk.lstat(path.join(repo, ...parts.slice(0, end)), { throwIfNoEntry: false }));
+    if (lookup.kind === "denied") return { state: "denied" };
+    if (lookup.kind === "changed") return { state: "blocked" };
+    const ancestor = lookup.value;
     if (ancestor === undefined) return { state: "absent" };
-    if (ancestor === null || !ancestor.isDirectory()) return { state: "blocked" };
+    if (!ancestor.isDirectory()) return { state: "blocked" };
     ids.push(`${ancestor.dev}:${ancestor.ino}`);
   }
   return { state: "clear", ids };
@@ -60,12 +64,12 @@ export function ancestorsChange(before, repo, reviewedPath, disk = DISK_QUERIES)
 }
 
 // The outcome of a query, in one mapping for every query of the readers (class C1 of the external review): a
-// value is `{ answered: true, value }`; `ACCESS_DENIED` stands for the copy `unreadable` and `null` (changed)
-// for `other`, as `{ answered: false, copy }`.
-function answer(value) {
-  if (value === ACCESS_DENIED) return { answered: false, copy: { kind: "unreadable" } };
-  if (value === null) return { answered: false, copy: { kind: "other" } };
-  return { answered: true, value };
+// value is `{ answered: true, value }`; `denied` stands for the copy `unreadable` and `changed` for `other`, as
+// `{ answered: false, copy }`.
+function answer(outcome) {
+  if (outcome.kind === "denied") return { answered: false, copy: { kind: "unreadable" } };
+  if (outcome.kind === "changed") return { answered: false, copy: { kind: "other" } };
+  return { answered: true, value: outcome.value };
 }
 
 // The copy once the ancestors are confirmed against the ones before the read: a lost permission is

@@ -8,9 +8,9 @@
 // Fronteira com o `prov-rules`: este módulo diz o que está escrito e o que resolve; ele não decide
 // severidade, não escolhe código de achado e não escreve mensagem. Espelha o par
 // `spec-parser`/`spec-rules`.
-import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { stripFencedBlocks } from "../core/markdown.js";
+import { markdownLines } from "../core/markdown.js";
+import { CHANGE_STATES, DISK_QUERIES, lookupUnlessChanged, readState } from "./local-copy.js";
 
 // As oito formas da L1.10, e quantos argumentos cada uma aceita. `TO DEFINE` está aqui porque a
 // lei a lista entre as oito — ela é etiqueta E marca de pendência ao mesmo tempo, e por isso sai
@@ -41,6 +41,7 @@ export const POINTER_OK = "ok";
 export const POINTER_ESCAPES_ROOT = "escapes-root";
 export const POINTER_NO_FILE = "no-file";
 export const POINTER_NO_LINE = "no-line";
+export const POINTER_UNREADABLE = "unreadable";
 
 // Posição de marca é o `]` como ÚLTIMO caractere da linha, e vale igual para etiqueta e para marca
 // (Medição E, CHECKPOINT do P0 em 2026-09-11).
@@ -83,14 +84,14 @@ function formaDaEtiqueta(token, argumento) {
 
 // Lê o texto e devolve o que está escrito, sem julgar. Puro: nenhum IO.
 //
-// Bloco cercado sai antes, pelo `stripFencedBlocks` de `src/core/markdown.js` — a fonte única que a
-// fatia 2 criou. Exemplo dentro de cerca é documentação, não asserção, e contar a etiqueta de um
+// Bloco cercado sai antes, pelo `markdownLines` de `src/core/markdown.js` — a fonte única das
+// linhas. Exemplo dentro de cerca é documentação, não asserção, e contar a etiqueta de um
 // exemplo faria a spec que documenta o formato declarar proveniência por acidente.
 export function parse(texto) {
   const labels = [];
   const marks = [];
 
-  stripFencedBlocks(texto).split("\n").forEach((linha, indice) => {
+  markdownLines(texto).forEach((linha, indice) => {
     let achado;
     COLCHETE.lastIndex = 0;
     while ((achado = COLCHETE.exec(linha))) {
@@ -124,6 +125,30 @@ function contarLinhas(conteudo) {
   return linhas.length;
 }
 
+// A name that cannot exist on any disk is `no-file`, as before the target was read by `readState`, and never an
+// exception that stops `spec validate`: a NUL byte is refused before the disk is queried, and a component
+// longer than the file system allows is the one error caught here. Any other error still propagates.
+function readTarget(root, relativePath, disk) {
+  if (relativePath.includes("\0")) return { state: "absent" };
+  try {
+    return readState(root, relativePath, { disk });
+  } catch (error) {
+    if (error.code === "ENAMETOOLONG") return { state: "absent" };
+    throw error;
+  }
+}
+
+// A target that was not read as a regular file. `readState` answers `unexpected-type` for a directory, a link and
+// a FIFO alike; only the directory is `no-file` (DT-6 item 5), told apart by an `lstat` of the target (Q-P12). A
+// target gone by that `lstat` is `no-file` too, the answer `readState` gives to what is not there.
+function unreadPointer(absolute, pointer, state, disk) {
+  if (state !== "unexpected-type") return { outcome: POINTER_UNREADABLE, ...pointer, state };
+  const lookup = lookupUnlessChanged(() => disk.lstat(absolute, { throwIfNoEntry: false }));
+  if (lookup.kind !== "value") return { outcome: POINTER_UNREADABLE, ...pointer, state: CHANGE_STATES[lookup.kind] };
+  if (lookup.value === undefined || lookup.value.isDirectory()) return { outcome: POINTER_NO_FILE, ...pointer };
+  return { outcome: POINTER_UNREADABLE, ...pointer, state };
+}
+
 // Confere o ponteiro de uma etiqueta `code` contra o disco, ancorado na raiz do repositório
 // (`repoRoot` do ADR-0015, resolvido na borda e recebido aqui — INV-5: a borda não faz IO, e o
 // núcleo não descobre a raiz duas vezes).
@@ -135,7 +160,7 @@ function contarLinhas(conteudo) {
 // A ordem das checagens é deliberada. O escape da raiz é decidido ANTES de qualquer `stat`: um
 // caminho que aponta para fora do projeto não deve ser tocado, e juntá-lo com "o arquivo sumiu"
 // mandaria o autor procurar a coisa errada.
-export function checkPointer(repo, label) {
+export function checkPointer(repo, label, disk = DISK_QUERIES) {
   const { path: relativo, line } = label.pointer;
   const raiz = path.resolve(repo);
   const alvo = path.resolve(raiz, relativo);
@@ -143,17 +168,11 @@ export function checkPointer(repo, label) {
     return { outcome: POINTER_ESCAPES_ROOT, path: relativo, line, lines: null };
   }
 
-  // Diretório não é arquivo: sem esta guarda o `readFileSync` lançaria `EISDIR` e o comando
-  // morreria no lugar de devolver um achado.
-  let conteudo;
-  try {
-    if (!statSync(alvo).isFile()) return { outcome: POINTER_NO_FILE, path: relativo, line, lines: null };
-    conteudo = readFileSync(alvo, "utf8");
-  } catch {
-    return { outcome: POINTER_NO_FILE, path: relativo, line, lines: null };
-  }
+  const target = readTarget(raiz, path.relative(raiz, alvo).split(path.sep).join("/"), disk);
+  if (target.state === "absent") return { outcome: POINTER_NO_FILE, path: relativo, line, lines: null };
+  if (target.state !== "regular") return unreadPointer(alvo, { path: relativo, line, lines: null }, target.state, disk);
 
-  const linhas = contarLinhas(conteudo);
+  const linhas = contarLinhas(target.content.toString("utf8"));
   if (line > linhas) return { outcome: POINTER_NO_LINE, path: relativo, line, lines: linhas };
   return { outcome: POINTER_OK, path: relativo, line, lines: linhas };
 }

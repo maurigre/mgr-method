@@ -90,11 +90,12 @@ export function check(parsed, file) {
 
 // SPEC-5: the spec says which external inputs it reads, or says that it reads none, never both.
 function checkInputDeclaration({ inputs, noInputs }, file) {
-  const contradiction = noInputs.declared && inputs.length > 0;
-  if (!contradiction && (inputs.length || (noInputs.declared && HAS_CONTENT.test(noInputs.reason)))) return [];
+  const contradiction = noInputs.length > 0 && inputs.length > 0;
+  const reasoned = noInputs.some(({ reason }) => HAS_CONTENT.test(reason));
+  if (!contradiction && (inputs.length || reasoned)) return [];
 
   return [create({
-    code: "SPEC-5", severity: "error", file, line: noInputs.line,
+    code: "SPEC-5", severity: "error", file, line: noInputs[0]?.line,
     message: text("artifactSpec5Message", contradiction ? "contradiction" : "missing"),
     remediation: text("artifactSpec5Remediation"),
     example: text("artifactSpec5Example"),

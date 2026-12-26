@@ -21,8 +21,9 @@ const terminadorDoFecho = (linhas, end) => (linhas[end].endsWith("\r") ? "\r\n" 
 
 // The borders in the lines, pure and without refusing: `start` is -1 when there is no opening, and `end` is
 // -1 when there is no closing after it. A line is a border when it equals the border without its final
-// `\r`. It is the single form of the match: the plan parser reads the progress block with it, so the reader
-// and the writer agree on a border in `\r\r\n` (R2-S1 of the external review of task-progress-log).
+// `\r`. The plan parser reads the progress block with it, so the reader and the writer agree on a border in
+// `\r\r\n` (R2-S1 of the external review of task-progress-log). `core/markdown.js` repeats the comparison to
+// copy a contiguous block, because `core/` does not import from `install/`.
 export function findBorders(lines, opening, closing) {
   const start = lines.findIndex((line) => withoutCr(line) === opening);
   const end = start === -1 ? -1 : lines.findIndex((line, i) => i > start && withoutCr(line) === closing);

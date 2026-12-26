@@ -125,12 +125,18 @@ function comparaTexto(esquerda, direita) {
 }
 
 // Onde um slug vive. `reserved` é o nome do próprio archive; ativa vence arquivada.
-export function locate(repo, slug, listing = featureEntries(repo)) {
+export function locate(repo, slug, listing = featureEntries(repo), disk = DISK_QUERIES) {
   if (slug === ARCHIVE_DIR) return { state: "reserved" };
   if (slugs(repo, listing).includes(slug)) return { state: "active" };
-  const paths = archivedEntries(repo)
+  const paths = archivedEntries(repo, disk)
     .filter((entrada) => entrada.recognized && entrada.slug === slug)
     .map((entrada) => entrada.path);
   if (paths.length > 0) return { state: "archived", paths };
   return { state: "absent" };
+}
+
+// A listed link is a name the validators report, so an archived feature with the same slug does not hide it.
+export function locateListed(repo, slug, listing, disk = DISK_QUERIES) {
+  if (listing.state === "listed" && listing.links.includes(slug)) return { state: "linked" };
+  return locate(repo, slug, listing, disk);
 }

@@ -6,7 +6,7 @@ import { parse as parseLog } from "../../src/sdd/execution-parser.js";
 import { parse as parseCompletion } from "../../src/sdd/doc-rules.js";
 import { parse as parseProvenance } from "../../src/sdd/provenance.js";
 import { inspectSdd } from "../../src/sdd/sdd-check.js";
-import { PROGRESS_CLOSE, PROGRESS_OPEN, parse as parsePlan } from "../../src/sdd/plan-parser.js";
+import { PROGRESS_BORDERS, PROGRESS_CLOSE, PROGRESS_OPEN, parse as parsePlan } from "../../src/sdd/plan-parser.js";
 import { decideDone } from "../../src/sdd/plan-progress.js";
 
 const assertLines = (rawText, expected) => {
@@ -94,7 +94,7 @@ const SPEC_PARSE = {
     },
     { id: "IN-2", number: 2, line: 11, classes: [], states: [] },
   ],
-  noInputs: { declared: true, reason: "nothing else is read", line: 12 },
+  noInputs: [{ reason: "nothing else is read", line: 12 }],
   premises: [{ id: "PM-1", number: 1, line: 14, body: "the premise — the source" }],
   orphanStates: [
     { cls: "disk", state: "unexpected-type", line: 10, outcome: "refused (not a file)", criteria: [], limit: "" },
@@ -109,7 +109,7 @@ for (const [name, ending] of [["LF", "\n"], ["CRLF", "\r\n"], ["two carriage ret
 }
 
 test("should declare no input when a spec has no IN-none line", () => {
-  assert.deepEqual(parseSpec("<!-- mgr-spec-format: 2 -->\n").noInputs, { declared: false });
+  assert.deepEqual(parseSpec("<!-- mgr-spec-format: 2 -->\n").noInputs, []);
 });
 
 const LOG_LINES = [
@@ -232,7 +232,7 @@ const PLAN_LINES = [
   "",
 ];
 
-const withPlanEnding = (ending) => PLAN_LINES
+const withPlanEnding = (ending, lines = PLAN_LINES) => lines
   .map((line) => line + ([PROGRESS_OPEN, PROGRESS_CLOSE].includes(line) && ending === "\r\r\n" ? "\r\n" : ending))
   .join("")
   .slice(0, -ending.length);
@@ -246,11 +246,13 @@ test("should parse the same plan with a fence and a progress block whatever the 
   assert.deepEqual(parsePlan(withPlanEnding("\r\r\n")), expected);
 });
 
+const decideFirstTask = (text) => decideDone({
+  taskId: "P0.1", text, parsed: parsePlan(text), execution: { state: "regular", file: "05-execution.md", findings: [] },
+});
+
 const markedPlan = (ending) => {
   const text = ["# Plan", "", "### P0.1 — First", "- **status:** todo", ""].join(ending);
-  return decideDone({
-    taskId: "P0.1", text, parsed: parsePlan(text), execution: { state: "regular", file: "05-execution.md", findings: [] },
-  });
+  return decideFirstTask(text);
 };
 
 test("should keep a single status line when the writer marks a task in lines with two carriage returns", () => {
@@ -269,4 +271,152 @@ test("should write the same plan lines whatever the line ending of the plan it m
 test("should not declare the format with a marker that appears only inside the progress block", () => {
   const text = [PROGRESS_OPEN, "<!-- mgr-plan-format: 1 -->", PROGRESS_CLOSE, "### P0.1 — First", ""].join("\n");
   assert.deepEqual(parsePlan(text).format, { declared: false, version: 0 });
+});
+
+test("should keep the progress block closed when a fence is left open inside it", () => {
+  const lines = [
+    PROGRESS_OPEN,
+    "<!-- mgr-plan-format: 1 -->",
+    "```",
+    PROGRESS_CLOSE,
+    "",
+    "### P0.1 — First",
+    "- **status:** todo",
+    "",
+  ];
+  for (const ending of ["\n", "\r\n", "\r\r\n"]) {
+    const parsed = parsePlan(withPlanEnding(ending, lines));
+    assert.deepEqual(parsed.format, { declared: false, version: 0 });
+    assert.equal(parsed.progress.closed, true);
+    assert.deepEqual(parsed.tasks.map(({ id }) => id), ["P0.1"]);
+  }
+});
+
+test("should read the real progress block after example borders inside a fence", () => {
+  const text = [
+    "```",
+    PROGRESS_OPEN,
+    "- [ ] P9.9 — Example",
+    PROGRESS_CLOSE,
+    "```",
+    PROGRESS_OPEN,
+    "- [ ] P0.1 — First",
+    "```",
+    PROGRESS_CLOSE,
+    "### P0.1 — First",
+    "",
+  ].join("\n");
+  const parsed = parsePlan(text);
+  assert.equal(parsed.progress.closed, true);
+  assert.deepEqual(parsed.progress.items.map(({ id, line }) => [id, line]), [["P0.1", 7]]);
+  assert.deepEqual(parsed.tasks.map(({ id }) => id), ["P0.1"]);
+});
+
+test("should let a fence inside a progress block without closing border blank the rest of the text", () => {
+  const text = [PROGRESS_OPEN, "```", "### P0.1 — First", ""].join("\n");
+  assert.deepEqual(markdownLines(text, PROGRESS_BORDERS), markdownLines(text));
+  const parsed = parsePlan(text);
+  assert.equal(parsed.progress.closed, false);
+  assert.deepEqual(parsed.tasks, []);
+});
+
+const TASKS_AFTER_OPEN_BLOCK = ["### P0.1 — First", "- **status:** todo", "### P0.2 — Second", "- **status:** todo"];
+
+for (const [name, separator] of [["a blank line", [""]], ["a heading", []]]) {
+  test(`should keep the tasks after ${name} when the only closing border is inside a fenced example`, () => {
+    const text = [PROGRESS_OPEN, ...separator, ...TASKS_AFTER_OPEN_BLOCK, "```", PROGRESS_CLOSE, "```", ""].join("\n");
+    const parsed = parsePlan(text);
+    assert.equal(parsed.progress.closed, false);
+    assert.deepEqual(parsed.tasks.map(({ id }) => id), ["P0.1", "P0.2"]);
+  });
+}
+
+for (const [name, ending] of [["LF", "\n"], ["CRLF", "\r\n"]]) {
+  test(`should keep the text after a blank line when the only closing border is inside a fenced example, with lines ending in ${name}`, () => {
+    const text = [PROGRESS_OPEN, "", "The author's text", "```", PROGRESS_CLOSE, "- **status:** todo", "```", ""].join(ending);
+    assert.deepEqual(markdownLines(text, PROGRESS_BORDERS), markdownLines(text));
+  });
+}
+
+test("should keep the tasks between an unclosed progress block and a later one with a fence left open", () => {
+  const text = [PROGRESS_OPEN, "", ...TASKS_AFTER_OPEN_BLOCK, PROGRESS_OPEN, "```", PROGRESS_CLOSE, ""].join("\n");
+  const parsed = parsePlan(text);
+  assert.equal(parsed.progress.closed, false);
+  assert.deepEqual(parsed.tasks.map(({ id }) => id), ["P0.1", "P0.2"]);
+});
+
+for (const [name, ending] of [["LF", "\n"], ["CRLF", "\r\n"]]) {
+  test(`should refuse a plan whose progress block is never closed when a fenced example holds the border, with lines ending in ${name}`, () => {
+    const text = [
+      PROGRESS_OPEN,
+      "- [ ] P0.1 — First",
+      "",
+      "The text without a heading",
+      "### P0.1 — First",
+      "- **status:** todo",
+      "```",
+      PROGRESS_CLOSE,
+      "```",
+      "",
+    ].join(ending);
+    const decision = decideFirstTask(text);
+    assert.equal(decision.outcome, "refused");
+    assert.deepEqual(decision.reasons.map(({ code }) => code), ["progress-block-unclosed"]);
+    assert.equal(decision.text, undefined);
+  });
+}
+
+test("should mark the task done in one progress block when a fence is left open inside it", () => {
+  const text = [PROGRESS_OPEN, "```", PROGRESS_CLOSE, "", "### P0.1 — First", "- **status:** todo", ""].join("\n");
+  const decision = decideFirstTask(text);
+  assert.equal(decision.outcome, "marked");
+  const parsed = parsePlan(decision.text);
+  assert.equal(parsed.progress.closed, true);
+  assert.equal(markdownLines(decision.text).filter((line) => line === PROGRESS_OPEN).length, 1);
+  assert.ok(!decision.text.includes("```"), decision.text);
+  assert.equal(decision.text.split("**status:**").length, 2);
+  assert.deepEqual(parsed.tasks.map(({ id, status }) => [id, status]), [["P0.1", "done"]]);
+});
+
+test("should refuse a border with two carriage returns that comes after a progress block with a fence left open", () => {
+  const text = [PROGRESS_OPEN, "```", PROGRESS_CLOSE, "", "### P0.1 — First", "- **status:** todo", `${PROGRESS_OPEN}\r\r`, ""].join("\n");
+  const decision = decideFirstTask(text);
+  assert.deepEqual(decision, { outcome: "refused", reasons: [{ code: "progress-block-malformed", file: "04-plan.md" }] });
+});
+
+test("should read a provenance label after a progress block with a fence left open", () => {
+  const text = [PROGRESS_OPEN, "```", PROGRESS_CLOSE, "", "The plan is read [brief]", ""].join("\n");
+  assert.deepEqual(parseProvenance(text).labels.map(({ token }) => token), ["brief"]);
+});
+
+test("should read an unclosed progress block without an exception when a single item follows it", () => {
+  const parsed = parsePlan([PROGRESS_OPEN, "- [ ] P0.1 — First"].join("\n"));
+  assert.equal(parsed.progress.closed, false);
+});
+
+for (const line of ["", "\t", "\r", "##\r", "# a", "## a", "#### a", "###### a", "   ## a", "##\ta", "##", "   "]) {
+  test(`should keep the progress block open when a heading or blank line ${JSON.stringify(line)} precedes the border`, () => {
+    const parsed = parsePlan([PROGRESS_OPEN, line, "```", PROGRESS_CLOSE, ""].join("\n"));
+    assert.equal(parsed.progress.closed, false);
+  });
+}
+
+for (const line of ["####### a", "    ## a", "##a", "prose"]) {
+  test(`should close the progress block when ${JSON.stringify(line)} and a fence left open come before the border`, () => {
+    const parsed = parsePlan([PROGRESS_OPEN, line, "```", PROGRESS_CLOSE, ""].join("\n"));
+    assert.equal(parsed.progress.closed, true);
+  });
+}
+
+test("should read the tasks after an unclosed progress block when a fenced example holds the border and tasks follow", () => {
+  const text = [PROGRESS_OPEN, "- [ ] P0.1 — First", "```", PROGRESS_CLOSE, "```", "### P0.1 — First", "- **status:** todo", ""].join("\n");
+  const parsed = parsePlan(text);
+  assert.deepEqual(parsed.tasks.map(({ id }) => id), ["P0.1"]);
+  const decision = decideFirstTask(text);
+  assert.deepEqual(decision.reasons.map(({ code }) => code), ["progress-block-unclosed"]);
+});
+
+test("should close the progress block when its border is the last line and a fence is left open inside it", () => {
+  const parsed = parsePlan([PROGRESS_OPEN, "- [ ] P0.1 — First", "```", PROGRESS_CLOSE].join("\n"));
+  assert.equal(parsed.progress.closed, true);
 });

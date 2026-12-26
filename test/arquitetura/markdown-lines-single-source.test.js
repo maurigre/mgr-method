@@ -49,3 +49,24 @@ test("should search the lines of the plan writer through markdownLines", () => {
   assert.doesNotMatch(source, /withoutEveryCr\(\s*(?:visible\[|lines\[statusLine\])/);
   assert.doesNotMatch(source, /visible\.findIndex/);
 });
+
+const PROGRESS_READERS = ["src/sdd/plan-parser.js", "src/sdd/plan-progress.js", "src/sdd/provenance.js"];
+const LINE_READ_CALL = /\b(?:raw)?[mM]arkdownLines\s*\(/g;
+const LINE_READ_WITH_BORDERS = /\b(?:raw)?[mM]arkdownLines\([^()]*, PROGRESS_BORDERS\)/g;
+
+test("should pass PROGRESS_BORDERS as the last argument of every line read in the progress readers", () => {
+  for (const file of PROGRESS_READERS) {
+    const source = read(file);
+    const calls = source.match(LINE_READ_CALL) ?? [];
+    const withBorders = source.match(LINE_READ_WITH_BORDERS) ?? [];
+    assert.ok(calls.length > 0, `${file} reads no lines through markdownLines`);
+    assert.equal(withBorders.length, calls.length, `${file} has a line read without PROGRESS_BORDERS`);
+  }
+});
+
+const OTHER_LINE_READERS = PARSERS.filter((file) => !PROGRESS_READERS.includes(file));
+
+test("should call markdownLines only from the progress readers and the other line readers", () => {
+  const readers = sourceFiles().filter((file) => file !== LINE_SOURCE && read(file).match(LINE_READ_CALL) !== null).sort();
+  assert.deepEqual(readers, [...PROGRESS_READERS, ...OTHER_LINE_READERS].sort());
+});

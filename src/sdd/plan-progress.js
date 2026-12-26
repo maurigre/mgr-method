@@ -11,7 +11,7 @@ import path from "node:path";
 import { UsageError } from "../core/errors.js";
 import { markdownLines, rawMarkdownLines, withoutCr, withoutEveryCr } from "../core/markdown.js";
 import { locateBlock } from "../install/managed-block.js";
-import { FIELD, FORMAT_MARKER, PLAN_FILE, PROGRESS_CLOSE, PROGRESS_OPEN, STATUS_DONE, insideProgress, parse, progressItems, repeatedTasks } from "./plan-parser.js";
+import { FIELD, FORMAT_MARKER, PLAN_FILE, PROGRESS_BORDERS, PROGRESS_CLOSE, PROGRESS_OPEN, STATUS_DONE, insideProgress, parse, progressItems, repeatedTasks } from "./plan-parser.js";
 import { DISK_QUERIES, readState } from "./local-copy.js";
 import { replaceFile } from "./replace-file.js";
 import { ARCHIVE_DIR, SPECS_DIR, featureEntries } from "./artifacts.js";
@@ -122,8 +122,8 @@ function placeBlock(lines, visible, searched, block, cr, file) {
 function rewrite(text, tasks, file, editStatus = () => {}) {
   const cr = text.includes("\r\n") ? "\r" : "";
   const lines = text.split("\n");
-  const visible = rawMarkdownLines(text);
-  const searched = markdownLines(text);
+  const visible = rawMarkdownLines(text, PROGRESS_BORDERS);
+  const searched = markdownLines(text, PROGRESS_BORDERS);
   editStatus(lines, visible, searched, cr);
   placeBlock(lines, visible, searched, renderProgress(progressItems(tasks)), cr, file);
   return lines.join("\n");
@@ -163,10 +163,9 @@ const refused = (reasons) => ({ outcome: "refused", reasons });
 // exception, so `--json` answers it as any other (R1-P6 of the external review). The question goes to the
 // writer's own `locateBlock`, over the same lines `rewrite` gives it; the parser finds the borders with the
 // same `findBorders` (R2-S1), so both read a border ending in `\r\r\n` as no border.
-const BORDERS = [PROGRESS_OPEN, PROGRESS_CLOSE];
 function unclosedReasons(text, file) {
   try {
-    locateBlock(rawMarkdownLines(text), BORDERS, file);
+    locateBlock(rawMarkdownLines(text, PROGRESS_BORDERS), PROGRESS_BORDERS, file);
     return [];
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
@@ -177,9 +176,9 @@ function unclosedReasons(text, file) {
 // A line that is a border followed by more than one `\r` is a border for neither the parser nor the writer
 // (R2-S1), so a write would add a new block and leave that line, and the old block, in the plan. It is refused
 // as the unclosed block is (class C4 of the external review).
-const nearBorder = (line) => withoutCr(line) !== withoutEveryCr(line) && BORDERS.includes(withoutEveryCr(line));
+const nearBorder = (line) => withoutCr(line) !== withoutEveryCr(line) && PROGRESS_BORDERS.includes(withoutEveryCr(line));
 function malformedReasons(text, file) {
-  return rawMarkdownLines(text).some(nearBorder) ? [{ code: REASONS.blockMalformed, file }] : [];
+  return rawMarkdownLines(text, PROGRESS_BORDERS).some(nearBorder) ? [{ code: REASONS.blockMalformed, file }] : [];
 }
 
 // Every reason the block cannot be written over.

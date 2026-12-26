@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { specValidate } from "../../src/commands/spec.js";
 import { UsageError } from "../../src/core/errors.js";
-import { archivedEntries, featureEntries, locate, slugs } from "../../src/sdd/artifacts.js";
+import { archivedEntries, featureEntries, locate, locateListed, slugs } from "../../src/sdd/artifacts.js";
 import { validateDocs } from "../../src/sdd/doc-validator.js";
 import { validateExecution } from "../../src/sdd/execution-validator.js";
 import { summarize } from "../../src/sdd/findings.js";
@@ -630,4 +630,45 @@ test("should list specs once in spec validate and answer one state for the refus
   const findings = validateFindings(repo, failingAt(listingQuery, "EACCES").disk, { flags: { json: true, all: true }, positional: [] });
   const execution = exec0("no-permission").map(([code, message]) => [code, PATTERN, message]);
   assert.deepEqual(provenanceFindings({ findings }), [...unlistedProvenance("no-permission"), ...execution]);
+});
+
+test("should validate a feature folder that is a link, never refusing it for an archived feature of the same slug", () => {
+  const repo = tempDir("spec-validate-disk-");
+  const outside = tempDir("spec-validate-disk-outside-");
+  writeFeature(outside);
+  mkdirSync(path.join(repo, "specs"));
+  symlinkSync(outside, path.join(repo, "specs", "x"));
+  const withoutArchived = validateFindings(repo);
+  mkdirSync(path.join(repo, "specs", "archive", "2026-01-01-x"), { recursive: true });
+  const findings = validateFindings(repo);
+  assert.deepEqual(findings, withoutArchived);
+  const message = getMessages("en").artifactExec0Message(LOG, "ancestor-swapped");
+  assert.ok(findings.some((finding) => finding.code === "EXEC-0" && finding.message === message));
+});
+
+test("should locate a listed link as linked, a folder as active, and keep an archived feature of the same slug as archived", () => {
+  const repo = tempDir("spec-validate-disk-");
+  const outside = tempDir("spec-validate-disk-outside-");
+  writeFeature(outside);
+  mkdirSync(path.join(repo, "specs", "y"), { recursive: true });
+  symlinkSync(outside, path.join(repo, "specs", "x"));
+  mkdirSync(path.join(repo, "specs", "archive", "2026-01-01-x"), { recursive: true });
+  const listing = featureEntries(repo);
+  assert.deepEqual(locateListed(repo, "x", listing), { state: "linked" });
+  assert.deepEqual(locateListed(repo, "y", listing), { state: "active" });
+  assert.deepEqual(locateListed(repo, "absent", listing), { state: "absent" });
+  assert.deepEqual(locate(repo, "x", listing), { state: "archived", paths: ["specs/archive/2026-01-01-x"] });
+});
+
+test("should list the archive through the received disk when spec validate refuses an archived slug", () => {
+  const repo = repoWithFeature();
+  mkdirSync(path.join(repo, "specs", "archive", "2026-01-01-old"), { recursive: true });
+  const { disk, names } = failingAt(0, "EACCES");
+  const table = getMessages("en");
+  const err = [];
+  const io = { out: () => {}, err: (line) => err.push(line), style: { dim: (output) => output }, invocation: "mgr", lifecycle: "mgr" };
+  const exitCode = specValidate({ root: repo, cwd: repo, flags: {}, positional: ["old"], io, M: table, disk });
+  assert.equal(exitCode, 1);
+  assert.deepEqual(err, [table.errorPrefix(table.specArchived("old", path.join("specs", "archive", "2026-01-01-old")))]);
+  assert.equal(names.filter((name) => name === "readdir").length, 2);
 });

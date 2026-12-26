@@ -37,6 +37,11 @@ const DECISIONS = [
   ["IN-none without a reason", { inputs: "**IN-none:**" }, ["SPEC-5"]],
   ["IN-none with a reason made of punctuation", { inputs: "**IN-none:** ." }, ["SPEC-5"]],
   ["IN-none together with an input", { inputs: `**IN-none:** nothing\n${inventory()}` }, ["SPEC-5"]],
+  ["an empty IN-none together with an input", { inputs: `**IN-none:**\n${inventory()}` }, ["SPEC-5"]],
+  ["an empty IN-none followed by one with a reason", { inputs: "**IN-none:**\n**IN-none:** nothing" }, []],
+  ["an IN-none with a reason followed by an empty one", { inputs: "**IN-none:** nothing\n**IN-none:**" }, []],
+  ["two empty IN-none", { inputs: "**IN-none:**\n**IN-none:**" }, ["SPEC-5"]],
+  ["an empty IN-none, one with a reason and an input", { inputs: `**IN-none:**\n**IN-none:** nothing\n${inventory()}` }, ["SPEC-5"]],
   ["every state closed", {}, []],
   ["every state limited", { inputs: inventory({ states: DISK.map((identity) => closed(identity, "limit: not reachable")) }) }, []],
   ["a missing state", { inputs: without("disk/absent") }, ["SPEC-6"]],
@@ -48,6 +53,14 @@ const DECISIONS = [
   ["a closed state without a criterion", { inputs: replacing("disk/absent", closed("disk/absent", "refused")) }, ["SPEC-7"]],
   ["a limit without a reason", { inputs: replacing("disk/absent", closed("disk/absent", "limit:")) }, ["SPEC-7"]],
   ["an outcome made of punctuation", { inputs: replacing("disk/absent", closed("disk/absent", "(CA-1).")) }, ["SPEC-7"]],
+  ["a missing criterion after a nested pair", { inputs: replacing("disk/absent", closed("disk/absent", "refused (mode A (CA-1), CA-99)")) }, ["SPEC-7"]],
+  ["a missing criterion before a nested pair", { inputs: replacing("disk/absent", closed("disk/absent", "refused (CA-99, mode (CA-1))")) }, ["SPEC-7"]],
+  ["a nested criterion inside the outermost pair", { inputs: replacing("disk/absent", closed("disk/absent", "refused (mode A (CA-1))")) }, []],
+  ["a parenthesis of the outcome before the criterion", { inputs: replacing("disk/absent", closed("disk/absent", "refused (see (a) log) (CA-1)")) }, []],
+  ["a missing criterion in a pair before the last one", { inputs: replacing("disk/absent", closed("disk/absent", "refused (see CA-99) (CA-1)")) }, []],
+  ["an unclosed parenthesis before the criterion", { inputs: replacing("disk/absent", closed("disk/absent", "refused ((CA-1)")) }, []],
+  ["a criterion before a parenthesis that nothing opened", { inputs: replacing("disk/absent", closed("disk/absent", "refused CA-1)")) }, ["SPEC-7"]],
+  ["a missing criterion before a parenthesis that nothing opened, after the pair", { inputs: replacing("disk/absent", closed("disk/absent", "refused (CA-1), see CA-99)")) }, []],
   ["a premise with a body", { premises: "**PM-1:** measured" }, []],
   ["a premise repeated by number", { premises: "**PM-1:** a\n**PM-01:** b" }, ["SPEC-8"]],
   ["an empty premise", { premises: "**PM-1:**" }, ["SPEC-8"]],
@@ -80,6 +93,14 @@ test("should report every SPEC-5 to SPEC-8 finding as an error and SPEC-10 as a 
   assert.deepEqual(findings.map((finding) => [finding.code, finding.severity]), [
     ["SPEC-5", "error"], ["SPEC-6", "error"], ["SPEC-8", "error"], ["SPEC-10", "warning"], ["SPEC-7", "error"],
   ]);
+});
+
+test("should report SPEC-5 on the line of the first empty IN-none when two are empty", () => {
+  const [finding, ...rest] = findingsOf({ inputs: "**IN-none:**\n**IN-none:**" });
+
+  assert.deepEqual(rest, []);
+  assert.equal(finding.code, "SPEC-5");
+  assert.equal(finding.line, 3);
 });
 
 test("should name the input and the missing state when ancestor-swapped is not closed", () => {

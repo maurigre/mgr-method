@@ -39,7 +39,6 @@ export const PREMISE = /^[ \t]*(?:[-*][ \t]+)?(?:\[[ xX]\][ \t]+)?\*\*(PM-(\d+))
 
 // An ATX heading of any level ends the states of the input above it.
 const ATX_HEADING = new RegExp(`^${HEADING_INDENT}#{1,6}(?:${HEADING_SPACE}|$)`);
-const PARENTHESES = /\(([^()]*)\)/g;
 const CITED_CRITERION = /\bCA-(\d+)\b/g;
 const LIMIT = /^limit:[ \t]*(.*)$/;
 
@@ -48,12 +47,24 @@ const identified = ([, id, number, body], line) => ({ id, number: Number(number)
 // Past the safe integers the digits are kept as text: `Number` would round them to another criterion.
 const citedCriterion = ([, digits]) => (Number.isSafeInteger(Number(digits)) ? Number(digits) : digits.replace(/^0+/, ""));
 
-// The criteria are the ones of the last pair of parentheses, and that pair is not part of the outcome.
-// A field the line does not have is empty.
+// The last balanced, outermost pair: the one that closes at the last `)` that has a `(` before it.
+// A `(` with no closing one is outside every pair. Returns the indexes of the pair's parentheses.
+function lastParentheses(body) {
+  const opened = [];
+  let pair = { found: false };
+  for (let index = 0; index < body.length; index += 1) {
+    if (body[index] === "(") opened.push(index);
+    else if (body[index] === ")" && opened.length > 0) pair = { found: true, start: opened.pop(), end: index };
+  }
+  return pair;
+}
+
+// The criteria cited anywhere inside the last balanced, outermost pair of parentheses, and that pair is
+// not part of the outcome. A field the line does not have is empty.
 function stateItem([, cls, state, body], line) {
-  const group = [...body.matchAll(PARENTHESES)].at(-1);
-  const criteria = group ? [...group[1].matchAll(CITED_CRITERION)].map(citedCriterion) : [];
-  const text = (criteria.length ? body.slice(0, group.index) + body.slice(group.index + group[0].length) : body).trim();
+  const pair = lastParentheses(body);
+  const criteria = pair.found ? [...body.slice(pair.start, pair.end + 1).matchAll(CITED_CRITERION)].map(citedCriterion) : [];
+  const text = (criteria.length ? body.slice(0, pair.start) + body.slice(pair.end + 1) : body).trim();
   const limit = LIMIT.exec(text);
   return { cls, state, line, outcome: limit ? "" : text, criteria, limit: limit ? limit[1].trim() : "" };
 }
@@ -73,7 +84,7 @@ export function parse(rawText) {
   const inputs = [];
   const premises = [];
   const orphanStates = [];
-  let noInputs = { declared: false };
+  const noInputs = [];
   // Where the next state goes: the last input above it, or the orphans when there is none.
   let states = orphanStates;
 
@@ -92,7 +103,7 @@ export function parse(rawText) {
       inputs.push(inputItem(input, line));
       states = inputs.at(-1).states;
     }
-    if (none && !noInputs.declared) noInputs = { declared: true, reason: none[1].trim(), line };
+    if (none) noInputs.push({ reason: none[1].trim(), line });
     if (none || ATX_HEADING.test(text)) states = orphanStates;
   }
 

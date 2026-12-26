@@ -8,7 +8,7 @@ import { validateStructure } from "../sdd/spec-validation.js";
 import { DISK_QUERIES } from "../sdd/local-copy.js";
 import * as planNext from "../sdd/plan-next.js";
 import * as specStatusModel from "../sdd/spec-status.js";
-import { ARCHIVE_DIR, SPECS_DIR, featureEntries, locate, slugs } from "../sdd/artifacts.js";
+import { ARCHIVE_DIR, SPECS_DIR, featureEntries, locate, locateListed, slugs } from "../sdd/artifacts.js";
 import { REASONS, applyArchive, archivedWithWaivers, isWaivedEntry, planArchive } from "../sdd/archive.js";
 import { gitComLog } from "./review.js";
 import { REASONS as PROGRESS_REASONS, applyDone, applyProgress, planDone, planProgress, renderProgress } from "../sdd/plan-progress.js";
@@ -21,10 +21,10 @@ import { renderText } from "../core/ui-text.js";
 // do núcleo (resposta 7 do CHECKPOINT 1). Sem ela, `spec validate <arquivada>` diria "nenhuma spec
 // encontrada" — verdadeiro e enganoso. Resultado discriminado (DES-1): `{ refused: false }` para
 // seguir, ou `{ refused: true, exitCode }` depois de escrever a recusa.
-function recusaDeArquivada(repo, slug, io, M, listing) {
+function recusaDeArquivada(repo, slug, io, M, locateSlug = locate) {
   const seguir = { refused: false };
   if (!slug) return seguir;
-  const onde = locate(repo, slug, listing);
+  const onde = locateSlug(repo, slug);
   if (onde.state === "reserved") {
     io.err(M.errorPrefix(M.specArchiveReserved));
     return { refused: true, exitCode: 1 };
@@ -46,7 +46,7 @@ export function specValidate({ root, cwd, flags, positional, io, M, disk = DISK_
   const slug = flags.all ? null : (positional[0] || planValidator.slugFromCwd(repo, cwd));
   // One listing of `specs/`, through the received `disk`, for the refusal and for the five validators.
   const listing = featureEntries(repo, disk);
-  const recusa = recusaDeArquivada(repo, slug, io, M, listing);
+  const recusa = recusaDeArquivada(repo, slug, io, M, (root, name) => locateListed(root, name, listing, disk));
   if (recusa.refused) return recusa.exitCode;
   const { files: arquivos, tasks, criteria, findings: achados } = validateStructure(repo, { slug, disk, listing });
 

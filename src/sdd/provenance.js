@@ -11,6 +11,7 @@
 import path from "node:path";
 import { markdownLines } from "../core/markdown.js";
 import { DISK_QUERIES, readsOnce } from "./local-copy.js";
+import { PROGRESS_BORDERS } from "./plan-parser.js";
 
 // As oito formas da L1.10, e quantos argumentos cada uma aceita. `TO DEFINE` está aqui porque a
 // lei a lista entre as oito — ela é etiqueta E marca de pendência ao mesmo tempo, e por isso sai
@@ -87,11 +88,13 @@ function formaDaEtiqueta(token, argumento) {
 // Bloco cercado sai antes, pelo `markdownLines` de `src/core/markdown.js` — a fonte única das
 // linhas. Exemplo dentro de cerca é documentação, não asserção, e contar a etiqueta de um
 // exemplo faria a spec que documenta o formato declarar proveniência por acidente.
+// The plan is one of the artifacts read here, so its progress block goes along: a fence left open inside it would
+// blank every label after it.
 export function parse(texto) {
   const labels = [];
   const marks = [];
 
-  markdownLines(texto).forEach((linha, indice) => {
+  markdownLines(texto, PROGRESS_BORDERS).forEach((linha, indice) => {
     let achado;
     COLCHETE.lastIndex = 0;
     while ((achado = COLCHETE.exec(linha))) {

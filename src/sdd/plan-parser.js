@@ -33,6 +33,7 @@ export const FIELD = /^\s*[-*]\s+\*\*([a-z_]+):\*\*\s*(.*)$/;
 // so a plan without it parses exactly as before.
 export const PROGRESS_OPEN = "<!-- >>> mgr-progress >>> -->";
 export const PROGRESS_CLOSE = "<!-- <<< mgr-progress <<< -->";
+export const PROGRESS_BORDERS = Object.freeze([PROGRESS_OPEN, PROGRESS_CLOSE]);
 const PROGRESS_ITEM = /^\s*-\s+\[( |x)\]\s+(P\d+\.\d+)\s+—\s+(.*)$/;
 
 const KNOWN_FIELDS = new Set(["priority", "depends_on", "files", "artifact", "done_when", "helper_skill", "status"]);
@@ -73,8 +74,8 @@ export function parse(rawText) {
   // and not for the parser (class C4, review of P2.42). The borders of the progress block are the exception:
   // they are found on the lines that keep their `\r`, so a border ending in `\r\r\n` is not a border. The
   // format marker counts only outside the closed block, whose lines are the runtime's (DT-4).
-  const linhas = markdownLines(rawText);
-  const progress = parseProgress(linhas, findBorders(rawMarkdownLines(rawText), PROGRESS_OPEN, PROGRESS_CLOSE));
+  const linhas = markdownLines(rawText, PROGRESS_BORDERS);
+  const progress = parseProgress(linhas, findBorders(rawMarkdownLines(rawText, PROGRESS_BORDERS), PROGRESS_OPEN, PROGRESS_CLOSE));
   const marcador = linhas.filter((_, indice) => !insideProgress(progress, indice)).join("\n").match(FORMAT_MARKER);
   const tasks = [];
   let atual = null;

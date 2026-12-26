@@ -9,8 +9,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
   Com `<!-- mgr-spec-format: 2 -->`, o `spec validate` confere as entradas `IN-<n>` (ou `IN-none`) e as
   premissas `PM-<n>`, com erro `SPEC-5` (falta o inventário ou a razão do `IN-none`, ou há `IN-none` junto de
   um `IN-<n>`), `SPEC-6` (entrada sem classe ou com classe repetida, classe ou estado fora do vocabulário,
-  estado obrigatório faltando, estado ou `IN-<n>` repetido, ou estado sem entrada acima), `SPEC-7` (estado sem
-  desfecho ou sem `CA`, ou citando um `CA` que não existe) e `SPEC-8` (`PM-<n>` repetido ou vazio). Dois
+  estado de outra classe, estado obrigatório faltando, estado ou `IN-<n>` repetido, ou estado sem entrada
+  acima), `SPEC-7` (estado sem desfecho, estado encerrado sem `CA`, `limit:` sem razão, ou citação de um
+  `CA` que não existe; `limit:` com razão dispensa o `CA`) e `SPEC-8` (`PM-<n>` repetido ou vazio). Dois
   avisos que não bloqueiam nem com `--strict`: `SPEC-9` (spec no formato 1 ou 0: o inventário não foi
   conferido) e `SPEC-10` (versão acima de 2, conferida como 2). O template e a skill `spec-create` passam ao
   formato 2.

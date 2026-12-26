@@ -24,9 +24,21 @@ const FENCE = /^[ \t]*(`{3,}|~{3,})/;
 // NÃO remove código inline: o corpo de um critério legitimamente cita `comando` entre crases, e
 // removê-lo mutilaria o texto do achado. O marcador citado em prosa é tratado de outro jeito —
 // ele só conta quando ocupa a linha inteira (ver FORMAT_MARKER nos parsers).
-export function stripFencedBlocks(text) {
+export function stripFencedBlocks(text, borders = []) {
+  const [opening, closing] = borders;
+  const lines = text.split("\n");
   let abertura = null;
-  return text.split("\n").map((linha) => {
+  let openingSeen = false;
+  let managedEnd = -1;
+  return lines.map((linha, index) => {
+    // The lines of a managed block are data of the runtime, not markdown of the author: a fence there neither
+    // opens nor closes one, or it would blank the closing border. Only the first opening outside a fence counts,
+    // with the same border match as `findBorders`.
+    if (index <= managedEnd) return linha;
+    if (!abertura && !openingSeen && withoutCr(linha) === opening) {
+      openingSeen = true;
+      managedEnd = contiguousClosing(lines, index, closing);
+    }
     const cerca = linha.match(FENCE);
     if (!abertura) {
       if (!cerca) return linha;
@@ -42,6 +54,16 @@ export function stripFencedBlocks(text) {
   }).join("\n");
 }
 
+// The closing border of the block opened at `start`, or -1. The runtime writes a block without a blank line or a
+// heading, so either one before the border means the block was left open: a border further down, in an example,
+// would take the author's text for lines of the block, and the writer would replace them. A border followed by a
+// fence is not a border either: it may be inside a fenced example glued to a block left open.
+function contiguousClosing(lines, start, closing) {
+  const end = lines.findIndex((line, index) => index > start && (withoutCr(line) === closing || BLANK_OR_HEADING.test(line)));
+  if (end === -1 || withoutCr(lines[end]) !== closing) return -1;
+  return FENCE.test(lines[end + 1] ?? "") ? -1 : end;
+}
+
 // A line without its final `\r`, one only: the form the borders of a managed block are matched with, so a
 // border ending in `\r\r\n` is not a border. One form for the reader and the writer of a plan (R3-S2, class C4).
 export const withoutCr = (line) => line.replace(/\r$/, "");
@@ -51,10 +73,10 @@ export const withoutEveryCr = (line) => line.replace(/\r+$/, "");
 
 // The lines with the fenced blocks blanked, each one still carrying its `\r`: the input of `findBorders` and
 // `locateBlock`, which do their own one-`\r` match. One line per line of the original.
-export const rawMarkdownLines = (rawText) => stripFencedBlocks(rawText).split("\n");
+export const rawMarkdownLines = (rawText, borders) => stripFencedBlocks(rawText, borders).split("\n");
 
 // The lines a parser reads: `rawMarkdownLines` without any final `\r`, with the same line numbers.
-export const markdownLines = (rawText) => rawMarkdownLines(rawText).map(withoutEveryCr);
+export const markdownLines = (rawText, borders) => rawMarkdownLines(rawText, borders).map(withoutEveryCr);
 
 // The two parts of an ATX heading of CommonMark (spec 0.31.2, "ATX headings"): up to three spaces of
 // indentation, then the `#` run, then a space, a tab or the end of the line. A no-break space is not a
@@ -64,3 +86,7 @@ export const markdownLines = (rawText) => rawMarkdownLines(rawText).map(withoutE
 // external review: R2-P2 with a tab, R3-P3 indented, and the review of P2.36).
 export const HEADING_INDENT = " {0,3}";
 export const HEADING_SPACE = "[ \\t]";
+
+// `\s` and not HEADING_SPACE: it covers the final `\r` of a CRLF line, and where it is wider, as with a no-break
+// space, the block is only not copied, which is the safe side.
+const BLANK_OR_HEADING = new RegExp(`^(?:\\s*$|${HEADING_INDENT}#{1,6}(?:\\s|$))`);

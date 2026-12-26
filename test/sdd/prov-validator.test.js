@@ -149,8 +149,10 @@ test("should neither list nor report an artifact removed between the listing and
 test("should warn with PROV-0 and ancestor-swapped when the feature folder is swapped for a link while an artifact is read", () => {
   const repo = feature(diretorioTemporario(), "demo", { "01-brief.md": "here [code:src/a.js:1]\n" });
   const folder = path.join(repo, "specs", "demo");
+  const discoveryQueries = 3;
+  const copyAncestorQueryOfTheRead = 4;
   const { disk } = failingAt(0, "EACCES", (query, count) => {
-    if (count !== 4) return;
+    if (count !== discoveryQueries + copyAncestorQueryOfTheRead) return;
     renameSync(folder, `${folder}-old`);
     symlinkSync(`${folder}-old`, folder);
   });
@@ -178,17 +180,32 @@ test("should warn with PROV-0 and no-permission only, never an exception, when a
   const repo = feature(diretorioTemporario(), "demo", { "01-brief.md": "here [code:src/a.js:1]\n", "02-prd.md": "fine\n" });
   const clean = failingAt(0, "EACCES");
   validateProvenance(repo, { slug: "demo", disk: clean.disk });
+  const discovery = ["lstat", "readdir", "lstat"];
+  assert.deepEqual(clean.names.slice(0, discovery.length), discovery);
+  const firstLogQuery = 44;
+  const lastLogQuery = 50;
+  const pointerQuery = 58;
+  assert.equal(clean.names.length, pointerQuery);
+  const unlisted = ["01-brief.md", "02-prd.md", "03-spec.md", "04-plan.md", "06-completion.md"]
+    .map((artifact) => prov0(`specs/*/${artifact}`, "no-permission"));
   for (let failAt = 1; failAt <= clean.names.length; failAt += 1) {
     const where = (code) => `${code} at query ${failAt} (${clean.names[failAt - 1]})`;
+    const silent = (failAt >= firstLogQuery && failAt <= lastLogQuery) || failAt === pointerQuery;
+    const prov0Count = silent ? 0 : 1;
     for (const code of DENIALS) {
       const prov0s = validateProvenance(repo, { slug: "demo", disk: failingAt(failAt, code).disk }).findings.filter((finding) => finding.code === "PROV-0");
-      assert.ok(prov0s.length <= 1, where(code));
+      if (failAt <= discovery.length) assert.deepEqual(summaryOf(prov0s), unlisted, where(code));
+      else assert.equal(prov0s.length, prov0Count, where(code));
       assert.ok(prov0s.every((finding) => finding.message === en.artifactProv0Message(finding.file, "no-permission")), where(code));
     }
     for (const code of CHANGES) {
       const { findings } = validateProvenance(repo, { slug: "demo", disk: failingAt(failAt, code).disk });
       assert.ok(findings.every((finding) => /^PROV-[0-4]$/.test(finding.code)), where(code));
       assert.ok(!findings.some((finding) => finding.message === en.artifactProv0Message(finding.file, "no-permission")), where(code));
+      const prov0s = findings.filter((finding) => finding.code === "PROV-0");
+      if (failAt > discovery.length) assert.equal(prov0s.length, prov0Count, where(code));
+      assert.ok(prov0s.every((finding) => ["unexpected-type", "ancestor-swapped"]
+        .some((state) => finding.message === en.artifactProv0Message(finding.file, state))), where(code));
     }
   }
 });

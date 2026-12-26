@@ -31,6 +31,17 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
 - **`spec cost --role task-review`** (DT-20.6, DT-21): o modelo vem do transcript (`<synthetic>` fora), e o
   JSON traz `fullReads` com as leituras inteiras de spec, plano, execução, PRD, leis de execução e guia. O
   aviso de leitura integral sai só com `--role task-review`.
+- **Spec no formato 2: inventário de estados adversos e premissas a medir** (fatia
+  `adverse-states-inventory`, [ADR-0043](docs/adr/0043-spec-no-formato-2-inventario-de-estados-adversos-e-premissas.md)).
+  Com `<!-- mgr-spec-format: 2 -->`, o `spec validate` confere as entradas `IN-<n>` (ou `IN-none`) e as
+  premissas `PM-<n>`, com erro `SPEC-5` (falta o inventário ou a razão do `IN-none`, ou há `IN-none` junto de
+  um `IN-<n>`), `SPEC-6` (entrada sem classe ou com classe repetida, classe ou estado fora do vocabulário,
+  estado de outra classe, estado obrigatório faltando, estado ou `IN-<n>` repetido, ou estado sem entrada
+  acima), `SPEC-7` (estado sem desfecho, estado encerrado sem `CA`, `limit:` sem razão, ou citação de um
+  `CA` que não existe; `limit:` com razão dispensa o `CA`) e `SPEC-8` (`PM-<n>` repetido ou vazio). Dois
+  avisos que não bloqueiam nem com `--strict`: `SPEC-9` (spec no formato 1 ou 0: o inventário não foi
+  conferido) e `SPEC-10` (versão acima de 2, conferida como 2). O template e a skill `spec-create` passam ao
+  formato 2.
 - **`spec reviewed <slug> <taskId> [--degraded <razão>]` e `spec commit-check <slug>`** (fatia
   `review-proof-by-hash`, ADR-0042), na CLI do pacote e no runtime do projeto, com `--json` nos dois. O
   `spec reviewed` grava em `specs/<slug>/internal-review.json` cada arquivo fora de `specs/` alterado contra
@@ -110,6 +121,35 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
 - **Migração do log de execução (DT-10):** o `spec cost --write` recusa o log do formato 1. Para migrar,
   troque à mão o marcador de `<!-- mgr-execution-format: 1 -->` para `2`; as linhas antigas ficam e são
   rotuladas como contexto final (legado). O log sem marcador precisa ganhar a linha do marcador.
+- **Slug e estados de `specs/` em `spec done`, `spec progress`, `spec reviewed` e `commit-check`** (fatia
+  `adverse-states-inventory`). O slug passa por validação positiva antes de qualquer listagem: um segmento
+  só, sem `/` nem barra invertida, diferente de `.`, `..` e `archive`. Com `specs/` trocado, passam ao
+  estado do leitor (`not-a-regular-file`; no `commit-check`, `internal-review-invalid`):
+  - `specs/` arquivo comum;
+  - link pendente;
+  - link para pasta sem o slug;
+  - link para arquivo ou FIFO;
+  - link para pasta que não pode ser listada (antes `no-permission`);
+  - corrida na listagem (o que o leitor encontrar).
+
+  Um slug inválido com `specs/` que não pode ser listado passa de `no-permission` a `no-plan`, e um slug
+  com barra invertida que nomeia uma pasta existente passa de aceito a `no-plan`.
+- **Leitura sem seguir link e `specs/` ilegível** (fatia `adverse-states-inventory`). Pode mudar o resultado de
+  quem atualiza:
+  - um ponteiro `[code:…]` cujo alvo é link, FIFO, sem permissão ou abaixo de pasta trocada passa a ser
+    `PROV-2`, erro, com o estado. O link não é mais seguido;
+  - uma pasta de fatia que é link passa a dar `PROV-0` nos artefatos dela;
+  - com `specs/` que não pode ser listado, o `spec validate` sem slug sai com `PROV-0` e `EXEC-0` em vez de
+    exceção. `spec validate` com slug, `spec next`, `spec status`, `spec archive` e `review external`
+    saem com um erro de uso no idioma configurado, que nomeia `specs/` e o estado;
+  - o `spec archive` recusa com `no-completion` quando o `06-completion.md` é link ou não pode ser lido;
+  - o hook de `precompact` com `specs/` como link sai sem gravar o contexto e sem aviso ao usuário.
+- **Linha de custo e marcador do log** (fatia `adverse-states-inventory`, Q-3). Seguem as regras do CommonMark
+  já adotadas no log, com até 3 espaços de recuo:
+  - a linha de custo recuada com tabulação ou com 4 ou mais espaços deixa de contar. A task que fica sem
+    outra linha de custo é acusada pelo `EXEC-3` como sem linha;
+  - o marcador `<!-- mgr-execution-format: N -->` recuado do mesmo jeito deixa de ser reconhecido: o log
+    passa a ser lido como sem marcador, e as regras `EXEC-1` a `EXEC-3` não rodam nele, sem aviso.
 - **Quebra de contrato (ADR-0040):** todo comando das duas CLIs, a do pacote e a do runtime do projeto,
   recusa a flag conhecida que ele não usa, com exit 1 e antes de escrever qualquer coisa, do mesmo jeito
   que já recusava a flag desconhecida. Antes, a flag era aceita e ignorada sem aviso, com exit 0:

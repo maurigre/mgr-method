@@ -1,4 +1,4 @@
-# ADR-0043: Medição de contexto e consumo no transcript, e revisão de task por pacote do runtime
+# ADR-0044: Medição de contexto e consumo no transcript, e revisão de task por pacote do runtime
 
 Date: 2026-12-10
 Deciders: Mauri Reis

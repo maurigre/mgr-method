@@ -8,22 +8,17 @@
 // table under it (E-3 of task-progress-log): the archived log of robustez-revisao-externa had 14 rows,
 // and the previous parser, which stopped at the first line that was not a table row, counted 1.
 
-import { stripFencedBlocks } from "../core/markdown.js";
-import { withoutCr } from "../install/managed-block.js";
+import { HEADING_INDENT, HEADING_SPACE, markdownLines } from "../core/markdown.js";
 import { FIELD } from "./plan-parser.js";
 import { DETERMINED_VALUES } from "./determined-values.js";
 
 // One line only, as the plan marker: `\s` would match a line break and declare a marker spread over
-// several lines (R1-P4 of the external review of task-progress-log).
-const FORMAT_MARKER = /^[ \t]*<!--[ \t]*mgr-execution-format:[ \t]*(\d+)[ \t]*-->[ \t]*$/m;
-// The heading forms of the log follow the ATX headings of CommonMark (spec 0.31.2, "ATX headings"): up to
-// three spaces of indentation, then the `#` run, then a space, a tab or the end of the line. A no-break space
-// is not a separator, and four spaces of indentation are a code block. Every heading form of the log is
-// built from these two parts, so a part cannot drift in one form alone (class C2 of the external review:
-// R2-P2 with a tab, R3-P3 indented, and the review of P2.36).
-const HEADING_INDENT = " {0,3}";
-const HEADING_SPACE = "[ \\t]";
-
+// several lines (R1-P4 of the external review of task-progress-log). It is indented as a heading is, up to
+// three spaces.
+export const FORMAT_MARKER = new RegExp(
+  `^${HEADING_INDENT}<!--${HEADING_SPACE}*mgr-execution-format:${HEADING_SPACE}*(\\d+)${HEADING_SPACE}*-->${HEADING_SPACE}*$`,
+  "m",
+);
 // The block of a task opens only in the declared form, at the first column and with the em dash
 // (`## <taskId> — <title>`; R2-P1: a hyphen let a header out of the form satisfy `EXEC-1`).
 const TASK_BLOCK = new RegExp(`^##${HEADING_SPACE}+(P\\d+\\.\\d+)${HEADING_SPACE}+—${HEADING_SPACE}+(.*)$`);
@@ -37,7 +32,7 @@ export const COST_SECTION = new RegExp(`^${HEADING_INDENT}##${HEADING_SPACE}+Cus
 // whitespace, `\s` on one line: the cells are cut with `trim()`, which removes the same set, so a row is
 // recognized with the same spaces it is read with (a no-break space around the ID dropped the row; review of
 // P2.37).
-const COST_ROW = /^\|\s*(P\d+\.\d+(?:\s+a\s+P\d+\.\d+)?)\s*(?:\||$)/;
+export const COST_ROW = /^\|\s*(P\d+\.\d+(?:\s+a\s+P\d+\.\d+)?)\s*(?:\||$)/;
 // The problems a cost row of a task can have, declared once: the parser emits these names, and the text layer
 // gives a sentence to each code of the list. The list is not the order of the checks: a format 2 row checks the
 // measures before the lines, while `measuredInvalid` is listed after `linesInvalid`. The list keeps this order,
@@ -47,7 +42,11 @@ const ROW_PROBLEM = Object.freeze({
   callsInvalid: "calls-invalid", linesInvalid: "lines-invalid", measuredInvalid: "measured-invalid",
 });
 export const ROW_PROBLEM_CODES = Object.freeze(Object.values(ROW_PROBLEM));
-export const TABLE_ROW = /^\s*\|/;
+// The problems of the cost table as a whole, which no row carries.
+const TABLE_PROBLEM = Object.freeze({ sectionMissing: "cost-section-missing", tableEmpty: "cost-table-empty" });
+export const TABLE_PROBLEM_CODES = Object.freeze(Object.values(TABLE_PROBLEM));
+// A table line starts with `|` after at most the indentation of a heading; further in it is a code block.
+export const TABLE_ROW = new RegExp(`^${HEADING_INDENT}\\|`);
 const SEPARATOR_ROW = /^\|(\s*-+\s*\|)+\s*$/;
 
 export const NOT_RETURNED = "—";
@@ -151,7 +150,7 @@ function rowResult(columns, line, measuredLog) {
 
 function parseCost(lines, version) {
   const sectionIndex = lines.findIndex((line) => COST_SECTION.test(line));
-  if (sectionIndex === -1) return { costRows: [], problems: [{ code: "cost-section-missing" }] };
+  if (sectionIndex === -1) return { costRows: [], problems: [{ code: TABLE_PROBLEM.sectionMissing }] };
   const measuredLog = version === MEASURED_FORMAT;
   const accepted = measuredLog ? [MEASURED_WIDTH, LEGACY_WIDTH] : [LEGACY_WIDTH];
   const costRows = [];
@@ -180,16 +179,16 @@ function parseCost(lines, version) {
     if (parsed.problem) problems.push(parsed.problem);
     else costRows.push(parsed.row);
   });
-  if (tableSeen && candidates === 0) problems.push({ code: "cost-table-empty" });
+  if (tableSeen && candidates === 0) problems.push({ code: TABLE_PROBLEM.tableEmpty });
   return { costRows, problems };
 }
 
-// The lines are read as in `plan-parser.js`: fenced blocks blanked, each line without its final `\r` by the
-// single `withoutCr` of `managed-block.js`. The block and field forms end in `$`, so a CRLF log read as zero
-// blocks (gate of task-progress-log) and a last line ending in a lone `\r` lost its field (class C4, review of
-// P2.59); a log that quotes its own format inside a fence would otherwise declare it. Line numbers do not change.
+// The lines come from `markdownLines` (`core/markdown.js`): fenced blocks blanked, and each line without any
+// final `\r`. The block and field forms end in `$`, so a CRLF log read as zero blocks (gate of
+// task-progress-log) and a last line ending in a lone `\r` lost its field (class C4, review of P2.59); a log
+// that quotes its own format inside a fence would otherwise declare it. Line numbers do not change.
 export function parse(rawText) {
-  const lines = stripFencedBlocks(String(rawText ?? "")).split("\n").map(withoutCr);
+  const lines = markdownLines(String(rawText ?? ""));
   const marker = FORMAT_MARKER.exec(lines.join("\n"));
   const version = marker ? Number(marker[1]) : 0;
   const { costRows, problems } = parseCost(lines, version);

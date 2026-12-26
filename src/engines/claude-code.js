@@ -156,7 +156,7 @@ export default {
     ];
   },
   // Directory that holds the transcripts of one project, measured on Linux and recorded in the Context of
-  // docs/adr/0043-medicao-de-contexto-e-consumo-no-transcript-e-revisao-de.md:
+  // docs/adr/0044-medicao-de-contexto-e-consumo-no-transcript-e-revisao-de.md:
   // `<configDir>/projects/<root with every character outside [A-Za-z0-9] replaced by "-">`.
   // `configDir` is optional and defaults to `<home>/.claude`. The CLAUDE_CONFIG_DIR environment variable
   // moves that root (official docs); the caller resolves it and passes the result here, so this

@@ -20,8 +20,7 @@ import { Buffer, isUtf8 } from "node:buffer";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { sha256 } from "../plugin.js";
-import { stripFencedBlocks } from "../core/markdown.js";
-import { withoutCr } from "../install/managed-block.js";
+import { HEADING_INDENT, rawMarkdownLines, withoutCr } from "../core/markdown.js";
 import { SPECS_DIR, artifactFiles } from "./artifacts.js";
 import { EXECUTION_FILE, readLog } from "./execution-validator.js";
 import { parse as parseExecution } from "./execution-parser.js";
@@ -313,7 +312,7 @@ export function changedSinceBase({ root, slug, task, plan, execution, git, fs = 
 const ID_SOURCE = "(?:CA|RN|UC|DT|D|M|INV)-\\d+";
 const CITED_ID = new RegExp(`(?<![\\w-])${ID_SOURCE}(?!\\w)`, "g");
 const ID_TABLE_ROW = new RegExp(`^\\s*\\|\\s*${ID_SOURCE}\\s*\\|`);
-const HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+const HEADING = new RegExp(`^${HEADING_INDENT}#{1,6}(?:[ \\t]|$)`);
 
 const citedIds = (taskSection) => [...new Set(taskSection.match(CITED_ID) ?? [])];
 
@@ -323,7 +322,7 @@ const isBlank = (line) => line.trim() === "";
 // comes back empty was inside a fence: nothing inside a fence ends a block (DT-7.5).
 const BLANK_MARK = "\u0000";
 const blankOutsideFences = (original) => {
-  const marked = stripFencedBlocks(original.map((line) => (isBlank(line) ? BLANK_MARK : line)).join("\n")).split("\n");
+  const marked = rawMarkdownLines(original.map((line) => (isBlank(line) ? BLANK_MARK : line)).join("\n"));
   return (index) => marked[index] === BLANK_MARK;
 };
 
@@ -334,7 +333,7 @@ function documentOf({ file, text }) {
   const original = text.split("\n").map(withoutCr);
   const criteria = parseSpec(original.join("\n")).criteria;
   const criterionLines = new Set(criteria.map((criterion) => criterion.line));
-  const scanned = stripFencedBlocks(original.join("\n")).split("\n");
+  const scanned = rawMarkdownLines(original.join("\n"));
   return {
     file,
     criteria,
@@ -370,7 +369,7 @@ const blockFrom = (document, line, end) => document.original.slice(line - 1, end
 // cell is the ID, and the heading that starts with the ID. The first form that finds it wins, in source order.
 function definitionsOf(id, documents) {
   const tableRow = new RegExp(`^\\s*\\|\\s*${id}\\s*\\|`);
-  const heading = new RegExp(`^ {0,3}#{1,6}[ \\t]+${id}(?![\\w-])`);
+  const heading = new RegExp(`^${HEADING_INDENT}#{1,6}[ \\t]+${id}(?![\\w-])`);
   const forms = [
     { end: "first-break", lineOf: (document) => document.criteria.filter((criterion) => criterion.id === id).map((criterion) => criterion.line) },
     { end: "first-break", lineOf: (document) => matchingLines(document.scanned, tableRow) },
@@ -416,13 +415,13 @@ function fenced(info, body) {
   return [`${fence}${info}`, text, fence];
 }
 
-const TOP_HEADING = /^ {0,3}#{1,2}(?:[ \t]|\r?$)/;
+const TOP_HEADING = new RegExp(`^${HEADING_INDENT}#{1,2}(?:[ \\t]|\\r?$)`);
 
 // The task section, verbatim, from its header to the next task header or the next heading of level 1 or 2, none of
 // them counting inside a fence (DT-7.2, H-22). The caller checks the task first.
 function taskLines(planText, task) {
   const rows = planText.split("\n");
-  const scanned = stripFencedBlocks(planText).split("\n");
+  const scanned = rawMarkdownLines(planText);
   const start = scanned.findIndex((row) => TASK_HEADER.exec(row)?.[1] === task);
   if (start === -1) return [];
   const next = scanned.findIndex((row, index) => index > start && (TASK_HEADER.test(row) || TOP_HEADING.test(row)));

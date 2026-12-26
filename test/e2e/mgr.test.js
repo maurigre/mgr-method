@@ -1991,7 +1991,7 @@ test("mgr spec validate: --strict reprova o aviso não isento, nos dois artefato
   };
   const frouxo = rodar(["spec", "validate", "--all"]);
   assert.equal(frouxo.status, 0, "aviso não reprova no modo padrão");
-  assert.match(frouxo.stdout, /0 erro\(s\), 2 aviso\(s\)/);
+  assert.match(frouxo.stdout, /0 erro\(s\), 3 aviso\(s\)/);
 
   const estrito = rodar(["spec", "validate", "--all", "--strict"]);
   assert.equal(estrito.status, 1, "em modo estrito o aviso não isento reprova");
@@ -2016,7 +2016,7 @@ test("mgr spec validate --json soma os dois artefatos no mesmo envelope", () => 
   const payload = JSON.parse(execFileSync("node", [bin, "spec", "validate", "--all", "--json"], ptBR(repo)));
   assert.deepEqual(Object.keys(payload).sort(), ["files", "findings", "schemaVersion", "scope", "summary"]);
   assert.equal(payload.files.length, 2, "plano e spec no mesmo envelope");
-  assert.deepEqual(payload.summary, { errors: 0, warnings: 0 });
+  assert.deepEqual(payload.summary, { errors: 0, warnings: 1 });
 });
 
 // `mgr spec next` (ADR-0014). Locale fixado: foi o locale que quebrou o CI da fatia 1.

@@ -11,7 +11,7 @@ import path from "node:path";
 import { readExternalReview, readInitials, readReviewConsent } from "../plugins/registry.js";
 import { get as reviewerOf } from "../reviewers/index.js";
 import { SPECS_DIR, artifactFiles, locate } from "./artifacts.js";
-import { ACCESS_DENIED, ancestorsOf, lookupUnlessChanged, readLocalCopy } from "./local-copy.js";
+import { ancestorsOf, lookupUnlessChanged, readLocalCopy } from "./local-copy.js";
 import {
   GUIDE_PATH, PROOF_FILE, REVIEW_REASONS, appendEntry, blobOids, buildPrompt, caminhoSeguro, checkCitations, classifyPaths,
   fileHashes, lastDecisive, nextRound, parseProof, reviewableNames, reviewedPaths, staleFiles, validateResponse, worktreeDivergence,
@@ -215,8 +215,9 @@ function lerSubmodulo(repo, caminho, git) {
   if (livre.state === "blocked" || livre.state === "denied") return { kind: "unreadable" };
   if (livre.state === "absent") return { kind: "uninitialized" };
   const pasta = lookupUnlessChanged(() => lstatSync(path.join(repo, caminho), { throwIfNoEntry: false }));
-  if (pasta === undefined) return { kind: "uninitialized" };
-  if (pasta === null || pasta === ACCESS_DENIED || !pasta.isDirectory()) return { kind: "unreadable" };
+  if (pasta.kind === "changed" || pasta.kind === "denied") return { kind: "unreadable" };
+  if (pasta.value === undefined) return { kind: "uninitialized" };
+  if (!pasta.value.isDirectory()) return { kind: "unreadable" };
   const lido = git.submoduleHead(repo, caminho);
   if (!lido.ok) return { kind: "unreadable" };
   const raizDoRepo = realpathSync(repo);

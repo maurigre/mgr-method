@@ -8,6 +8,7 @@
 // bloqueia: vira sugestão registrada (RN-14, resposta 6 do CHECKPOINT 1).
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
+import { HEADING_INDENT } from "../core/markdown.js";
 import { SPECS_DIR } from "./artifacts.js";
 
 export const PROOF_FILE = "external-review.json";
@@ -213,7 +214,7 @@ export function duplicateRuleIds(texto) {
 
 // Heading of level 1 to 3 per CommonMark ATX: up to 3 spaces of indent, then 1 to 3 `#`, then the end of the line
 // or at least one space or tab (not `\s`, which would accept a no-break space). A bare `#` is an empty heading.
-const HEADING = /^ {0,3}(#{1,3})(?:[ \t]+(.*?))?[ \t]*\r?$/;
+const HEADING = new RegExp(`^${HEADING_INDENT}(#{1,3})(?:[ \\t]+(.*?))?[ \\t]*\\r?$`);
 // A closing sequence of `#` leaves the title only when a space or tab comes before it.
 const CLOSING_SEQUENCE = /(?:^|[ \t]+)#+$/;
 

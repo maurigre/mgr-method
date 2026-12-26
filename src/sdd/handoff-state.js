@@ -4,8 +4,7 @@
 // it through the shared checked write of `replace-file.js`. Results are data: no sentence is built here; the
 // errors carry a stable `code` and the command maps each one to its own message.
 import { Buffer } from "node:buffer";
-import { stripFencedBlocks } from "../core/markdown.js";
-import { withoutCr } from "../install/managed-block.js";
+import { rawMarkdownLines, withoutCr } from "../core/markdown.js";
 import { ancestorsOf, readState } from "./local-copy.js";
 import { replaceFile } from "./replace-file.js";
 
@@ -36,7 +35,7 @@ export function handoffStateBlock({ done, total, next, date }) {
 }
 
 function locate(text) {
-  const lines = stripFencedBlocks(text).split("\n").map(withoutCr);
+  const lines = rawMarkdownLines(text).map(withoutCr);
   const starts = [];
   const ends = [];
   lines.forEach((line, index) => {

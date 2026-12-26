@@ -70,7 +70,7 @@ function checkCost(execParsed, task, file) {
   const format2 = execParsed.version === MEASURED_FORMAT;
   return reported.map((problem) => create({
     code: "EXEC-3", severity: "error", file, line: problem.line, task: task.id,
-    message: text("artifactExec3Message", task.id, problem.code, problem.line, problem.expected),
+    message: text("artifactExec3Message", task.id, problem.code, problem.line, { expected: problem.expected }),
     remediation: text(format2 ? "artifactExec3Format2Remediation" : "artifactExec3Remediation"),
     example: text(format2 ? "artifactExec3Format2Example" : "artifactExec3Example"),
   }));

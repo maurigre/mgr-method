@@ -13,7 +13,7 @@
 import path from "node:path";
 import { existsSync } from "node:fs";
 import { create } from "./findings.js";
-import { stripFencedBlocks } from "../core/markdown.js";
+import { markdownLines } from "../core/markdown.js";
 import { text } from "../core/ui-text.js";
 
 // O artefato que estas regras alcançam, e só ele. A declaração de diff pertence ao fechamento: exigi-la
@@ -78,15 +78,16 @@ const ARQUIVO_CITADO = /`(\/?[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.[A-Za-z0-9]+
 /**
  * Parse mínimo: os cabeçalhos do artefato e os caminhos citados sob cada um.
  *
- * Puro, sem IO — o mesmo desenho de `plan-parser` e `spec-parser`. Blocos cercados saem antes, por
- * `stripFencedBlocks`: um completion que documenta o próprio formato num exemplo não pode declarar
- * a seção por acidente, e é a mesma razão que aquele utilitário já registra.
+ * Puro, sem IO — o mesmo desenho de `plan-parser` e `spec-parser`. As linhas vêm de `markdownLines`,
+ * que apaga os blocos cercados pelo `stripFencedBlocks`: um completion que documenta o próprio
+ * formato num exemplo não pode declarar a seção por acidente, e é a mesma razão que o
+ * `stripFencedBlocks` registra.
  *
  * Os caminhos e o corpo de um cabeçalho vão até o **próximo cabeçalho de nível igual ou superior** —
  * uma subseção continua pertencendo à seção que a contém.
  */
 export function parse(text) {
-  const linhas = stripFencedBlocks(text).split("\n");
+  const linhas = markdownLines(text);
   const headings = [];
 
   linhas.forEach((linha, indice) => {

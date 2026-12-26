@@ -8,11 +8,10 @@ import { Buffer } from "node:buffer";
 import * as nodeFs from "node:fs";
 import path from "node:path";
 import { AGENTS } from "../core/catalog.js";
-import { stripFencedBlocks } from "../core/markdown.js";
+import { rawMarkdownLines, withoutCr } from "../core/markdown.js";
 import * as engineDescriptors from "../engines/index.js";
 import { gateSummary } from "../install/builder.js";
 import { coreDir } from "../install/installer.js";
-import { withoutCr } from "../install/managed-block.js";
 import { readAgents } from "../plugins/registry.js";
 import { manifestEngines } from "./measuring-engines.js";
 import { sumByCategory, transcriptEntries, transcriptsProjectDir, usageRecords } from "./transcript-usage.js";
@@ -142,7 +141,7 @@ export function formatCostRow({ task, agent, model, effort, measurement, determi
   return `| ${[task, agent, model, effort, ...measured, determined, lines].join(" | ")} |`;
 }
 
-const scannedLines = (text) => stripFencedBlocks(text).split("\n").map(withoutCr);
+const scannedLines = (text) => rawMarkdownLines(text).map(withoutCr);
 
 const sectionEnd = (lines, headingIndex) => {
   const next = lines.findIndex((line, index) => index > headingIndex && SECTION_HEADING.test(line));

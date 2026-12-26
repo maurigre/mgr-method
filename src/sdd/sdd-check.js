@@ -2,7 +2,9 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import * as catalog from "../core/catalog.js";
 import { RUNTIME_DIR_NAME } from "../core/bundle.js";
+import { markdownLines } from "../core/markdown.js";
 import { MANIFEST_NAME } from "../install/manifest.js";
+import { SECTION_HEADING } from "./execution-parser.js";
 import { duplicateRuleIds } from "./external-review.js";
 
 const listarMarkdown = (dir) => readdirSync(dir).filter((nome) => nome.endsWith(".md") && !nome.startsWith("."));
@@ -118,13 +120,18 @@ const idsDe = (texto, familias) => new Set(
   [...texto.matchAll(PADRAO_DE_ID)].map(([id]) => id).filter((id) => familias.includes(id.split("-")[0])),
 );
 
-// Só a seção pedida: da linha do título até o próximo título de mesmo nível; sem o título, nada.
+// The line that ends a section of a source: an ATX heading of level 1 or 2. It is the same object as the
+// section heading of the execution log, so the form has one source (QUAL-6).
+export const SECTION_END = SECTION_HEADING;
+
+// Só a seção pedida: da linha do título até o próximo título de nível 1 ou 2, fora de cerca; sem o
+// título, nada.
 const secaoDe = (texto, titulo) => {
-  const inicio = texto.search(titulo);
+  const linhas = markdownLines(texto);
+  const inicio = linhas.findIndex((linha) => titulo.test(linha));
   if (inicio < 0) return { encontrada: false };
-  const resto = texto.slice(inicio + 1);
-  const fim = resto.search(/^## /m);
-  return { encontrada: true, texto: fim < 0 ? texto.slice(inicio) : texto.slice(inicio, inicio + 1 + fim) };
+  const fim = linhas.findIndex((linha, indice) => indice > inicio && SECTION_END.test(linha));
+  return { encontrada: true, texto: linhas.slice(inicio, fim < 0 ? linhas.length : fim).join("\n") };
 };
 
 const posicaoDoId = (id) => {

@@ -4,12 +4,14 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, rea
 import path from "node:path";
 
 // A lookup that can lose the race with a component of the path being swapped: ENOENT, ENOTDIR, ELOOP, EINVAL
-// and ENXIO become `null` (the path changed, which diverges); any other error is rethrown. ENXIO is the `open`
+// and ENXIO become `changed` (the path changed, which diverges); any other error is rethrown. ENXIO is the `open`
 // of a file swapped for a UNIX socket after the `lstat` (measured on 2026-12-02 on Linux, R3 review of P2.32).
 const CHANGED = new Set(["ENOENT", "ENOTDIR", "ELOOP", "EINVAL", "ENXIO"]);
+// No lookup answers with this symbol: a denial is the `denied` outcome. It stays exported because
+// `test/commands/review.test.js` imports it.
+export const ACCESS_DENIED = Symbol("access-denied");
 // A lookup the process has no permission for (R7-P1): the equality cannot be confirmed, so it diverges
 // as `unreadable` instead of ending the review with an exception.
-export const ACCESS_DENIED = Symbol("access-denied");
 const DENIED = new Set(["EACCES", "EPERM"]);
 export const isAccessDenied = (error) => DENIED.has(error?.code);
 
@@ -30,10 +32,10 @@ export const DISK_QUERIES = Object.freeze({
 
 export function lookupUnlessChanged(query) {
   try {
-    return query();
+    return { kind: "value", value: query() };
   } catch (error) {
-    if (CHANGED.has(error.code)) return null;
-    if (isAccessDenied(error)) return ACCESS_DENIED;
+    if (CHANGED.has(error.code)) return { kind: "changed" };
+    if (isAccessDenied(error)) return { kind: "denied" };
     throw error;
   }
 }
@@ -45,10 +47,12 @@ export function ancestorsOf(repo, reviewedPath, disk = DISK_QUERIES) {
   const parts = reviewedPath.split("/");
   const ids = [];
   for (let end = 1; end < parts.length; end += 1) {
-    const ancestor = lookupUnlessChanged(() => disk.lstat(path.join(repo, ...parts.slice(0, end)), { throwIfNoEntry: false }));
-    if (ancestor === ACCESS_DENIED) return { state: "denied" };
+    const lookup = lookupUnlessChanged(() => disk.lstat(path.join(repo, ...parts.slice(0, end)), { throwIfNoEntry: false }));
+    if (lookup.kind === "denied") return { state: "denied" };
+    if (lookup.kind === "changed") return { state: "blocked" };
+    const ancestor = lookup.value;
     if (ancestor === undefined) return { state: "absent" };
-    if (ancestor === null || !ancestor.isDirectory()) return { state: "blocked" };
+    if (!ancestor.isDirectory()) return { state: "blocked" };
     ids.push(`${ancestor.dev}:${ancestor.ino}`);
   }
   return { state: "clear", ids };
@@ -65,12 +69,12 @@ export function ancestorsChange(before, repo, reviewedPath, disk = DISK_QUERIES)
 }
 
 // The outcome of a query, in one mapping for every query of the readers (class C1 of the external review): a
-// value is `{ answered: true, value }`; `ACCESS_DENIED` stands for the copy `unreadable` and `null` (changed)
-// for `other`, as `{ answered: false, copy }`.
-function answer(value) {
-  if (value === ACCESS_DENIED) return { answered: false, copy: { kind: "unreadable" } };
-  if (value === null) return { answered: false, copy: { kind: "other" } };
-  return { answered: true, value };
+// value is `{ answered: true, value }`; `denied` stands for the copy `unreadable` and `changed` for `other`, as
+// `{ answered: false, copy }`.
+function answer(outcome) {
+  if (outcome.kind === "denied") return { answered: false, copy: { kind: "unreadable" } };
+  if (outcome.kind === "changed") return { answered: false, copy: { kind: "other" } };
+  return { answered: true, value: outcome.value };
 }
 
 // The copy once the ancestors are confirmed against the ones before the read: a lost permission is
@@ -81,6 +85,10 @@ function confirmed(copy, before, repo, reviewedPath, disk) {
   return { kind: change === "denied" ? "unreadable" : "other" };
 }
 
+// The `absent` that comes from the ancestors, told apart from an absent leaf by identity: a caller that had
+// already confirmed the ancestors reads it as a swap. To a caller that only looks at `kind` it is `absent`.
+const ABSENT_BY_ANCESTORS = Object.freeze({ kind: "absent" });
+
 // The local copy of a path, without following a link in any component (DT-5 of revisor-externo; SEC-2): if an ancestor does
 // not exist or is not a real directory, the path does not exist in the local copy and nothing outside the
 // repository is read. A file is read by its bytes, a link by its target bytes; a component that changes in
@@ -88,7 +96,7 @@ function confirmed(copy, before, repo, reviewedPath, disk) {
 export function readLocalCopy(repo, reviewedPath, disk = DISK_QUERIES) {
   const before = ancestorsOf(repo, reviewedPath, disk);
   if (before.state === "denied") return { kind: "unreadable" };
-  if (before.state !== "clear") return { kind: "absent" };
+  if (before.state !== "clear") return ABSENT_BY_ANCESTORS;
   const absolute = path.join(repo, reviewedPath);
   const lstat = answer(lookupUnlessChanged(() => disk.lstat(absolute, { throwIfNoEntry: false })));
   if (!lstat.answered) return lstat.copy;
@@ -146,31 +154,47 @@ const ENTRY_KINDS = new Set(["file", "link"]);
 // The single composition of the reader with state (DT-2 of review-proof-by-hash): the ancestors are checked
 // before the read and confirmed by identity after it, so a folder above swapped in between is
 // `ancestor-swapped` and one that lost its permission is `no-permission`, whatever the copy found (R1-P2, R2-P3,
-// class C1). A file or a link carries its bytes (a link, the bytes of its target path, which is the blob git
-// stores) and the identity of its ancestors.
+// class C1). A read that finds missing the ancestors already confirmed here is `ancestor-swapped` too, never
+// `absent`, even when they are back by the final check. A file or a link carries its bytes (a link, the bytes
+// of its target path, which is the blob git stores) and the identity of its ancestors.
 function composeEntry(repo, relativePath, read, disk) {
   const ancestors = ancestorsOf(repo, relativePath, disk);
   if (ancestors.state !== "clear") return { state: ANCESTOR_STATES[ancestors.state] };
   const copy = read(repo, relativePath, disk);
   const change = ancestorsChange(ancestors, repo, relativePath, disk);
   if (change !== "same") return { state: CHANGE_STATES[change] };
+  if (copy === ABSENT_BY_ANCESTORS) return { state: "ancestor-swapped" };
   if (ENTRY_KINDS.has(copy.kind)) return { state: copy.kind, content: copy.content, ancestors: ancestors.ids };
-  return { state: COPY_STATES[copy.kind] };
+  const state = COPY_STATES[copy.kind];
+  return state === "unexpected-type" ? { state, kind: copy.kind } : { state };
 }
 
 // A path of the local copy as `{ state: "file" | "link", content, ancestors }` or `{ state }`, the reader of
 // the changed paths of `spec reviewed` (R3).
 export function readEntry(repo, relativePath, disk = DISK_QUERIES) {
-  return composeEntry(repo, relativePath, readLocalCopy, disk);
+  const entry = composeEntry(repo, relativePath, readLocalCopy, disk);
+  return entry.kind === undefined ? entry : { state: entry.state };
 }
 
 // A file as `{ state }`, with `content` when it is `regular`: the composition above, where a link is
-// `unexpected-type`. The single reader with state of the log, of the provenance and of the plan (reviews of
+// `unexpected-type`. An `unexpected-type` carries the `kind` the read observed: `directory`, `other` or `link`.
+// The single reader with state of the log, of the provenance and of the plan (reviews of
 // P2.35 and P2.50); a `regular` file carries the identity of its ancestors, which the writer of `spec done`
 // compares again. `read` and `disk` replace the reader and the disk queries only in the tests.
 export function readState(repo, relativePath, { read = readLocalCopy, disk = DISK_QUERIES } = {}) {
   const entry = composeEntry(repo, relativePath, read, disk);
   if (entry.state === "file") return { state: "regular", content: entry.content, ancestors: entry.ancestors };
-  if (entry.state === "link") return { state: "unexpected-type" };
+  if (entry.state === "link") return { state: "unexpected-type", kind: "link" };
   return entry;
+}
+
+// Lets `spec validate` read each artifact once, so that every validator gets the same result (R1-P1 of the
+// external review).
+export function readsOnce(disk = DISK_QUERIES) {
+  const results = new Map();
+  return (repo, relativePath) => {
+    const key = JSON.stringify([repo, relativePath]);
+    if (!results.has(key)) results.set(key, readState(repo, relativePath, { disk }));
+    return results.get(key);
+  };
 }

@@ -160,7 +160,7 @@ const scanKeys = () => {
   return { usage: [...usage].sort(), invariant: [...invariant].sort() };
 };
 
-const SAMPLES = ["x", ["x"], 1, {}, [{ key: "aborted", params: [] }]];
+const SAMPLES = ["x", ["x"], 1, {}, [{ key: "aborted", params: [] }], "no-permission"];
 const SAMPLE_ARITY = 4;
 
 const rendersWith = (tabela, key, params) => {

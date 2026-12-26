@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { getMessages } from "../../src/core/messages.js";
+import { ROW_PROBLEM_CODES } from "../../src/sdd/execution-parser.js";
+import { MISSING_COST_ROW } from "../../src/sdd/execution-rules.js";
 
 const en = getMessages("en");
 const ptBR = getMessages("pt-BR");
@@ -52,7 +54,7 @@ test("should name each log state and each cost problem in the language of the me
     assert.ok(!en.artifactExec0Message("f", state).endsWith(state), state);
     assert.ok(!ptBR.artifactExec0Message("f", state).endsWith(state), state);
   }
-  for (const problem of ["missing", "column-count", "determined-invalid", "tokens-invalid", "calls-invalid", "lines-invalid"]) {
+  for (const problem of [MISSING_COST_ROW, ...ROW_PROBLEM_CODES]) {
     assert.ok(!en.artifactExec3Message("P0.1", problem).endsWith(problem), problem);
     assert.ok(!ptBR.artifactExec3Message("P0.1", problem).endsWith(problem), problem);
   }

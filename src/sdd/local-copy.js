@@ -154,22 +154,36 @@ function composeEntry(repo, relativePath, read, disk) {
   const change = ancestorsChange(ancestors, repo, relativePath, disk);
   if (change !== "same") return { state: CHANGE_STATES[change] };
   if (ENTRY_KINDS.has(copy.kind)) return { state: copy.kind, content: copy.content, ancestors: ancestors.ids };
-  return { state: COPY_STATES[copy.kind] };
+  const state = COPY_STATES[copy.kind];
+  return state === "unexpected-type" ? { state, kind: copy.kind } : { state };
 }
 
 // A path of the local copy as `{ state: "file" | "link", content, ancestors }` or `{ state }`, the reader of
 // the changed paths of `spec reviewed` (R3).
 export function readEntry(repo, relativePath, disk = DISK_QUERIES) {
-  return composeEntry(repo, relativePath, readLocalCopy, disk);
+  const entry = composeEntry(repo, relativePath, readLocalCopy, disk);
+  return entry.kind === undefined ? entry : { state: entry.state };
 }
 
 // A file as `{ state }`, with `content` when it is `regular`: the composition above, where a link is
-// `unexpected-type`. The single reader with state of the log, of the provenance and of the plan (reviews of
+// `unexpected-type`. An `unexpected-type` carries the `kind` the read observed: `directory`, `other` or `link`.
+// The single reader with state of the log, of the provenance and of the plan (reviews of
 // P2.35 and P2.50); a `regular` file carries the identity of its ancestors, which the writer of `spec done`
 // compares again. `read` and `disk` replace the reader and the disk queries only in the tests.
 export function readState(repo, relativePath, { read = readLocalCopy, disk = DISK_QUERIES } = {}) {
   const entry = composeEntry(repo, relativePath, read, disk);
   if (entry.state === "file") return { state: "regular", content: entry.content, ancestors: entry.ancestors };
-  if (entry.state === "link") return { state: "unexpected-type" };
+  if (entry.state === "link") return { state: "unexpected-type", kind: "link" };
   return entry;
+}
+
+// Lets `spec validate` read each artifact once, so that every validator gets the same result (R1-P1 of the
+// external review).
+export function readsOnce(disk = DISK_QUERIES) {
+  const results = new Map();
+  return (repo, relativePath) => {
+    const key = JSON.stringify([repo, relativePath]);
+    if (!results.has(key)) results.set(key, readState(repo, relativePath, { disk }));
+    return results.get(key);
+  };
 }

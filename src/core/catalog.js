@@ -162,6 +162,7 @@ export const RUNTIME_FILES = [
   "src/sdd/spec-parser.js",
   "src/sdd/spec-rules.js",
   "src/sdd/spec-status.js",
+  "src/sdd/spec-validation.js",
   "src/sdd/spec-validator.js",
   "src/session/context-manifest.js",
   "src/session/precompact.js",

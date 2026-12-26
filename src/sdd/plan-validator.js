@@ -10,7 +10,7 @@
 import path from "node:path";
 import { SPECS_DIR, featureEntries, featureNames } from "./artifacts.js";
 import { summarize } from "./findings.js";
-import { DISK_QUERIES, readState } from "./local-copy.js";
+import { DISK_QUERIES, readsOnce } from "./local-copy.js";
 import { PLAN_FILE, parse } from "./plan-parser.js";
 import { check } from "./plan-rules.js";
 
@@ -22,22 +22,27 @@ export function slugFromCwd(repo, cwd) {
   return relativo.split(path.sep)[0] || null;
 }
 
-// The `file` of each feature that reads as `regular`, for the plan and the spec validators (DT-6 of
-// adverse-states-inventory). Only a slug that `specs/` lists is read: an allow list (SEC-1). Anything else is
-// skipped without a finding here, a `specs/` that cannot be listed included: reporting it is `PROV-0`'s.
-export function readFeatureArtifacts(repo, { slug, file, disk }) {
-  const listing = featureEntries(repo, disk);
+// The `file` of each feature that reads as `regular`, for the plan, the spec and the completion validators
+// (DT-6 of adverse-states-inventory). Only a slug that `specs/` lists is read: an allow list (SEC-1).
+// Anything else is skipped without a finding here, a `specs/` that cannot be listed included: reporting it
+// is `PROV-0`'s.
+// The listing and the read are the caller's, `listing` and `readArtifact`, so that `spec validate`
+// lists `specs/` and reads each artifact once for the five validators (R1-P1, E-11).
+export function readFeatureArtifacts(repo, { slug, file, readArtifact, listing }) {
   if (listing.state !== "listed") return [];
   const names = featureNames(listing, slug);
   return names.flatMap((name) => {
     const relativePath = path.posix.join(SPECS_DIR, name, file);
-    const { state, content } = readState(repo, relativePath, { disk });
+    const { state, content } = readArtifact(repo, relativePath);
     return state === "regular" ? [{ relativePath, text: content.toString("utf8") }] : [];
   });
 }
 
-export function validatePlans(repo, { slug = null, disk = DISK_QUERIES } = {}) {
-  const artifacts = readFeatureArtifacts(repo, { slug, file: PLAN_FILE, disk });
+export function validatePlans(
+  repo,
+  { slug = null, disk = DISK_QUERIES, readArtifact = readsOnce(disk), listing = featureEntries(repo, disk) } = {},
+) {
+  const artifacts = readFeatureArtifacts(repo, { slug, file: PLAN_FILE, readArtifact, listing });
   const findings = [];
   let tasks = 0;
   for (const { relativePath, text } of artifacts) {

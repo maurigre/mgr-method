@@ -54,6 +54,12 @@ const DECISIONS = [
   ["an orphan state after IN-none", { inputs: `**IN-none:** nothing\n${closed("disk/absent")}` }, ["SPEC-6"]],
   ["an orphan state of an unknown class", { inputs: `- **and/or:** both\n${inventory()}` }, ["SPEC-6"]],
   ["a state out of the vocabulary under an input", { inputs: `${inventory()}\n${closed("disk/unknown")}` }, ["SPEC-6"]],
+  ["a state with an uppercase letter under an environment input", { inputs: inventory({ header: "**IN-1 [environment]:** the variable", states: [closed("environment/inherited"), closed("environment/Inherited")] }) }, ["SPEC-6"]],
+  ["a state with a digit under an environment input", { inputs: inventory({ header: "**IN-1 [environment]:** the variable", states: [closed("environment/inherited"), closed("environment/inherited2")] }) }, ["SPEC-6"]],
+  ["a state with an underscore under an environment input", { inputs: inventory({ header: "**IN-1 [environment]:** the variable", states: [closed("environment/inherited"), closed("environment/inherited_2")] }) }, ["SPEC-6"]],
+  ["a state with a non-ASCII letter under an environment input", { inputs: inventory({ header: "**IN-1 [environment]:** the variable", states: [closed("environment/inherited"), closed("environment/não-lido")] }) }, ["SPEC-6"]],
+  ["a criterion whose label is glued to its id and holds a slash", { criteria: "- [ ] **CA-1(validator/x):** observed" }, []],
+  ["an input whose class is glued to its id and holds a slash", { inputs: inventory({ header: "- **IN-1[disk/race]:** the plan" }) }, ["SPEC-6", "SPEC-6", "SPEC-6", "SPEC-6", "SPEC-6"]],
 ];
 
 for (const [name, options, expected] of DECISIONS) {

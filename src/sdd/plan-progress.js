@@ -9,7 +9,7 @@
 import { Buffer } from "node:buffer";
 import path from "node:path";
 import { UsageError } from "../core/errors.js";
-import { rawMarkdownLines, withoutCr, withoutEveryCr } from "../core/markdown.js";
+import { markdownLines, rawMarkdownLines, withoutCr, withoutEveryCr } from "../core/markdown.js";
 import { locateBlock } from "../install/managed-block.js";
 import { FIELD, FORMAT_MARKER, PLAN_FILE, PROGRESS_CLOSE, PROGRESS_OPEN, STATUS_DONE, insideProgress, parse, progressItems, repeatedTasks } from "./plan-parser.js";
 import { DISK_QUERIES, readState } from "./local-copy.js";
@@ -68,13 +68,13 @@ function taskRange(parsed, taskId, lineCount) {
 // status line is the one replaced, because it is the one the parser keeps. The lines are searched with the
 // fenced blocks blanked, no final `\r` and the progress block skipped, as the parser searches them; the line
 // that is rewritten keeps its own ending.
-function markStatus(lines, visible, parsed, taskId, cr) {
+function markStatus(lines, visible, searched, parsed, taskId, cr) {
   const { start, end } = taskRange(parsed, taskId, lines.length);
   let lastField = start;
   let statusLine = -1;
   for (let index = start + 1; index < end; index += 1) {
     if (insideProgress(parsed.progress, index)) continue;
-    const field = withoutEveryCr(visible[index]).match(FIELD);
+    const field = searched[index].match(FIELD);
     if (!field) continue;
     lastField = index;
     if (field[1] === STATUS_KEY) statusLine = index;
@@ -82,9 +82,10 @@ function markStatus(lines, visible, parsed, taskId, cr) {
   if (statusLine === -1) {
     insertLines(lines, lastField + 1, [`- **${STATUS_KEY}:** ${STATUS_DONE}`], cr);
     visible.splice(lastField + 1, 0, "");
+    searched.splice(lastField + 1, 0, "");
     return;
   }
-  const line = withoutEveryCr(lines[statusLine]);
+  const line = searched[statusLine];
   const value = line.match(FIELD)[2];
   if (value.trim() === STATUS_DONE) return;
   lines[statusLine] = line.slice(0, line.length - value.length) + STATUS_DONE + lines[statusLine].slice(line.length);
@@ -92,17 +93,17 @@ function markStatus(lines, visible, parsed, taskId, cr) {
 
 // Where a new block is born (DT-1): right after the `# ` title; without a title, right after the format
 // marker; without both, at the top.
-function birthLine(visible) {
-  const title = visible.findIndex((line) => TITLE.test(withoutEveryCr(line)));
+function birthLine(searched) {
+  const title = searched.findIndex((line) => TITLE.test(line));
   if (title !== -1) return title + 1;
-  const marker = visible.findIndex((line) => FORMAT_MARKER.test(withoutEveryCr(line)));
+  const marker = searched.findIndex((line) => FORMAT_MARKER.test(line));
   return marker + 1;
 }
 
 // The block is regenerated in place, or created. A block opened and never closed is refused before this
 // (`blockUnclosed`, R1-P6) by the same `locateBlock` call, so the `managedBlockNoClosingLine` it throws is not
 // reached from the commands.
-function placeBlock(lines, visible, block, cr, file) {
+function placeBlock(lines, visible, searched, block, cr, file) {
   const position = locateBlock(visible, block, file);
   if (position.found) {
     const closing = lines[position.end];
@@ -111,7 +112,7 @@ function placeBlock(lines, visible, block, cr, file) {
     lines.splice(position.start, position.end - position.start + 1, ...ended);
     return;
   }
-  const at = birthLine(visible);
+  const at = birthLine(searched);
   const before = at > 0 ? [""] : [];
   const after = at < lines.length && withoutEveryCr(lines[at]) !== "" ? [""] : [];
   insertLines(lines, at, [...before, ...block, ...after], cr);
@@ -122,8 +123,9 @@ function rewrite(text, tasks, file, editStatus = () => {}) {
   const cr = text.includes("\r\n") ? "\r" : "";
   const lines = text.split("\n");
   const visible = rawMarkdownLines(text);
-  editStatus(lines, visible, cr);
-  placeBlock(lines, visible, renderProgress(progressItems(tasks)), cr, file);
+  const searched = markdownLines(text);
+  editStatus(lines, visible, searched, cr);
+  placeBlock(lines, visible, searched, renderProgress(progressItems(tasks)), cr, file);
   return lines.join("\n");
 }
 
@@ -132,7 +134,7 @@ const withTaskDone = (tasks, taskId) => tasks.map((task) => (task.id === taskId 
 // The plan with `taskId` marked `done` and the block derived from the status. `parsed` is the parse of
 // `text`, and the task exists in it.
 export function markDone(text, parsed, taskId, { file = PLAN_FILE } = {}) {
-  return rewrite(text, withTaskDone(parsed.tasks, taskId), file, (lines, visible, cr) => markStatus(lines, visible, parsed, taskId, cr));
+  return rewrite(text, withTaskDone(parsed.tasks, taskId), file, (lines, visible, searched, cr) => markStatus(lines, visible, searched, parsed, taskId, cr));
 }
 
 // The plan with only the block regenerated from the status (`spec progress --write`).

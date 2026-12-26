@@ -172,8 +172,9 @@ comma-separated), and under it each state its classes require is one list item,
 that reads no external input says `**IN-none:** <reason>`. Each premise about a third-party tool
 with no source read is a `PM-<n>`, with the source to read or the command to run. Classes and states
 are a closed vocabulary: `spec validate` names the unknown and the missing ones. A list item that
-opens with `**<class>/<state>:**`, two lowercase words (hyphens allowed) joined by `/`, is reserved
-for states: anywhere else it is reported as `SPEC-6`. Run `node {{MGR_RUNTIME}} spec validate`
+opens with `**<class>/<state>:**`, two words with no whitespace, `/`, `*` or `:`, joined by `/`, is reserved
+for states: anywhere else it is reported as `SPEC-6`; a line that is already a criterion (`CA-<n>`) or an
+input (`IN-<n>`) is not read as a state. Run `node {{MGR_RUNTIME}} spec validate`
 before the checkpoint; it checks structure only, never whether a criterion is good.
 
 **Architectural change detection (mandatory):** if the spec introduces a new communication

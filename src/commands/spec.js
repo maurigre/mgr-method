@@ -1,13 +1,11 @@
 // Cola dos comandos `mgr spec status|validate|next|archive`. Humble Object: aqui só há parse de flag,
 // formatação e exit code; o IO (stdout/stderr, cor) entra por `io` e a raiz por `root`, para o
-// teste exercitar sem processo filho. A decisão vive em src/ (plan-validator, plan-next, spec-status,
-// archive).
+// teste exercitar sem processo filho. A decisão vive em src/ (spec-validation, plan-validator, plan-next,
+// spec-status, archive).
 import path from "node:path";
 import * as planValidator from "../sdd/plan-validator.js";
-import * as specValidator from "../sdd/spec-validator.js";
-import * as provValidator from "../sdd/prov-validator.js";
-import * as docValidator from "../sdd/doc-validator.js";
-import * as executionValidator from "../sdd/execution-validator.js";
+import { validateStructure } from "../sdd/spec-validation.js";
+import { DISK_QUERIES } from "../sdd/local-copy.js";
 import * as planNext from "../sdd/plan-next.js";
 import * as specStatusModel from "../sdd/spec-status.js";
 import { ARCHIVE_DIR, SPECS_DIR, locate, slugs } from "../sdd/artifacts.js";
@@ -40,23 +38,14 @@ function recusaDeArquivada(repo, slug, io, M) {
 
 // `mgr spec validate` — valida artefato do PROJETO do usuário. Não confundir com `mgr validate`,
 // que valida autoria de SKILL.md: são contratos diferentes (ADR-0012). Aqui só há parse de flag,
-// formatação e exit code; descoberta, leitura e política vivem em src/sdd/plan-validator.js (INV-5).
-export function specValidate({ root, cwd, flags, positional, io, M }) {
+// formatação e exit code; descoberta, leitura e política vivem em src/sdd/spec-validation.js e nos
+// cinco validadores (INV-5).
+export function specValidate({ root, cwd, flags, positional, io, M, disk = DISK_QUERIES }) {
   const repo = root;
   const slug = flags.all ? null : (positional[0] || planValidator.slugFromCwd(repo, cwd));
   const recusa = recusaDeArquivada(repo, slug, io, M);
   if (recusa.refused) return recusa.exitCode;
-  // Five checks, one command: the plan (ADR-0012), the spec (ADR-0013), the provenance (ADR-0016), the
-  // documentation declared at closing (ADR-0020) and the execution log (DT-2 of task-progress-log). The
-  // plan, the spec and the log are one file per feature, the provenance covers any artifact and the
-  // documentation only the closing: so the list of files is the UNION of the five, without repeats.
-  const planos = planValidator.validatePlans(repo, { slug });
-  const specs = specValidator.validateSpecs(repo, { slug });
-  const proveniencia = provValidator.validateProvenance(repo, { slug });
-  const documentacao = docValidator.validateDocs(repo, { slug });
-  const execution = executionValidator.validateExecution(repo, { slug });
-  const arquivos = [...new Set([...planos.files, ...specs.files, ...proveniencia.files, ...documentacao.files, ...execution.files])];
-  const achados = [...planos.findings, ...specs.findings, ...proveniencia.findings, ...documentacao.findings, ...execution.findings];
+  const { files: arquivos, tasks, criteria, findings: achados } = validateStructure(repo, { slug, disk });
 
   if (!arquivos.length) {
     io.err(M.errorPrefix(M.specValidateNoSpecs(slug || path.join(repo, SPECS_DIR))));
@@ -65,8 +54,8 @@ export function specValidate({ root, cwd, flags, positional, io, M }) {
 
   const resultado = {
     files: arquivos,
-    tasks: planos.tasks,
-    criteria: specs.criteria,
+    tasks,
+    criteria,
     findings: achados,
     summary: summarize(achados),
   };

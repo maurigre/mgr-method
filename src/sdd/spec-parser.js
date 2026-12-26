@@ -34,7 +34,7 @@ export const CRITERION = /^\s*(?:[-*]\s+)?(?:\[[ xX]\]\s+)?\*\*(CA-(\d+))(?:\s*\
 // An input without brackets is still an input, with no class, so that a rule can report it.
 export const INPUT = /^[ \t]*(?:[-*][ \t]+)?(?:\[[ xX]\][ \t]+)?\*\*(IN-(\d+))(?:[ \t]*\[([^\]]*)\])?:\*\*[ \t]*(.*)$/;
 export const NO_INPUTS = /^[ \t]*(?:[-*][ \t]+)?(?:\[[ xX]\][ \t]+)?\*\*IN-none:\*\*[ \t]*(.*)$/;
-export const STATE = /^[ \t]*[-*][ \t]+(?:\[[ xX]\][ \t]+)?\*\*([a-z]+(?:-[a-z]+)*)\/([a-z]+(?:-[a-z]+)*):\*\*[ \t]*(.*)$/;
+export const STATE = /^[ \t]*[-*][ \t]+(?:\[[ xX]\][ \t]+)?\*\*([^\s/*:]+)\/([^\s/*:]+):\*\*[ \t]*(.*)$/;
 export const PREMISE = /^[ \t]*(?:[-*][ \t]+)?(?:\[[ xX]\][ \t]+)?\*\*(PM-(\d+)):\*\*[ \t]*(.*)$/;
 
 // An ATX heading of any level ends the states of the input above it.
@@ -79,8 +79,8 @@ export function parse(rawText) {
     const criterion = CRITERION.exec(text);
     const input = INPUT.exec(text);
     const none = NO_INPUTS.exec(text);
-    const state = STATE.exec(text);
     const premise = PREMISE.exec(text);
+    const state = criterion || input ? null : STATE.exec(text);
 
     if (criterion) criteria.push(identified(criterion, line));
     if (premise) premises.push(identified(premise, line));

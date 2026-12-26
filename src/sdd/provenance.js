@@ -10,7 +10,7 @@
 // `spec-parser`/`spec-rules`.
 import path from "node:path";
 import { markdownLines } from "../core/markdown.js";
-import { CHANGE_STATES, DISK_QUERIES, lookupUnlessChanged, readState } from "./local-copy.js";
+import { DISK_QUERIES, readState } from "./local-copy.js";
 
 // As oito formas da L1.10, e quantos argumentos cada uma aceita. `TO DEFINE` está aqui porque a
 // lei a lista entre as oito — ela é etiqueta E marca de pendência ao mesmo tempo, e por isso sai
@@ -139,13 +139,10 @@ function readTarget(root, relativePath, disk) {
 }
 
 // A target that was not read as a regular file. `readState` answers `unexpected-type` for a directory, a link and
-// a FIFO alike; only the directory is `no-file` (DT-6 item 5), told apart by an `lstat` of the target (Q-P12). A
-// target gone by that `lstat` is `no-file` too, the answer `readState` gives to what is not there.
-function unreadPointer(absolute, pointer, state, disk) {
-  if (state !== "unexpected-type") return { outcome: POINTER_UNREADABLE, ...pointer, state };
-  const lookup = lookupUnlessChanged(() => disk.lstat(absolute, { throwIfNoEntry: false }));
-  if (lookup.kind !== "value") return { outcome: POINTER_UNREADABLE, ...pointer, state: CHANGE_STATES[lookup.kind] };
-  if (lookup.value === undefined || lookup.value.isDirectory()) return { outcome: POINTER_NO_FILE, ...pointer };
+// a FIFO alike; only the directory is `no-file` (DT-6 item 5), told apart by the `kind` that same read observed,
+// without a new query to the disk.
+function unreadPointer(pointer, { state, kind }) {
+  if (kind === "directory") return { outcome: POINTER_NO_FILE, ...pointer };
   return { outcome: POINTER_UNREADABLE, ...pointer, state };
 }
 
@@ -170,7 +167,7 @@ export function checkPointer(repo, label, disk = DISK_QUERIES) {
 
   const target = readTarget(raiz, path.relative(raiz, alvo).split(path.sep).join("/"), disk);
   if (target.state === "absent") return { outcome: POINTER_NO_FILE, path: relativo, line, lines: null };
-  if (target.state !== "regular") return unreadPointer(alvo, { path: relativo, line, lines: null }, target.state, disk);
+  if (target.state !== "regular") return unreadPointer({ path: relativo, line, lines: null }, target);
 
   const linhas = contarLinhas(target.content.toString("utf8"));
   if (line > linhas) return { outcome: POINTER_NO_LINE, path: relativo, line, lines: linhas };

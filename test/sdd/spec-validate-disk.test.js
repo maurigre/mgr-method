@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } 
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { specValidate } from "../../src/commands/spec.js";
 import { UsageError } from "../../src/core/errors.js";
 import { archivedEntries, featureEntries, locate, slugs } from "../../src/sdd/artifacts.js";
 import { validateDocs } from "../../src/sdd/doc-validator.js";
@@ -26,7 +27,7 @@ const MARKED_LOG = "<!-- mgr-execution-format: 1 -->\n# Log\n";
 const PLAN = "<!-- mgr-plan-format: 1 -->\n# Plan\n\n### P0.1 — First\n- **depends_on:** []\n- **status:** done\n";
 
 const FEATURE_ENTRIES_QUERIES = 3;
-const VALIDATION_QUERIES = 25;
+const VALIDATION_QUERIES = 29;
 const LOG_COPY_ANCESTOR_QUERIES = [6, 7];
 const FIRST_PLAN_QUERY = 17;
 
@@ -277,7 +278,7 @@ test("should report every canonical artifact but the log with its pattern and st
 });
 
 const POINTER_QUERIES = 9;
-const DIRECTORY_POINTER_QUERIES = 5;
+const UNREAD_POINTER_QUERIES = 4;
 const POINTER_TARGET = "lib/target.js";
 const POINTER_LABEL = { pointer: { path: POINTER_TARGET, line: 1 } };
 
@@ -382,16 +383,12 @@ test(`should answer an outcome, never an exception, when any of the ${POINTER_QU
   }
 });
 
-test(`should answer a state when the query that tells a folder apart, the ${DIRECTORY_POINTER_QUERIES}th, fails`, () => {
+test(`should answer no-file for a pointer to a folder in the ${UNREAD_POINTER_QUERIES} queries of readState alone`, () => {
   const repo = repoWithTarget();
   replaceTarget((target) => mkdirSync(target))(repo);
   const clean = failingAt(0, "EACCES");
-  assert.equal(checkPointer(repo, POINTER_LABEL, clean.disk).outcome, POINTER_NO_FILE);
-  assert.equal(clean.names.length, DIRECTORY_POINTER_QUERIES);
-  for (const code of [...DENIALS, ...CHANGES]) {
-    const answered = checkPointer(repo, POINTER_LABEL, failingAt(DIRECTORY_POINTER_QUERIES, code).disk);
-    assert.deepEqual(answered, pointerAnswer(POINTER_UNREADABLE, unlistedState(code)), code);
-  }
+  assert.deepEqual(checkPointer(repo, POINTER_LABEL, clean.disk), pointerAnswer(POINTER_NO_FILE));
+  assert.equal(clean.names.length, UNREAD_POINTER_QUERIES);
 });
 
 test("should let an error that is neither a denial nor a change reach the caller of checkPointer", () => {
@@ -399,14 +396,16 @@ test("should let an error that is neither a denial nor a change reach the caller
   assert.throws(() => checkPointer(repo, POINTER_LABEL, failingAt(1, "EIO").disk), { code: "EIO" });
 });
 
-test("should answer no-file when the pointer target is removed before the query that tells a folder apart", () => {
+test("should keep a FIFO target unreadable when its folder is swapped after the read for one where the name is a folder", () => {
   const repo = repoWithTarget();
-  const target = path.join(repo, POINTER_TARGET);
   replaceTarget((fifo) => execFileSync("mkfifo", [fifo]))(repo);
-  const { disk } = failingAt(0, "EACCES", (query, count) => {
-    if (count === DIRECTORY_POINTER_QUERIES) rmSync(target);
+  const { disk, names } = failingAt(0, "EACCES", (query, count) => {
+    if (count !== UNREAD_POINTER_QUERIES + 1) return;
+    renameSync(path.join(repo, "lib"), path.join(repo, "lib-old"));
+    mkdirSync(path.join(repo, POINTER_TARGET), { recursive: true });
   });
-  assert.deepEqual(checkPointer(repo, POINTER_LABEL, disk), pointerAnswer(POINTER_NO_FILE));
+  assert.deepEqual(checkPointer(repo, POINTER_LABEL, disk), pointerAnswer(POINTER_UNREADABLE, "unexpected-type"));
+  assert.equal(names.length, UNREAD_POINTER_QUERIES);
 });
 
 test("should report a pointer target without permission through validateProvenance as not checked", () => {
@@ -564,4 +563,23 @@ test("should list the archive through a specs/archive that is a link to a folder
   const dangling = repoWithFeature();
   symlinkSync(path.join(dangling, "nowhere"), path.join(dangling, "specs", "archive"));
   assert.deepEqual(archivedEntries(dangling), []);
+});
+
+test("should report the plan once as PROV-0 when only its first read is denied, never reading it again", () => {
+  const repo = repoWithFeature();
+  const clean = failingAt(0, "EACCES");
+  const run = (disk) => {
+    const out = [];
+    const io = { out: (line) => out.push(line), err: () => {}, style: { dim: (output) => output }, invocation: "mgr", lifecycle: "mgr" };
+    specValidate({ root: repo, cwd: repo, flags: { json: true }, positional: ["x"], io, M: getMessages("en"), disk });
+    return JSON.parse(out.join("\n")).findings;
+  };
+  run(clean.disk);
+  const opens = clean.names.filter((name) => name === "open").length;
+  const firstPlanOpen = clean.names.indexOf("open") + 1;
+  const denied = failingAt(firstPlanOpen, "EACCES");
+  const findings = run(denied.disk);
+  assert.equal(denied.names.filter((name) => name === "open").length, opens);
+  const planFindings = findings.filter((finding) => finding.file === "specs/x/04-plan.md");
+  assert.deepEqual(planFindings.map((finding) => [finding.code, finding.file, finding.message]), [prov0("specs/x/04-plan.md", "no-permission")]);
 });

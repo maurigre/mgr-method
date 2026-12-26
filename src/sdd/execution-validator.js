@@ -14,7 +14,7 @@
 // and swapped back between the checks is not detected.
 import path from "node:path";
 import { SPECS_DIR, featureEntries, featureNames } from "./artifacts.js";
-import { DISK_QUERIES, readLocalCopy, readState } from "./local-copy.js";
+import { DISK_QUERIES, readState, readsOnce } from "./local-copy.js";
 import { parse as parseLog } from "./execution-parser.js";
 import { PLAN_FILE, parse as parsePlan } from "./plan-parser.js";
 import { check } from "./execution-rules.js";
@@ -25,37 +25,41 @@ export const EXECUTION_FILE = "05-execution.md";
 // it here too (`plan-progress.js`), so both commands give the log the same states. `read` and `disk` replace
 // the reader and the disk queries only in the tests, to swap a folder or fail a query in the middle of the read.
 // A folder above that lost its permission in between is `no-permission`, not a swap.
+const asLog = ({ state, content }) => (state === "regular" ? { state, text: content.toString("utf8") } : { state });
+
 export function readLog(repo, relativePath, options = {}) {
-  const { state, content } = readState(repo, relativePath, options);
-  return state === "regular" ? { state, text: content.toString("utf8") } : { state };
+  return asLog(readState(repo, relativePath, options));
 }
 
 // The plan only feeds the done tasks: a plan that cannot be read as a regular file gives none here, and its
-// own state is the plan validator's to report.
-function readPlanText(repo, slug, disk) {
-  const copy = readLocalCopy(repo, path.posix.join(SPECS_DIR, slug, PLAN_FILE), disk);
-  return copy.kind === "file" ? copy.content.toString("utf8") : "";
+// own state is the plan validator's to report. The plan is read by the same `readArtifact` as the plan
+// validator's (R1-P1).
+function readPlanText(repo, slug, readArtifact) {
+  const { state, content } = readArtifact(repo, path.posix.join(SPECS_DIR, slug, PLAN_FILE));
+  return state === "regular" ? content.toString("utf8") : "";
 }
 
-export function validateExecution(repo, { slug = null, disk = DISK_QUERIES } = {}) {
+export function validateExecution(
+  repo,
+  { slug = null, disk = DISK_QUERIES, readArtifact = readsOnce(disk), listing = featureEntries(repo, disk) } = {},
+) {
   const files = [];
   const findings = [];
-  // With a slug, only one that `specs/` lists is read: an allow list (SEC-1), so `..`, `a/b` or `archive`
-  // never become a path.
-  const listing = featureEntries(repo, disk);
   // A `specs/` that cannot be listed is a state of every log below it, reported once.
   if (listing.state !== "listed") {
     const pattern = path.posix.join(SPECS_DIR, "*", EXECUTION_FILE);
     return { files: [pattern], findings: check(parseLog(""), parsePlan(""), pattern, { readState: listing.state }) };
   }
+  // With a slug, only one that `specs/` lists is read: an allow list (SEC-1), so `..`, `a/b` or `archive`
+  // never become a path.
   const names = featureNames(listing, slug);
   for (const name of names) {
     const relativePath = path.posix.join(SPECS_DIR, name, EXECUTION_FILE);
-    const log = readLog(repo, relativePath, { disk });
+    const log = asLog(readArtifact(repo, relativePath));
     if (log.state === "absent") continue;
     files.push(relativePath);
     const execParsed = log.state === "regular" ? parseLog(log.text) : parseLog("");
-    findings.push(...check(execParsed, parsePlan(readPlanText(repo, name, disk)), relativePath, { readState: log.state }));
+    findings.push(...check(execParsed, parsePlan(readPlanText(repo, name, readArtifact)), relativePath, { readState: log.state }));
   }
   return { files, findings };
 }

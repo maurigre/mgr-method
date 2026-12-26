@@ -7,9 +7,10 @@
 // The features come from `featureEntries`, the single discovery of `spec validate`, and the file names from
 // `ARTIFACTS`, the single table of the canonical artifacts.
 //
-// Each canonical artifact of a feature is read by `readState` (task-progress-log: P1.18, and the review of
-// P2.35), the reader with state the execution log uses too: without following a link, without blocking on a
-// FIFO, with the ancestors confirmed by identity after the read. The names come from `ARTIFACTS`, not from
+// Each canonical artifact of a feature is read by the received `readArtifact`, `readsOnce` over `readState` by
+// default (task-progress-log: P1.18, and the review of P2.35), the reader with state the execution log uses too:
+// without following a link, without blocking on a FIFO, with the ancestors confirmed by identity after the read.
+// The names come from `ARTIFACTS`, not from
 // the files found by `existsSync`, which is false for a dangling link and below a folder that cannot be
 // searched, and those artifacts vanished in silence. An artifact that is `absent` is not there; any state
 // in which it cannot be read is listed and reported as `PROV-0` with its state, never skipped (R3-P6). The
@@ -17,7 +18,7 @@
 import path from "node:path";
 import { SPECS_DIR, featureEntries, featureNames } from "./artifacts.js";
 import { summarize } from "./findings.js";
-import { DISK_QUERIES, readState } from "./local-copy.js";
+import { DISK_QUERIES, readsOnce } from "./local-copy.js";
 import { parse } from "./provenance.js";
 import { check, unreadableArtifact } from "./prov-rules.js";
 import { ARTIFACTS } from "./spec-status.js";
@@ -30,22 +31,24 @@ function unlistedProvenance(state) {
   return { files, findings, summary: summarize(findings) };
 }
 
-function readArtifacts(repo, name, disk) {
+function readArtifacts(repo, name, readArtifact) {
   return ARTIFACTS.map(({ id, file }) => {
     const relativePath = path.posix.join(SPECS_DIR, name, file);
-    return { id, relativePath, ...readState(repo, relativePath, { disk }) };
+    return { id, relativePath, ...readArtifact(repo, relativePath) };
   });
 }
 
-export function validateProvenance(repo, { slug = null, disk = DISK_QUERIES } = {}) {
-  const listing = featureEntries(repo, disk);
+export function validateProvenance(
+  repo,
+  { slug = null, disk = DISK_QUERIES, readArtifact = readsOnce(disk), listing = featureEntries(repo, disk) } = {},
+) {
   if (listing.state !== "listed") return unlistedProvenance(listing.state);
   const names = featureNames(listing, slug);
   const files = [];
   const findings = [];
 
   for (const name of names) {
-    const artifacts = readArtifacts(repo, name, disk);
+    const artifacts = readArtifacts(repo, name, readArtifact);
     // A feature is closed, for `PROV-3`, when its completion is read as a regular file (ADR-0015: nothing else
     // infers closure).
     const closed = artifacts.some(({ id, state }) => id === "completion" && state === "regular");

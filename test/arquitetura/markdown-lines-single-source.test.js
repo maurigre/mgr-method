@@ -41,3 +41,11 @@ test("should write the heading indent only inside the markdown module", () => {
   const offenders = sourceFiles().filter((file) => file !== LINE_SOURCE && read(file).includes(" {0,3}"));
   assert.deepEqual(offenders, [], `heading indent written outside ${LINE_SOURCE}: ${offenders.join(", ")}`);
 });
+
+test("should search the lines of the plan writer through markdownLines", () => {
+  const source = read("src/sdd/plan-progress.js");
+  assert.match(source, LINES_IMPORT);
+  assert.match(source, LINES_CALL);
+  assert.doesNotMatch(source, /withoutEveryCr\(\s*(?:visible\[|lines\[statusLine\])/);
+  assert.doesNotMatch(source, /visible\.findIndex/);
+});

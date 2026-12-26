@@ -14,9 +14,9 @@ const COMPLETION = "# Completion\n";
 const LOG = "<!-- mgr-execution-format: 1 -->\n# Log\n";
 
 const ARTIFACTS_WITH_AN_ERROR = [
-  { file: "specs/x/04-plan.md", text: PLAN, error: "PLAN-1", ancestorQueries: [6, 7] },
-  { file: "specs/x/03-spec.md", text: SPEC, error: "SPEC-1", ancestorQueries: [19, 20] },
-  { file: "specs/x/06-completion.md", text: COMPLETION, error: "DOC-3", ancestorQueries: [59, 60] },
+  { file: "specs/x/04-plan.md", text: PLAN, error: "PLAN-1" },
+  { file: "specs/x/03-spec.md", text: SPEC, error: "SPEC-1" },
+  { file: "specs/x/06-completion.md", text: COMPLETION, error: "DOC-3" },
 ];
 
 const repoWithBrokenArtifacts = () => {
@@ -34,9 +34,6 @@ const isErrorOf = ({ file, error }) => (finding) => finding.code === error && fi
 const isTraceOf = ({ file }) => (finding) => ["PROV-0", "EXEC-0"].includes(finding.code)
   && (finding.file === file || finding.file === `specs/*/${path.posix.basename(file)}`);
 
-const isReadAsAbsent = ({ file, ancestorQueries }, { failAt, code, files }) => ancestorQueries.includes(failAt)
-  && CHANGES.includes(code) && !files.includes(file);
-
 test("should never lose an artifact error without a trace when any query of the structural validation fails", () => {
   const repo = repoWithBrokenArtifacts();
   const clean = failingAt(0, "EACCES");
@@ -46,12 +43,11 @@ test("should never lose an artifact error without a trace when any query of the 
   }
   for (let failAt = 1; failAt <= clean.names.length; failAt += 1) {
     for (const code of [...DENIALS, ...CHANGES]) {
-      const { files, findings } = validateStructure(repo, { disk: failingAt(failAt, code).disk });
+      const { findings } = validateStructure(repo, { disk: failingAt(failAt, code).disk });
       for (const artifact of ARTIFACTS_WITH_AN_ERROR) {
         const where = `${artifact.file}: ${code} at query ${failAt} (${clean.names[failAt - 1]})`;
         assert.ok(
-          findings.some(isErrorOf(artifact)) || findings.some(isTraceOf(artifact))
-            || isReadAsAbsent(artifact, { failAt, code, files }),
+          findings.some(isErrorOf(artifact)) || findings.some(isTraceOf(artifact)),
           where,
         );
       }

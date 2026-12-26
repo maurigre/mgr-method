@@ -10,7 +10,7 @@
 // `spec-parser`/`spec-rules`.
 import path from "node:path";
 import { markdownLines } from "../core/markdown.js";
-import { DISK_QUERIES, readState } from "./local-copy.js";
+import { DISK_QUERIES, readsOnce } from "./local-copy.js";
 
 // As oito formas da L1.10, e quantos argumentos cada uma aceita. `TO DEFINE` está aqui porque a
 // lei a lista entre as oito — ela é etiqueta E marca de pendência ao mesmo tempo, e por isso sai
@@ -125,13 +125,13 @@ function contarLinhas(conteudo) {
   return linhas.length;
 }
 
-// A name that cannot exist on any disk is `no-file`, as before the target was read by `readState`, and never an
-// exception that stops `spec validate`: a NUL byte is refused before the disk is queried, and a component
-// longer than the file system allows is the one error caught here. Any other error still propagates.
-function readTarget(root, relativePath, disk) {
+// A name that cannot exist on any disk is `no-file`, and never an exception that stops `spec validate`: a NUL
+// byte is refused before the disk is queried, and a component longer than the file system allows is the one
+// error caught here. Any other error still propagates.
+function readTarget(repo, relativePath, readArtifact) {
   if (relativePath.includes("\0")) return { state: "absent" };
   try {
-    return readState(root, relativePath, { disk });
+    return readArtifact(repo, relativePath);
   } catch (error) {
     if (error.code === "ENAMETOOLONG") return { state: "absent" };
     throw error;
@@ -157,7 +157,10 @@ function unreadPointer(pointer, { state, kind }) {
 // A ordem das checagens é deliberada. O escape da raiz é decidido ANTES de qualquer `stat`: um
 // caminho que aponta para fora do projeto não deve ser tocado, e juntá-lo com "o arquivo sumiu"
 // mandaria o autor procurar a coisa errada.
-export function checkPointer(repo, label, disk = DISK_QUERIES) {
+//
+// The target is read by `readArtifact`, keyed by `repo` as received and by the normalized relative path, so that
+// a pointer to an artifact `spec validate` already read does not read it again. Without one, it is read here.
+export function checkPointer(repo, label, disk = DISK_QUERIES, readArtifact = readsOnce(disk)) {
   const { path: relativo, line } = label.pointer;
   const raiz = path.resolve(repo);
   const alvo = path.resolve(raiz, relativo);
@@ -165,7 +168,8 @@ export function checkPointer(repo, label, disk = DISK_QUERIES) {
     return { outcome: POINTER_ESCAPES_ROOT, path: relativo, line, lines: null };
   }
 
-  const target = readTarget(raiz, path.relative(raiz, alvo).split(path.sep).join("/"), disk);
+  const key = path.posix.normalize(path.relative(raiz, alvo).split(path.sep).join("/"));
+  const target = readTarget(repo, key, readArtifact);
   if (target.state === "absent") return { outcome: POINTER_NO_FILE, path: relativo, line, lines: null };
   if (target.state !== "regular") return unreadPointer({ path: relativo, line, lines: null }, target);
 

@@ -80,6 +80,10 @@ function confirmed(copy, before, repo, reviewedPath, disk) {
   return { kind: change === "denied" ? "unreadable" : "other" };
 }
 
+// The `absent` that comes from the ancestors, told apart from an absent leaf by identity: a caller that had
+// already confirmed the ancestors reads it as a swap. To a caller that only looks at `kind` it is `absent`.
+const ABSENT_BY_ANCESTORS = Object.freeze({ kind: "absent" });
+
 // The local copy of a path, without following a link in any component (DT-5 of revisor-externo; SEC-2): if an ancestor does
 // not exist or is not a real directory, the path does not exist in the local copy and nothing outside the
 // repository is read. A file is read by its bytes, a link by its target bytes; a component that changes in
@@ -87,7 +91,7 @@ function confirmed(copy, before, repo, reviewedPath, disk) {
 export function readLocalCopy(repo, reviewedPath, disk = DISK_QUERIES) {
   const before = ancestorsOf(repo, reviewedPath, disk);
   if (before.state === "denied") return { kind: "unreadable" };
-  if (before.state !== "clear") return { kind: "absent" };
+  if (before.state !== "clear") return ABSENT_BY_ANCESTORS;
   const absolute = path.join(repo, reviewedPath);
   const lstat = answer(lookupUnlessChanged(() => disk.lstat(absolute, { throwIfNoEntry: false })));
   if (!lstat.answered) return lstat.copy;
@@ -145,14 +149,16 @@ const ENTRY_KINDS = new Set(["file", "link"]);
 // The single composition of the reader with state (DT-2 of review-proof-by-hash): the ancestors are checked
 // before the read and confirmed by identity after it, so a folder above swapped in between is
 // `ancestor-swapped` and one that lost its permission is `no-permission`, whatever the copy found (R1-P2, R2-P3,
-// class C1). A file or a link carries its bytes (a link, the bytes of its target path, which is the blob git
-// stores) and the identity of its ancestors.
+// class C1). A read that finds missing the ancestors already confirmed here is `ancestor-swapped` too, never
+// `absent`, even when they are back by the final check. A file or a link carries its bytes (a link, the bytes
+// of its target path, which is the blob git stores) and the identity of its ancestors.
 function composeEntry(repo, relativePath, read, disk) {
   const ancestors = ancestorsOf(repo, relativePath, disk);
   if (ancestors.state !== "clear") return { state: ANCESTOR_STATES[ancestors.state] };
   const copy = read(repo, relativePath, disk);
   const change = ancestorsChange(ancestors, repo, relativePath, disk);
   if (change !== "same") return { state: CHANGE_STATES[change] };
+  if (copy === ABSENT_BY_ANCESTORS) return { state: "ancestor-swapped" };
   if (ENTRY_KINDS.has(copy.kind)) return { state: copy.kind, content: copy.content, ancestors: ancestors.ids };
   const state = COPY_STATES[copy.kind];
   return state === "unexpected-type" ? { state, kind: copy.kind } : { state };

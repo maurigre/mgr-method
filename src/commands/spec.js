@@ -8,7 +8,7 @@ import { validateStructure } from "../sdd/spec-validation.js";
 import { DISK_QUERIES } from "../sdd/local-copy.js";
 import * as planNext from "../sdd/plan-next.js";
 import * as specStatusModel from "../sdd/spec-status.js";
-import { ARCHIVE_DIR, SPECS_DIR, locate, slugs } from "../sdd/artifacts.js";
+import { ARCHIVE_DIR, SPECS_DIR, featureEntries, locate, slugs } from "../sdd/artifacts.js";
 import { REASONS, applyArchive, archivedWithWaivers, isWaivedEntry, planArchive } from "../sdd/archive.js";
 import { gitComLog } from "./review.js";
 import { REASONS as PROGRESS_REASONS, applyDone, applyProgress, planDone, planProgress, renderProgress } from "../sdd/plan-progress.js";
@@ -21,10 +21,10 @@ import { renderText } from "../core/ui-text.js";
 // do núcleo (resposta 7 do CHECKPOINT 1). Sem ela, `spec validate <arquivada>` diria "nenhuma spec
 // encontrada" — verdadeiro e enganoso. Resultado discriminado (DES-1): `{ refused: false }` para
 // seguir, ou `{ refused: true, exitCode }` depois de escrever a recusa.
-function recusaDeArquivada(repo, slug, io, M) {
+function recusaDeArquivada(repo, slug, io, M, listing) {
   const seguir = { refused: false };
   if (!slug) return seguir;
-  const onde = locate(repo, slug);
+  const onde = locate(repo, slug, listing);
   if (onde.state === "reserved") {
     io.err(M.errorPrefix(M.specArchiveReserved));
     return { refused: true, exitCode: 1 };
@@ -36,16 +36,19 @@ function recusaDeArquivada(repo, slug, io, M) {
   return seguir;
 }
 
-// `mgr spec validate` — valida artefato do PROJETO do usuário. Não confundir com `mgr validate`,
-// que valida autoria de SKILL.md: são contratos diferentes (ADR-0012). Aqui só há parse de flag,
-// formatação e exit code; descoberta, leitura e política vivem em src/sdd/spec-validation.js e nos
-// cinco validadores (INV-5).
+// `mgr spec validate` validates the user's PROJECT artifact. Do not confuse it with `mgr validate`,
+// which validates SKILL.md authoring: they are different contracts (ADR-0012). Here the command only
+// parses flags, formats output and returns the exit code. It asks `featureEntries` in
+// src/sdd/artifacts.js for the single listing of `specs/`; reading and policy live in
+// src/sdd/spec-validation.js and in the five validators (INV-5).
 export function specValidate({ root, cwd, flags, positional, io, M, disk = DISK_QUERIES }) {
   const repo = root;
   const slug = flags.all ? null : (positional[0] || planValidator.slugFromCwd(repo, cwd));
-  const recusa = recusaDeArquivada(repo, slug, io, M);
+  // One listing of `specs/`, through the received `disk`, for the refusal and for the five validators.
+  const listing = featureEntries(repo, disk);
+  const recusa = recusaDeArquivada(repo, slug, io, M, listing);
   if (recusa.refused) return recusa.exitCode;
-  const { files: arquivos, tasks, criteria, findings: achados } = validateStructure(repo, { slug, disk });
+  const { files: arquivos, tasks, criteria, findings: achados } = validateStructure(repo, { slug, disk, listing });
 
   if (!arquivos.length) {
     io.err(M.errorPrefix(M.specValidateNoSpecs(slug || path.join(repo, SPECS_DIR))));

@@ -41,12 +41,11 @@ export function repoRoot(partida) {
 // descoberta. Duplicar descoberta foi reprovação do gate isolado na fatia 2, e este módulo
 // nasceu justamente daquela reprovação.
 //
-// The listing is the one of `featureEntries`, without the folders that are links. A `specs/` that cannot be
-// listed is not absence: it is a `UsageError`.
-export function slugs(repo) {
-  const features = featureEntries(repo);
-  if (features.state !== "listed") throw new UsageError("specsNotListed", [features.state]);
-  return features.names.filter((name) => !features.links.includes(name));
+// The listing is the one of `featureEntries`, without the folders that are links; a caller that already has it
+// passes it as `listing`. A `specs/` that cannot be listed is not absence: it is a `UsageError`.
+export function slugs(repo, listing = featureEntries(repo)) {
+  if (listing.state !== "listed") throw new UsageError("specsNotListed", [listing.state]);
+  return listing.names.filter((name) => !listing.links.includes(name));
 }
 
 // The feature folders under `specs/`, links included (a link is reported, never followed), and `archive`
@@ -126,9 +125,9 @@ function comparaTexto(esquerda, direita) {
 }
 
 // Onde um slug vive. `reserved` é o nome do próprio archive; ativa vence arquivada.
-export function locate(repo, slug) {
+export function locate(repo, slug, listing = featureEntries(repo)) {
   if (slug === ARCHIVE_DIR) return { state: "reserved" };
-  if (slugs(repo).includes(slug)) return { state: "active" };
+  if (slugs(repo, listing).includes(slug)) return { state: "active" };
   const paths = archivedEntries(repo)
     .filter((entrada) => entrada.recognized && entrada.slug === slug)
     .map((entrada) => entrada.path);

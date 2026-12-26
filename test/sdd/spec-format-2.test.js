@@ -42,6 +42,8 @@ const DECISIONS = [
   ["a missing state", { inputs: without("disk/absent") }, ["SPEC-6"]],
   ["a criterion written with a leading zero", { criteria: "- [ ] **CA-01:** observed" }, []],
   ["a criterion that does not exist", { inputs: replacing("disk/absent", closed("disk/absent", "refused (CA-99)")) }, ["SPEC-7"]],
+  ["a cited criterion that differs from the declared one only past the safe integers", { criteria: "- [ ] **CA-9007199254740992:** observed", inputs: inventory({ states: DISK.map((identity) => closed(identity, identity === "disk/absent" ? "refused (CA-9007199254740993)" : "limit: not reachable")) }) }, ["SPEC-7"]],
+  ["two declared criteria that differ only past the safe integers", { criteria: "- [ ] **CA-9007199254740992:** observed\n- [ ] **CA-9007199254740993:** observed", inputs: inventory({ states: DISK.map((identity) => closed(identity, "refused (CA-9007199254740993)")) }) }, []],
   ["a limit that cites a missing criterion", { inputs: replacing("disk/absent", closed("disk/absent", "limit: later (CA-99)")) }, ["SPEC-7"]],
   ["a closed state without a criterion", { inputs: replacing("disk/absent", closed("disk/absent", "refused")) }, ["SPEC-7"]],
   ["a limit without a reason", { inputs: replacing("disk/absent", closed("disk/absent", "limit:")) }, ["SPEC-7"]],

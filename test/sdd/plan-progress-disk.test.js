@@ -363,10 +363,9 @@ test("should refuse no-permission when a query of the first read is denied, and 
       const { reasons } = planDone(repo, "x", "P0.1", { reads: failingAt(failAt, code).disk });
       assert.deepEqual(reasons.map((reason) => reason.code), ["no-permission"], where(code));
     }
-    const expected = INNER_ANCESTOR_QUERIES.includes(failAt) ? "no-plan" : "not-a-regular-file";
     for (const code of CHANGES) {
       const { reasons } = planDone(repo, "x", "P0.1", { reads: failingAt(failAt, code).disk });
-      assert.deepEqual(reasons.map((reason) => reason.code), [expected], where(code));
+      assert.deepEqual(reasons.map((reason) => reason.code), ["not-a-regular-file"], where(code));
     }
   }
 });

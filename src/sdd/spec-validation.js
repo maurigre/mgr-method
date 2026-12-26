@@ -11,9 +11,10 @@ import { validatePlans } from "./plan-validator.js";
 import { validateProvenance } from "./prov-validator.js";
 import { validateSpecs } from "./spec-validator.js";
 
-// `files` is the union of the files of the five, without repeats.
-export function validateStructure(repo, { slug = null, disk = DISK_QUERIES } = {}) {
-  const options = { slug, disk, listing: featureEntries(repo, disk), readArtifact: readsOnce(disk) };
+// `files` is the union of the files of the five, without repeats. A caller that already listed `specs/` through
+// `disk` passes that `listing`, so it is not listed again.
+export function validateStructure(repo, { slug = null, disk = DISK_QUERIES, listing = featureEntries(repo, disk) } = {}) {
+  const options = { slug, disk, listing, readArtifact: readsOnce(disk) };
   const plans = validatePlans(repo, options);
   const specs = validateSpecs(repo, options);
   const provenance = validateProvenance(repo, options);

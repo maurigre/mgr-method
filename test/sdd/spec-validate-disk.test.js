@@ -63,7 +63,7 @@ test(`should answer a state, never an exception, when any of the ${FEATURE_ENTRI
   }
 });
 
-test(`should answer findings or an absent log, never an exception, when any of the ${VALIDATION_QUERIES} queries of the validation fails`, () => {
+test(`should answer findings, never an exception, when any of the ${VALIDATION_QUERIES} queries of the validation fails`, () => {
   const repo = repoWithFeature();
   const clean = failingAt(0, "EACCES");
   assert.deepEqual(validateExecution(repo, { disk: clean.disk }).findings.map((finding) => finding.code), ["EXEC-1", "EXEC-3"]);
@@ -75,7 +75,8 @@ test(`should answer findings or an absent log, never an exception, when any of t
       if (failAt <= FEATURE_ENTRIES_QUERIES) {
         assert.deepEqual(codeAndMessage(result), exec0(unlistedState(code)), where);
       } else if (LOG_COPY_ANCESTOR_QUERIES.includes(failAt) && CHANGES.includes(code)) {
-        assert.deepEqual(result, { files: [], findings: [] }, where);
+        assert.deepEqual(result.files, [LOG], where);
+        assert.deepEqual(codeAndMessage(result), [["EXEC-0", getMessages("en").artifactExec0Message(LOG, "ancestor-swapped")]], where);
       } else {
         assert.deepEqual(result.files, [LOG], where);
         assert.deepEqual(result.findings.map((finding) => finding.code), failAt < FIRST_PLAN_QUERY ? ["EXEC-0"] : [], where);
@@ -229,6 +230,10 @@ test(`should skip the completion in validateDocs, never throwing, when any of th
 });
 
 const PROVENANCE_QUERIES = 57;
+const FIRST_PROVENANCE_LOG_QUERY = 38;
+const LAST_PROVENANCE_LOG_QUERY = 50;
+const INNER_PLAN_ANCESTOR_QUERY = 28;
+const FINAL_PLAN_CHECK_QUERY = 29;
 const PROVENANCE_ARTIFACTS = ["01-brief.md", "02-prd.md", "03-spec.md", "04-plan.md", "06-completion.md"];
 
 const prov0 = (file, state) => ["PROV-0", file, getMessages("en").artifactProv0Message(file, state)];
@@ -254,7 +259,8 @@ test(`should answer findings, never an exception, when any of the ${PROVENANCE_Q
         continue;
       }
       const states = DENIALS.includes(code) ? ["no-permission"] : ["unexpected-type", "ancestor-swapped"];
-      assert.ok(result.findings.length <= 1, where);
+      const ofTheLog = failAt >= FIRST_PROVENANCE_LOG_QUERY && failAt <= LAST_PROVENANCE_LOG_QUERY;
+      assert.equal(result.findings.length, ofTheLog ? 0 : 1, where);
       for (const finding of result.findings) {
         assert.equal(finding.code, "PROV-0", where);
         assert.ok(featureFiles.includes(finding.file) && result.files.includes(finding.file), where);
@@ -262,6 +268,19 @@ test(`should answer findings, never an exception, when any of the ${PROVENANCE_Q
       }
     }
   }
+});
+
+test("should report the plan as ancestor-swapped when its folder is away for the inner ancestor check and back for the final one", () => {
+  const repo = repoWithFeature();
+  const folder = path.join(repo, "specs", "x");
+  const away = path.join(repo, "x-old");
+  const { disk } = failingAt(0, "EACCES", (_query, count) => {
+    if (count === INNER_PLAN_ANCESTOR_QUERY) renameSync(folder, away);
+    if (count === FINAL_PLAN_CHECK_QUERY) renameSync(away, folder);
+  });
+  const result = validateProvenance(repo, { disk });
+  assert.deepEqual(result.files, ["specs/x/04-plan.md", LOG]);
+  assert.deepEqual(provenanceFindings(result), [prov0("specs/x/04-plan.md", "ancestor-swapped")]);
 });
 
 test("should report every canonical artifact but the log with its pattern and state when specs cannot be listed", () => {
@@ -364,8 +383,7 @@ test("should answer ancestor-swapped when the folder of the pointer target is sw
 });
 
 const changedPointer = (failAt) => {
-  if (failAt === 2) return pointerAnswer(POINTER_NO_FILE);
-  const state = failAt === 1 || failAt === POINTER_QUERIES ? "ancestor-swapped" : "unexpected-type";
+  const state = [1, 2, POINTER_QUERIES].includes(failAt) ? "ancestor-swapped" : "unexpected-type";
   return pointerAnswer(POINTER_UNREADABLE, state);
 };
 
@@ -420,6 +438,22 @@ test("should report a pointer target without permission through validateProvenan
     assert.deepEqual(findings.map((finding) => [finding.code, finding.file, finding.message]), [["PROV-2", "specs/x/01-brief.md", message]]);
   } finally {
     chmodSync(target, 0o600);
+  }
+});
+
+test("should not open the plan again for a pointer to it, written with or without a leading dot segment", () => {
+  const repo = repoWithFeature();
+  const run = (text) => {
+    writeFileSync(path.join(repo, "specs", "x", "03-spec.md"), text);
+    const { disk, names } = failingAt(0, "EACCES");
+    const { findings } = validateProvenance(repo, { disk });
+    return { findings, opens: names.filter((name) => name === "open").length };
+  };
+  const { opens } = run("fact\n");
+  for (const written of ["specs/x/04-plan.md", "./specs/x/04-plan.md"]) {
+    const text = `fact [code:${written}:6]\n`;
+    assert.deepEqual(parse(text).labels.map((label) => [label.atMarkPosition, label.pointer]), [[true, { path: written, line: 6 }]]);
+    assert.deepEqual(run(text), { findings: [], opens }, written);
   }
 });
 
@@ -565,15 +599,17 @@ test("should list the archive through a specs/archive that is a link to a folder
   assert.deepEqual(archivedEntries(dangling), []);
 });
 
+const validateFindings = (repo, disk, { flags = { json: true }, positional = ["x"] } = {}) => {
+  const out = [];
+  const io = { out: (line) => out.push(line), err: () => {}, style: { dim: (output) => output }, invocation: "mgr", lifecycle: "mgr" };
+  specValidate({ root: repo, cwd: repo, flags, positional, io, M: getMessages("en"), disk });
+  return JSON.parse(out.join("\n")).findings;
+};
+
 test("should report the plan once as PROV-0 when only its first read is denied, never reading it again", () => {
   const repo = repoWithFeature();
   const clean = failingAt(0, "EACCES");
-  const run = (disk) => {
-    const out = [];
-    const io = { out: (line) => out.push(line), err: () => {}, style: { dim: (output) => output }, invocation: "mgr", lifecycle: "mgr" };
-    specValidate({ root: repo, cwd: repo, flags: { json: true }, positional: ["x"], io, M: getMessages("en"), disk });
-    return JSON.parse(out.join("\n")).findings;
-  };
+  const run = (disk) => validateFindings(repo, disk);
   run(clean.disk);
   const opens = clean.names.filter((name) => name === "open").length;
   const firstPlanOpen = clean.names.indexOf("open") + 1;
@@ -582,4 +618,16 @@ test("should report the plan once as PROV-0 when only its first read is denied, 
   assert.equal(denied.names.filter((name) => name === "open").length, opens);
   const planFindings = findings.filter((finding) => finding.file === "specs/x/04-plan.md");
   assert.deepEqual(planFindings.map((finding) => [finding.code, finding.file, finding.message]), [prov0("specs/x/04-plan.md", "no-permission")]);
+});
+
+test("should list specs once in spec validate and answer one state for the refusal and the validators when it is denied", () => {
+  const repo = repoWithFeature();
+  const clean = failingAt(0, "EACCES");
+  validateFindings(repo, clean.disk);
+  assert.equal(clean.names.filter((name) => name === "readdir").length, 1);
+  const listingQuery = clean.names.indexOf("readdir") + 1;
+  assert.throws(() => validateFindings(repo, failingAt(listingQuery, "EACCES").disk), refusesToList("no-permission"));
+  const findings = validateFindings(repo, failingAt(listingQuery, "EACCES").disk, { flags: { json: true, all: true }, positional: [] });
+  const execution = exec0("no-permission").map(([code, message]) => [code, PATTERN, message]);
+  assert.deepEqual(provenanceFindings({ findings }), [...unlistedProvenance("no-permission"), ...execution]);
 });

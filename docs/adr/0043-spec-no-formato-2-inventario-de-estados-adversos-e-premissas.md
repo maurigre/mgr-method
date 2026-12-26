@@ -55,5 +55,5 @@ O ADR-0013 criou o marcador da spec já versionado, e o gatilho de revisão dele
 - Escrever uma spec nova custa o inventário de cada entrada externa.
 
 ### Risks and Mitigations
-- **Risk:** o aviso `SPEC-9` passar a reprovar specs legadas com `--strict`. — **Mitigation:** `SPEC-9` e `SPEC-10` entram em `STRICT_EXEMPT`. — **proved by:** `test/sdd/spec-format-2.test.js:269-281`, `should not block in strict mode on SPEC-9 alone` e `on SPEC-10 alone` (CA-3), e `test/sdd/findings.test.js:94` (`STRICT_EXEMPT`); tirar o `SPEC-9` do `STRICT_EXEMPT` deixa vermelho o primeiro (mutação registrada na P1.8 do log da fatia).
+- **Risk:** o aviso `SPEC-9` passar a reprovar specs legadas com `--strict`. — **Mitigation:** `SPEC-9` e `SPEC-10` entram em `STRICT_EXEMPT`. — **proved by:** `test/sdd/spec-format-2.test.js:271-283`, `should not block in strict mode on SPEC-9 alone` e `on SPEC-10 alone` (CA-3), e `test/sdd/findings.test.js:94` (`STRICT_EXEMPT`); tirar o `SPEC-9` do `STRICT_EXEMPT` deixa vermelho o primeiro (mutação registrada na P1.8 do log da fatia).
 - **Risk:** inventário preenchido só na forma, sem desfecho real. — **Mitigation:** a forma é mecânica (`SPEC-5..7`), e a completude fica com o gate de revisão (fatia D). — **proved by:** [NOT VERIFIED] (o gate da fatia D ainda não existe).

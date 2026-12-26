@@ -45,11 +45,14 @@ const LIMIT = /^limit:[ \t]*(.*)$/;
 
 const identified = ([, id, number, body], line) => ({ id, number: Number(number), line, body: body.trim() });
 
+// Past the safe integers the digits are kept as text: `Number` would round them to another criterion.
+const citedCriterion = ([, digits]) => (Number.isSafeInteger(Number(digits)) ? Number(digits) : digits.replace(/^0+/, ""));
+
 // The criteria are the ones of the last pair of parentheses, and that pair is not part of the outcome.
 // A field the line does not have is empty.
 function stateItem([, cls, state, body], line) {
   const group = [...body.matchAll(PARENTHESES)].at(-1);
-  const criteria = group ? [...group[1].matchAll(CITED_CRITERION)].map(([, number]) => Number(number)) : [];
+  const criteria = group ? [...group[1].matchAll(CITED_CRITERION)].map(citedCriterion) : [];
   const text = (criteria.length ? body.slice(0, group.index) + body.slice(group.index + group[0].length) : body).trim();
   const limit = LIMIT.exec(text);
   return { cls, state, line, outcome: limit ? "" : text, criteria, limit: limit ? limit[1].trim() : "" };

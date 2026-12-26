@@ -42,14 +42,14 @@ export function check(parsed, file) {
     return [...findings, ...checkVersion(parsed, file)];
   }
 
-  // SPEC-2 — identidade duplicada. Duas coisas diferentes com o mesmo nome quebram a citação.
+  // SPEC-2 — duplicate identity. Two different things with the same name break the citation.
   //
-  // A chave é o NÚMERO, não a string: `CA-1` e `CA-01` são ids diferentes e o mesmo critério para
-  // quem lê. Comparar por string deixaria o par escapar aqui e também da SPEC-4, que já normaliza
-  // por número — e a citação numa reprovação ficaria ambígua, que é o dano que esta regra evita.
+  // The key is the identity in its decimal form without leading zeros (`criterionIdentity`), compared
+  // exactly: `CA-1` and `CA-01` are the same criterion for the reader, while `CA-9007199254740992` and
+  // `CA-9007199254740993` are two criteria even though a Number cannot tell them apart.
   const vistos = new Map();
   for (const criterio of parsed.criteria) {
-    const anterior = vistos.get(criterio.number);
+    const anterior = vistos.get(criterionIdentity(criterio));
     if (anterior) {
       findings.push(create({
         code: "SPEC-2", severity: "error", file, line: criterio.line, task: criterio.id,
@@ -60,7 +60,7 @@ export function check(parsed, file) {
         example: text("artifactSpec2Example"),
       }));
     } else {
-      vistos.set(criterio.number, { id: criterio.id, line: criterio.line });
+      vistos.set(criterionIdentity(criterio), { id: criterio.id, line: criterio.line });
     }
   }
 
@@ -162,17 +162,19 @@ function checkInventory({ inputs, orphanStates }, file) {
 
 function closureProblems({ outcome, limit, criteria }, declared) {
   const unknown = criteria
-    .filter((number) => !declared.has(number))
+    .filter((number) => !declared.has(String(number)))
     .map((number) => ({ problem: "unknown-criterion", criterion: `CA-${number}` }));
   if (!HAS_CONTENT.test(outcome) && !HAS_CONTENT.test(limit)) return [{ problem: "no-outcome" }, ...unknown];
   if (!limit && !criteria.length) return [{ problem: "no-criterion" }, ...unknown];
   return unknown;
 }
 
+const criterionIdentity = ({ id }) => id.replace(/^CA-0*(?=\d)/, "");
+
 // SPEC-7: a state is closed by an outcome and an existing criterion, or by a limit with its reason.
-// Criteria are compared by number, as in SPEC-2.
+// A cited criterion is matched by its decimal form without leading zeros, compared as text.
 function checkStateClosure({ criteria, inputs }, file) {
-  const declared = new Set(criteria.map((criterion) => criterion.number));
+  const declared = new Set(criteria.map(criterionIdentity));
   return inputs.flatMap((input) => input.states).flatMap((state) => closureProblems(state, declared)
     .map(({ problem, criterion }) => create({
       code: "SPEC-7", severity: "error", file, line: state.line,

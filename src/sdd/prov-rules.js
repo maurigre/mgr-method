@@ -88,10 +88,11 @@ export function unreadableArtifact(file, state) {
   });
 }
 
-// `closed` é a existência de `06-completion.md` na feature, resolvida por quem chama. A regra não
-// vai ao disco atrás dela: quem descobre artefato é o `artifacts`/`spec-status`, e duplicar essa
-// descoberta foi reprovação do gate isolado numa fatia anterior.
-export function check(parsed, file, { repo, closed = false, disk } = {}) {
+// `closed` is the feature's `06-completion.md` read as a regular file, resolved by the caller
+// (`prov-validator.js`). This rule does not go to disk to look for it: artifact discovery belongs to
+// `artifacts`/`spec-status`, and duplicating that discovery was rejected by the isolated gate in an
+// earlier slice.
+export function check(parsed, file, { repo, closed = false, disk, readArtifact } = {}) {
   const findings = [];
 
   for (const label of parsed.labels) {
@@ -99,7 +100,7 @@ export function check(parsed, file, { repo, closed = false, disk } = {}) {
     if (!label.wellFormed) { findings.push(etiquetaMalformada(label, file)); continue; }
     if (!label.pointer) continue;
 
-    const resultado = checkPointer(repo, label, disk);
+    const resultado = checkPointer(repo, label, disk, readArtifact);
     if (resultado.outcome === POINTER_ESCAPES_ROOT) findings.push(ponteiroForaDaRaiz(label, resultado, file));
     else if ([POINTER_NO_FILE, POINTER_NO_LINE, POINTER_UNREADABLE].includes(resultado.outcome)) {
       findings.push(ponteiroQuebrado(label, resultado, file));

@@ -59,7 +59,7 @@ export function validateProvenance(
         findings.push(unreadableArtifact(relativePath, state));
         continue;
       }
-      findings.push(...check(parse(content.toString("utf8")), relativePath, { repo, closed, disk }));
+      findings.push(...check(parse(content.toString("utf8")), relativePath, { repo, closed, disk, readArtifact }));
     }
   }
 

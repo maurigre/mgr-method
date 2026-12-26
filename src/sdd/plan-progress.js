@@ -9,12 +9,12 @@
 import { Buffer } from "node:buffer";
 import path from "node:path";
 import { UsageError } from "../core/errors.js";
-import { stripFencedBlocks } from "../core/markdown.js";
-import { locateBlock, withoutCr } from "../install/managed-block.js";
-import { FIELD, FORMAT_MARKER, PLAN_FILE, PROGRESS_CLOSE, PROGRESS_OPEN, STATUS_DONE, insideProgress, parse, progressItems, repeatedTasks } from "./plan-parser.js";
-import { ACCESS_DENIED, DISK_QUERIES, lookupUnlessChanged, readState } from "./local-copy.js";
+import { markdownLines, rawMarkdownLines, withoutCr, withoutEveryCr } from "../core/markdown.js";
+import { locateBlock } from "../install/managed-block.js";
+import { FIELD, FORMAT_MARKER, PLAN_FILE, PROGRESS_BORDERS, PROGRESS_CLOSE, PROGRESS_OPEN, STATUS_DONE, insideProgress, parse, progressItems, repeatedTasks } from "./plan-parser.js";
+import { DISK_QUERIES, readState } from "./local-copy.js";
 import { replaceFile } from "./replace-file.js";
-import { SPECS_DIR, slugs } from "./artifacts.js";
+import { ARCHIVE_DIR, SPECS_DIR, featureEntries } from "./artifacts.js";
 import { EXECUTION_FILE, readLog } from "./execution-validator.js";
 import { parse as parseLog } from "./execution-parser.js";
 import { UNREADABLE_STATES, check } from "./execution-rules.js";
@@ -66,14 +66,15 @@ function taskRange(parsed, taskId, lineCount) {
 
 // The status line becomes `done`, or a status line is added after the last field of the task. The last
 // status line is the one replaced, because it is the one the parser keeps. The lines are searched with the
-// fenced blocks blanked and the progress block skipped, as the parser searches them.
-function markStatus(lines, visible, parsed, taskId, cr) {
+// fenced blocks blanked, no final `\r` and the progress block skipped, as the parser searches them; the line
+// that is rewritten keeps its own ending.
+function markStatus(lines, visible, searched, parsed, taskId, cr) {
   const { start, end } = taskRange(parsed, taskId, lines.length);
   let lastField = start;
   let statusLine = -1;
   for (let index = start + 1; index < end; index += 1) {
     if (insideProgress(parsed.progress, index)) continue;
-    const field = withoutCr(visible[index]).match(FIELD);
+    const field = searched[index].match(FIELD);
     if (!field) continue;
     lastField = index;
     if (field[1] === STATUS_KEY) statusLine = index;
@@ -81,9 +82,10 @@ function markStatus(lines, visible, parsed, taskId, cr) {
   if (statusLine === -1) {
     insertLines(lines, lastField + 1, [`- **${STATUS_KEY}:** ${STATUS_DONE}`], cr);
     visible.splice(lastField + 1, 0, "");
+    searched.splice(lastField + 1, 0, "");
     return;
   }
-  const line = withoutCr(lines[statusLine]);
+  const line = searched[statusLine];
   const value = line.match(FIELD)[2];
   if (value.trim() === STATUS_DONE) return;
   lines[statusLine] = line.slice(0, line.length - value.length) + STATUS_DONE + lines[statusLine].slice(line.length);
@@ -91,17 +93,17 @@ function markStatus(lines, visible, parsed, taskId, cr) {
 
 // Where a new block is born (DT-1): right after the `# ` title; without a title, right after the format
 // marker; without both, at the top.
-function birthLine(visible) {
-  const title = visible.findIndex((line) => TITLE.test(withoutCr(line)));
+function birthLine(searched) {
+  const title = searched.findIndex((line) => TITLE.test(line));
   if (title !== -1) return title + 1;
-  const marker = visible.findIndex((line) => FORMAT_MARKER.test(withoutCr(line)));
+  const marker = searched.findIndex((line) => FORMAT_MARKER.test(line));
   return marker + 1;
 }
 
 // The block is regenerated in place, or created. A block opened and never closed is refused before this
 // (`blockUnclosed`, R1-P6) by the same `locateBlock` call, so the `managedBlockNoClosingLine` it throws is not
 // reached from the commands.
-function placeBlock(lines, visible, block, cr, file) {
+function placeBlock(lines, visible, searched, block, cr, file) {
   const position = locateBlock(visible, block, file);
   if (position.found) {
     const closing = lines[position.end];
@@ -110,9 +112,9 @@ function placeBlock(lines, visible, block, cr, file) {
     lines.splice(position.start, position.end - position.start + 1, ...ended);
     return;
   }
-  const at = birthLine(visible);
+  const at = birthLine(searched);
   const before = at > 0 ? [""] : [];
-  const after = at < lines.length && withoutCr(lines[at]) !== "" ? [""] : [];
+  const after = at < lines.length && withoutEveryCr(lines[at]) !== "" ? [""] : [];
   insertLines(lines, at, [...before, ...block, ...after], cr);
 }
 
@@ -120,9 +122,10 @@ function placeBlock(lines, visible, block, cr, file) {
 function rewrite(text, tasks, file, editStatus = () => {}) {
   const cr = text.includes("\r\n") ? "\r" : "";
   const lines = text.split("\n");
-  const visible = stripFencedBlocks(text).split("\n");
-  editStatus(lines, visible, cr);
-  placeBlock(lines, visible, renderProgress(progressItems(tasks)), cr, file);
+  const visible = rawMarkdownLines(text, PROGRESS_BORDERS);
+  const searched = markdownLines(text, PROGRESS_BORDERS);
+  editStatus(lines, visible, searched, cr);
+  placeBlock(lines, visible, searched, renderProgress(progressItems(tasks)), cr, file);
   return lines.join("\n");
 }
 
@@ -131,7 +134,7 @@ const withTaskDone = (tasks, taskId) => tasks.map((task) => (task.id === taskId 
 // The plan with `taskId` marked `done` and the block derived from the status. `parsed` is the parse of
 // `text`, and the task exists in it.
 export function markDone(text, parsed, taskId, { file = PLAN_FILE } = {}) {
-  return rewrite(text, withTaskDone(parsed.tasks, taskId), file, (lines, visible, cr) => markStatus(lines, visible, parsed, taskId, cr));
+  return rewrite(text, withTaskDone(parsed.tasks, taskId), file, (lines, visible, searched, cr) => markStatus(lines, visible, searched, parsed, taskId, cr));
 }
 
 // The plan with only the block regenerated from the status (`spec progress --write`).
@@ -160,10 +163,9 @@ const refused = (reasons) => ({ outcome: "refused", reasons });
 // exception, so `--json` answers it as any other (R1-P6 of the external review). The question goes to the
 // writer's own `locateBlock`, over the same lines `rewrite` gives it; the parser finds the borders with the
 // same `findBorders` (R2-S1), so both read a border ending in `\r\r\n` as no border.
-const BORDERS = [PROGRESS_OPEN, PROGRESS_CLOSE];
 function unclosedReasons(text, file) {
   try {
-    locateBlock(stripFencedBlocks(text).split("\n"), BORDERS, file);
+    locateBlock(rawMarkdownLines(text, PROGRESS_BORDERS), PROGRESS_BORDERS, file);
     return [];
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
@@ -174,10 +176,9 @@ function unclosedReasons(text, file) {
 // A line that is a border followed by more than one `\r` is a border for neither the parser nor the writer
 // (R2-S1), so a write would add a new block and leave that line, and the old block, in the plan. It is refused
 // as the unclosed block is (class C4 of the external review).
-const withoutEveryCr = (line) => line.replace(/\r+$/, "");
-const nearBorder = (line) => withoutCr(line) !== withoutEveryCr(line) && BORDERS.includes(withoutEveryCr(line));
+const nearBorder = (line) => withoutCr(line) !== withoutEveryCr(line) && PROGRESS_BORDERS.includes(withoutEveryCr(line));
 function malformedReasons(text, file) {
-  return stripFencedBlocks(text).split("\n").some(nearBorder) ? [{ code: REASONS.blockMalformed, file }] : [];
+  return rawMarkdownLines(text, PROGRESS_BORDERS).some(nearBorder) ? [{ code: REASONS.blockMalformed, file }] : [];
 }
 
 // Every reason the block cannot be written over.
@@ -210,12 +211,21 @@ function refusal(code, slug, file) {
   return code === REASONS.noPlan ? { code, slug } : { code, file };
 }
 
-// Only a slug `slugs(repo)` lists is a feature (DT-1; P0.1 f): `..`, `a/b` and `archive` never become a path.
-// A `specs/` that cannot be listed is a refusal too.
+const SINGLE_SEGMENT = /^[^/\\]+$/;
+const NEVER_A_FEATURE = Object.freeze([".", "..", ARCHIVE_DIR]);
+const isFeatureSlug = (slug) => SINGLE_SEGMENT.test(slug) && !NEVER_A_FEATURE.includes(slug);
+
+// The slug is checked by its form before anything is listed, so `..`, `a/b` and `archive` never become a path
+// (SEC-1, SEC-2; E-3 of adverse-states-inventory). Then only a folder of `featureEntries` that is not a link is
+// a feature. A `specs/` without permission is a refusal; one that is `ancestor-swapped` is not refused here,
+// because the reader of each command reports that state.
 export function slugRefusals(repo, slug) {
-  const known = lookupUnlessChanged(() => slugs(repo));
-  if (known === ACCESS_DENIED) return [{ code: REASONS.noPermission, file: SPECS_DIR }];
-  return Array.isArray(known) && known.includes(slug) ? [] : [{ code: REASONS.noPlan, slug }];
+  const unknown = [{ code: REASONS.noPlan, slug }];
+  if (!isFeatureSlug(slug)) return unknown;
+  const features = featureEntries(repo);
+  if (features.state === "no-permission") return [{ code: REASONS.noPermission, file: SPECS_DIR }];
+  if (features.state === "ancestor-swapped") return [];
+  return features.names.includes(slug) && !features.links.includes(slug) ? [] : unknown;
 }
 
 // The plan read by `readState`, as the log (P1.7) and the provenance: ancestors first, then the file without

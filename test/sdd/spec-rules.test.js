@@ -31,39 +31,39 @@ test("sem marcador, NENHUMA outra regra roda — nem sobre spec sem critério ne
 
 test("SPEC-1 reprova spec declarada sem nenhum critério", () => {
   const findings = check(spec("# spec\n## Visão\ntexto\n"), "f");
-  assert.deepEqual(codigos(findings), ["SPEC-1"]);
+  assert.deepEqual(codigos(findings), ["SPEC-1", "SPEC-9"]);
   assert.equal(findings[0].severity, "error");
   assert.match(findings[0].example, /\*\*CA-1:\*\*/);
 });
 
 test("SPEC-2 reprova identidade duplicada, apontando a primeira ocorrência", () => {
   const findings = check(spec("- [ ] **CA-1:** a\n- [ ] **CA-1:** b\n"), "f");
-  assert.deepEqual(codigos(findings), ["SPEC-2"]);
+  assert.deepEqual(codigos(findings), ["SPEC-2", "SPEC-9"]);
   assert.match(renderText(getMessages("pt-BR"), findingTexts(findings[0]).message), /já aparece na linha 2/);
   assert.equal(findings[0].task, "CA-1");
 });
 
 test("SPEC-3 reprova critério com identidade e sem enunciado", () => {
   const findings = check(spec("- [ ] **CA-1:** \n- [ ] **CA-2:** tem corpo\n"), "f");
-  assert.deepEqual(codigos(findings), ["SPEC-3"]);
+  assert.deepEqual(codigos(findings), ["SPEC-3", "SPEC-9"]);
   assert.equal(findings[0].task, "CA-1");
 });
 
 test("SPEC-4 avisa sobre buraco na numeração, sem reprovar", () => {
   const findings = check(spec("- [ ] **CA-1:** a\n- [ ] **CA-3:** c\n"), "f");
-  assert.deepEqual(codigos(findings), ["SPEC-4"]);
+  assert.deepEqual(codigos(findings), ["SPEC-4", "SPEC-9"]);
   assert.equal(findings[0].severity, "warning");
   assert.match(renderText(getMessages("pt-BR"), findingTexts(findings[0]).message), /ausente\(s\) CA-2/);
 });
 
 test("SPEC-4 não avisa em numeração contínua, nem quando começa fora do 1", () => {
-  assert.deepEqual(check(spec("- [ ] **CA-1:** a\n- [ ] **CA-2:** b\n"), "f"), []);
-  assert.deepEqual(check(spec("- [ ] **CA-5:** a\n- [ ] **CA-6:** b\n"), "f"), []);
+  assert.deepEqual(codigos(check(spec("- [ ] **CA-1:** a\n- [ ] **CA-2:** b\n"), "f")), ["SPEC-9"]);
+  assert.deepEqual(codigos(check(spec("- [ ] **CA-5:** a\n- [ ] **CA-6:** b\n"), "f")), ["SPEC-9"]);
 });
 
-test("uma spec bem formada não produz achado nenhum", () => {
+test("should report only SPEC-9 for a well-formed spec in format 1", () => {
   const findings = check(parse(readFileSync(path.join(FIXTURES, "formato-1.md"), "utf8")), "formato-1.md");
-  assert.deepEqual(findings, []);
+  assert.deepEqual(codigos(findings), ["SPEC-9"]);
 });
 
 test("as três formas reais não produzem ERRO nenhum", () => {
@@ -126,5 +126,5 @@ test("o contador só soma o que foi conferido: spec sem marcador não entra", ()
   escrever("legada", "# antiga\n\n- [ ] **CA-1:** nunca foi conferida\n");
   const { criteria, findings } = validateSpecs(repo, {});
   assert.equal(criteria, 2, "os da spec sem marcador não foram conferidos, então não contam");
-  assert.deepEqual(findings.map((f) => f.code), ["SPEC-0"]);
+  assert.deepEqual(findings.map((f) => f.code), ["SPEC-9", "SPEC-0"]);
 });

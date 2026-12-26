@@ -1295,6 +1295,7 @@ const IGUAIS_POR_DESENHO = new Map([
   ["artifactExec3Example", "code example"],
   ["addIntro", "command name"], ["versionLine", "product name and version"],
   ["existingSkillsLine", "layout with a technical term"], ["statusInstallSummary", "product name and version"],
+  ["artifactSpec9Example", "code example"], ["artifactSpec10Example", "code example"],
 ]);
 
 const AMOSTRA = "\u0001";

@@ -1,16 +1,14 @@
 // Cola dos comandos `mgr spec status|validate|next|archive`. Humble Object: aqui só há parse de flag,
 // formatação e exit code; o IO (stdout/stderr, cor) entra por `io` e a raiz por `root`, para o
-// teste exercitar sem processo filho. A decisão vive em src/ (plan-validator, plan-next, spec-status,
-// archive).
+// teste exercitar sem processo filho. A decisão vive em src/ (spec-validation, plan-validator, plan-next,
+// spec-status, archive).
 import path from "node:path";
 import * as planValidator from "../sdd/plan-validator.js";
-import * as specValidator from "../sdd/spec-validator.js";
-import * as provValidator from "../sdd/prov-validator.js";
-import * as docValidator from "../sdd/doc-validator.js";
-import * as executionValidator from "../sdd/execution-validator.js";
+import { validateStructure } from "../sdd/spec-validation.js";
+import { DISK_QUERIES } from "../sdd/local-copy.js";
 import * as planNext from "../sdd/plan-next.js";
 import * as specStatusModel from "../sdd/spec-status.js";
-import { ARCHIVE_DIR, SPECS_DIR, locate, slugs } from "../sdd/artifacts.js";
+import { ARCHIVE_DIR, SPECS_DIR, featureEntries, locate, locateListed, slugs } from "../sdd/artifacts.js";
 import { REASONS, applyArchive, archivedWithWaivers, isWaivedEntry, planArchive } from "../sdd/archive.js";
 import { gitComLog } from "./review.js";
 import { REASONS as PROGRESS_REASONS, applyDone, applyProgress, planDone, planProgress, renderProgress } from "../sdd/plan-progress.js";
@@ -23,10 +21,10 @@ import { renderText } from "../core/ui-text.js";
 // do núcleo (resposta 7 do CHECKPOINT 1). Sem ela, `spec validate <arquivada>` diria "nenhuma spec
 // encontrada" — verdadeiro e enganoso. Resultado discriminado (DES-1): `{ refused: false }` para
 // seguir, ou `{ refused: true, exitCode }` depois de escrever a recusa.
-function recusaDeArquivada(repo, slug, io, M) {
+function recusaDeArquivada(repo, slug, io, M, locateSlug = locate) {
   const seguir = { refused: false };
   if (!slug) return seguir;
-  const onde = locate(repo, slug);
+  const onde = locateSlug(repo, slug);
   if (onde.state === "reserved") {
     io.err(M.errorPrefix(M.specArchiveReserved));
     return { refused: true, exitCode: 1 };
@@ -38,25 +36,19 @@ function recusaDeArquivada(repo, slug, io, M) {
   return seguir;
 }
 
-// `mgr spec validate` — valida artefato do PROJETO do usuário. Não confundir com `mgr validate`,
-// que valida autoria de SKILL.md: são contratos diferentes (ADR-0012). Aqui só há parse de flag,
-// formatação e exit code; descoberta, leitura e política vivem em src/sdd/plan-validator.js (INV-5).
-export function specValidate({ root, cwd, flags, positional, io, M }) {
+// `mgr spec validate` validates the user's PROJECT artifact. Do not confuse it with `mgr validate`,
+// which validates SKILL.md authoring: they are different contracts (ADR-0012). Here the command only
+// parses flags, formats output and returns the exit code. It asks `featureEntries` in
+// src/sdd/artifacts.js for the single listing of `specs/`; reading and policy live in
+// src/sdd/spec-validation.js and in the five validators (INV-5).
+export function specValidate({ root, cwd, flags, positional, io, M, disk = DISK_QUERIES }) {
   const repo = root;
   const slug = flags.all ? null : (positional[0] || planValidator.slugFromCwd(repo, cwd));
-  const recusa = recusaDeArquivada(repo, slug, io, M);
+  // One listing of `specs/`, through the received `disk`, for the refusal and for the five validators.
+  const listing = featureEntries(repo, disk);
+  const recusa = recusaDeArquivada(repo, slug, io, M, (root, name) => locateListed(root, name, listing, disk));
   if (recusa.refused) return recusa.exitCode;
-  // Five checks, one command: the plan (ADR-0012), the spec (ADR-0013), the provenance (ADR-0016), the
-  // documentation declared at closing (ADR-0020) and the execution log (DT-2 of task-progress-log). The
-  // plan, the spec and the log are one file per feature, the provenance covers any artifact and the
-  // documentation only the closing: so the list of files is the UNION of the five, without repeats.
-  const planos = planValidator.validatePlans(repo, { slug });
-  const specs = specValidator.validateSpecs(repo, { slug });
-  const proveniencia = provValidator.validateProvenance(repo, { slug });
-  const documentacao = docValidator.validateDocs(repo, { slug });
-  const execution = executionValidator.validateExecution(repo, { slug });
-  const arquivos = [...new Set([...planos.files, ...specs.files, ...proveniencia.files, ...documentacao.files, ...execution.files])];
-  const achados = [...planos.findings, ...specs.findings, ...proveniencia.findings, ...documentacao.findings, ...execution.findings];
+  const { files: arquivos, tasks, criteria, findings: achados } = validateStructure(repo, { slug, disk, listing });
 
   if (!arquivos.length) {
     io.err(M.errorPrefix(M.specValidateNoSpecs(slug || path.join(repo, SPECS_DIR))));
@@ -65,8 +57,8 @@ export function specValidate({ root, cwd, flags, positional, io, M }) {
 
   const resultado = {
     files: arquivos,
-    tasks: planos.tasks,
-    criteria: specs.criteria,
+    tasks,
+    criteria,
     findings: achados,
     summary: summarize(achados),
   };

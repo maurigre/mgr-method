@@ -3,8 +3,10 @@
 // Existe porque `planFiles` e `specFiles` eram o mesmo corpo com um nome de arquivo diferente, e
 // `SPECS_DIR` estava declarado duas vezes. Espelhar o papel do outro validador é o desenho; copiar
 // o código não era necessário para isso.
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
+import { UsageError } from "../core/errors.js";
+import { ANCESTOR_STATES, CHANGE_STATES, DISK_QUERIES, ancestorsChange, ancestorsOf, lookupUnlessChanged } from "./local-copy.js";
 
 export const SPECS_DIR = "specs";
 export const ARCHIVE_DIR = "archive";
@@ -35,18 +37,50 @@ export function repoRoot(partida) {
 // Os slugs que existem em disco, em ordem estável. Vazio quando `specs/` não existe — quem chama
 // decide o que fazer, em vez de receber uma exceção por algo que é ausência legítima (DES-1).
 //
-// Fonte ÚNICA da listagem: o `artifactFiles` abaixo consome esta função em vez de repetir o
-// `readdirSync`. Duplicar descoberta foi reprovação do gate isolado na fatia 2, e este módulo
+// Fonte ÚNICA da listagem: o `artifactFiles` abaixo consome esta função em vez de repetir a
+// descoberta. Duplicar descoberta foi reprovação do gate isolado na fatia 2, e este módulo
 // nasceu justamente daquela reprovação.
-export function slugs(repo) {
-  const raiz = path.join(repo, SPECS_DIR);
-  if (!existsSync(raiz)) return [];
-  return readdirSync(raiz, { withFileTypes: true })
-    .filter((entrada) => entrada.isDirectory())
-    .map((entrada) => entrada.name)
-    // specs/archive/ guarda as fatias arquivadas e nunca é feature.
-    .filter((nome) => nome !== ARCHIVE_DIR)
-    .sort();
+//
+// The listing is the one of `featureEntries`, without the folders that are links; a caller that already has it
+// passes it as `listing`. A `specs/` that cannot be listed is not absence: it is a `UsageError`.
+export function slugs(repo, listing = featureEntries(repo)) {
+  if (listing.state !== "listed") throw new UsageError("specsNotListed", [listing.state]);
+  return listing.names.filter((name) => !listing.links.includes(name));
+}
+
+// The feature folders under `specs/`, links included (a link is reported, never followed), and `archive`
+// excluded, as `{ state: "listed", names, links }`, where `links` are the names that are links. A `specs/` that
+// cannot be listed is `{ state: "no-permission" | "ancestor-swapped" }`. `specs/` itself is checked before it is
+// listed and again after, by identity: `readdirSync` follows a link, so a `specs/` that is a link gave the names
+// of its target, or none (R3-P2 of the external review of task-progress-log).
+export function featureEntries(repo, disk = DISK_QUERIES) {
+  const probe = path.posix.join(SPECS_DIR, "x");
+  const before = ancestorsOf(repo, probe, disk);
+  if (before.state === "absent") return listed([]);
+  if (before.state !== "clear") return Object.freeze({ state: ANCESTOR_STATES[before.state] });
+  const listing = lookupUnlessChanged(() => disk.readdir(path.join(repo, SPECS_DIR), { withFileTypes: true }));
+  // The identity is confirmed before the listing is read, a denied listing included: a `specs/` swapped for a
+  // link to a folder without permission is a swap, whatever its target is.
+  const change = ancestorsChange(before, repo, probe, disk);
+  if (change !== "same") return Object.freeze({ state: CHANGE_STATES[change] });
+  if (listing.kind === "denied") return Object.freeze({ state: "no-permission" });
+  if (listing.kind === "changed") return Object.freeze({ state: "ancestor-swapped" });
+  return listed(listing.value.filter((entry) => entry.name !== ARCHIVE_DIR && (entry.isDirectory() || entry.isSymbolicLink())));
+}
+
+function listed(entries) {
+  const sorted = [...entries].sort((first, second) => comparaTexto(first.name, second.name));
+  return Object.freeze({
+    state: "listed",
+    names: Object.freeze(sorted.map((entry) => entry.name)),
+    links: Object.freeze(sorted.filter((entry) => entry.isSymbolicLink()).map((entry) => entry.name)),
+  });
+}
+
+// The allow list of slugs (SEC-1), the one the validators share: a slug only selects a name that the listing
+// has. It reads `listing.names`, so the caller passes a listing whose `state` is `listed`.
+export function featureNames(listing, slug) {
+  return slug ? listing.names.filter((name) => name === slug) : listing.names;
 }
 
 // Um arquivo por slug, ou de todos os slugs. Nunca inventa caminho: só devolve o que existe.
@@ -59,10 +93,13 @@ export function artifactFiles(repo, slug, nomeDoArquivo) {
 // (DES-1, sem `null` como sentinela): reconhecida carrega `date` e `slug`; fora do padrão
 // AAAA-MM-DD-<slug> carrega só `name` e `path`, e NÃO some, porque a listagem mostra exatamente o que
 // está no archive. Sem a pasta, ou com `specs/archive` que não é diretório, devolve vazio sem lançar.
-export function archivedEntries(repo) {
+// A folder without permission, or changed in the middle of the listing, is empty too; a link to a folder is
+// followed.
+export function archivedEntries(repo, disk = DISK_QUERIES) {
   const raiz = path.join(repo, SPECS_DIR, ARCHIVE_DIR);
-  if (!existsSync(raiz) || !statSync(raiz).isDirectory()) return [];
-  return readdirSync(raiz, { withFileTypes: true })
+  const listing = lookupUnlessChanged(() => disk.readdir(raiz, { withFileTypes: true }));
+  if (listing.kind !== "value") return [];
+  return listing.value
     .filter((entrada) => entrada.isDirectory())
     .map((entrada) => {
       const base = { name: entrada.name, path: path.join(SPECS_DIR, ARCHIVE_DIR, entrada.name) };
@@ -88,12 +125,18 @@ function comparaTexto(esquerda, direita) {
 }
 
 // Onde um slug vive. `reserved` é o nome do próprio archive; ativa vence arquivada.
-export function locate(repo, slug) {
+export function locate(repo, slug, listing = featureEntries(repo), disk = DISK_QUERIES) {
   if (slug === ARCHIVE_DIR) return { state: "reserved" };
-  if (slugs(repo).includes(slug)) return { state: "active" };
-  const paths = archivedEntries(repo)
+  if (slugs(repo, listing).includes(slug)) return { state: "active" };
+  const paths = archivedEntries(repo, disk)
     .filter((entrada) => entrada.recognized && entrada.slug === slug)
     .map((entrada) => entrada.path);
   if (paths.length > 0) return { state: "archived", paths };
   return { state: "absent" };
+}
+
+// A listed link is a name the validators report, so an archived feature with the same slug does not hide it.
+export function locateListed(repo, slug, listing, disk = DISK_QUERIES) {
+  if (listing.state === "listed" && listing.links.includes(slug)) return { state: "linked" };
+  return locate(repo, slug, listing, disk);
 }

@@ -91,5 +91,5 @@ test("blocking: --strict bloqueia o aviso NÃO isento, e só ele", () => {
   assert.equal(blocking([aviso("SPEC-4")], { strict: true }), 1);
   assert.equal(blocking([aviso("PLAN-0")], { strict: true }), 0, "formato legado é isento (RN-2)");
   assert.equal(blocking([aviso("SPEC-0")], { strict: true }), 0);
-  assert.deepEqual(STRICT_EXEMPT, ["PLAN-0", "SPEC-0"]);
+  assert.deepEqual(STRICT_EXEMPT, ["PLAN-0", "SPEC-0", "SPEC-9", "SPEC-10"]);
 });

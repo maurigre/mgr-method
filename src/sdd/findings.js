@@ -71,7 +71,7 @@ export function summarize(findings) {
 // Avisos isentos do `--strict`. Formato legado não reprova nem em modo estrito — vira erro só
 // numa minor futura, com prazo (ADR-0012, ADR-0013). Mora aqui, e não num validador de artefato,
 // porque bloqueio é propriedade do ACHADO (severidade e código), não do plano nem da spec.
-export const STRICT_EXEMPT = ["PLAN-0", "SPEC-0"];
+export const STRICT_EXEMPT = ["PLAN-0", "SPEC-0", "SPEC-9", "SPEC-10"];
 
 export function blocking(findings, { strict = false } = {}) {
   return findings.filter((finding) => {

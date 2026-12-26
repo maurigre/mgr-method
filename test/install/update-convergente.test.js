@@ -73,13 +73,13 @@ test("should not create the hook file when it does not exist", () => {
 test("should add the missing PreCompact next to an existing MGR entry", () => {
   withRepo((repo) => {
     const file = writeHooks(repo, { SessionStart: [OWNED_OLD] });
-    assert.deepEqual(planOwnedHooks(ENGINE, repo), { added: ["SessionStart", "PreCompact"], rewrite: [] });
+    assert.deepEqual(planOwnedHooks(ENGINE, repo), { added: ["SessionStart", "PreCompact", "PreToolUse"], rewrite: [] });
     const before = readFileSync(file);
     planOwnedHooks(ENGINE, repo);
     assert.deepEqual(readFileSync(file), before, "the calculation must not write");
 
     const result = syncOwnedHooks(ENGINE, repo, { command: NEW_COMMAND });
-    assert.deepEqual(result, { outcome: "synced", file, added: ["SessionStart", "PreCompact"], rewritten: ["SessionStart"] });
+    assert.deepEqual(result, { outcome: "synced", file, added: ["SessionStart", "PreCompact", "PreToolUse"], rewritten: ["SessionStart"] });
     const pre = readHooks(repo).PreCompact;
     assert.equal(pre.length, 1);
     assert.ok(JSON.stringify(pre[0]).includes("mgr-session-hook"));

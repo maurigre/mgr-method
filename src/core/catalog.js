@@ -171,6 +171,8 @@ export const RUNTIME_FILES = [
   "src/session/context-ceiling.js",
   "src/session/context-manifest.js",
   "src/session/cost-record.js",
+  "src/session/handoff-due.js",
+  "src/session/handoff-guard.js",
   "src/session/measuring-engines.js",
   "src/session/precompact.js",
   "src/session/resume-notice.js",

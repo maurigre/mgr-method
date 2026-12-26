@@ -1,12 +1,39 @@
 // The single replacement of a file of `specs/` (DT-4 of review-proof-by-hash), extracted from the writer of
 // `spec done`, so that the plan and, from task P1.10 on, `internal-review.json` are written by this one body.
 // The outcome is neutral, with no refusal code of any module, so no import cycle is created; each caller
-// translates `cause` into its own.
+// translates `cause` into its own. `replaceTarget`, the first read every writer prepares, answers in the
+// vocabulary of `readState` (`code`), which each caller also translates.
 import { closeSync, fchmodSync, lstatSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { DISK_QUERIES, ancestorsChange, readLocalCopy } from "./local-copy.js";
+import { DISK_QUERIES, ancestorsChange, ancestorsOf, readLocalCopy, readState } from "./local-copy.js";
 
 const DISK = { writeFileSync, closeSync, renameSync, rmSync };
+
+const refusedTarget = (code) => ({ state: "refused", code });
+
+/**
+ * The first read of the file `replaceFile` is about to write, with the `original` and the `ancestors` it takes.
+ * An absent file needs every folder above it in place.
+ *
+ * @param {string} repo the project root
+ * @param {string} file the path of the file, relative to `repo`, with `/`
+ * @param {Object} disk replaces the queries of the read, only in the tests
+ * @return {{state: "regular", content: Buffer, original: {kind: "file", content: Buffer}, ancestors: string[]}
+ *     | {state: "absent", original: {kind: "absent"}, ancestors: string[]}
+ *     | {state: "refused", code: string}} `code` is the state of `readState` in which the file cannot be read, or
+ *     `ancestor-<state>` of `ancestorsOf` for an absent file
+ */
+export function replaceTarget(repo, file, disk = DISK_QUERIES) {
+  const read = readState(repo, file, { disk });
+  if (read.state === "regular") {
+    const { content, ancestors } = read;
+    return { state: "regular", content, original: { kind: "file", content }, ancestors };
+  }
+  if (read.state !== "absent") return refusedTarget(read.state);
+  const found = ancestorsOf(repo, file, disk);
+  if (found.state !== "clear") return refusedTarget(`ancestor-${found.state}`);
+  return { state: "absent", original: { kind: "absent" }, ancestors: found.ids };
+}
 
 // The reread against the first read, an explicit union (DES-1, amendment of the closing gate): `{ kind: "absent" }`
 // has to be absent again, so one created in between is a change too; `{ kind: "file", content }` has to be the

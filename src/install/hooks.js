@@ -28,7 +28,16 @@ export const runtimeCommand = (scope, root) => `node "${path.join(runtimeDir(sco
 // Comentário de shell inerte que torna a entrada do MGR inequívoca no arquivo do usuário.
 export const HOOK_MARKER = "mgr-session-hook";
 
-export const hookCommand = (command, engine) => `${command} detect --hook ${engine} # ${HOOK_MARKER}`;
+// The one builder of every MGR hook command: `<runtime> <subcommand> --hook <engine> # <marker>`. The four
+// events differ only in the subcommand, so the shape lives here once. `subcommandOf` reads this same
+// shape back: change both together.
+const hookCommandOf = (subcommand) => (command, engine) =>
+  `${command} ${subcommand} --hook ${engine} # ${HOOK_MARKER}`;
+
+export const hookCommand = hookCommandOf("detect");
+const precompactCommand = hookCommandOf("precompact");
+const resumeCommand = hookCommandOf("resume-notice");
+const preCommissionCommand = hookCommandOf("handoff-guard");
 
 // O QUE cada motor quer vem do descritor (ADR-0018); o COMO continua aqui. Antes desta troca o
 // módulo carregava dois mapas e um `if` por nome de motor, e acrescentar o segundo evento dobraria
@@ -69,14 +78,19 @@ const writeSettings = (file, settings) => {
 export const hookFilePath = (engine, repo) => path.join(repo, ...descritor(engine).hookFile);
 
 /**
- * Eventos que o MGR grava, e o comando de cada um. `preCompact` só existe onde o motor declara o
- * evento: motor sem ele não recebe entrada nenhuma, porque gravar hook num evento inexistente é
- * escrever no vazio no arquivo de configuração do usuário.
+ * The events the MGR writes, each with its command. Four events are considered, each with a fixed
+ * subcommand:
+ *   - `sessionStart` -> `detect`: always written.
+ *   - `sessionResume` -> `resume-notice`: only where the engine declares the event.
+ *   - compaction (`motor.compaction.event`) -> `precompact`: only where the engine declares it.
+ *   - `preCommission` -> `handoff-guard`: only where the engine declares the event.
+ * An engine that does not declare an event gets no entry for it: writing a hook on an event that does
+ * not exist is writing into the user's configuration file for nothing.
  *
- * Recebe o DESCRITOR, e não o id, pela mesma razão que separou `decideFor` de `decide`: o estado
- * "motor sem evento de compactação" — que o antigravity e o deep code terão — tem de ser afirmável
- * com um descritor de mesa, em vez de esperar o primeiro motor desse tipo entrar. Resolver por id
- * tornaria esse ramo inalcançável, porque id só existe registrado.
+ * It takes the DESCRIPTOR, not the id, for the same reason that separated `decideFor` from `decide`:
+ * the state "engine with no compaction event" (which antigravity and deep code will have) must be
+ * assertable with a descriptor built by hand, instead of waiting for the first engine of that kind to
+ * arrive. Resolving by id would make that branch unreachable, because an id only exists once registered.
  */
 export const eventsFor = (motor, engine, command) => {
   const entradas = [{
@@ -101,6 +115,14 @@ export const eventsFor = (motor, engine, command) => {
       command: precompactCommand(command, engine),
     });
   }
+  if (motor.hookEvents.preCommission) {
+    entradas.push({
+      event: motor.hookEvents.preCommission,
+      matcher: motor.hookMatchers.preCommission,
+      timeout: motor.hookTimeouts.preCommission,
+      command: preCommissionCommand(command, engine),
+    });
+  }
   return entradas;
 };
 
@@ -111,12 +133,6 @@ const unique = (list) => [...new Set(list)];
 // Os eventos que o MGR grava neste motor, para a borda ANUNCIAR o que vai escrever. Sai daqui, e
 // não da borda remontando a regra, porque quem sabe quais eventos o método usa é este módulo.
 export const writtenEvents = (engine) => unique(eventosDe(engine, "").map(({ event }) => event));
-
-const precompactCommand = (command, engine) =>
-  `${command} precompact --hook ${engine} # ${HOOK_MARKER}`;
-
-const resumeCommand = (command, engine) =>
-  `${command} resume-notice --hook ${engine} # ${HOOK_MARKER}`;
 
 const subcommandOf = (text) => /(\S+) --hook/.exec(text)?.[1];
 

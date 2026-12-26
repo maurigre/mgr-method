@@ -1,22 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { specDone, specProgress, specValidate } from "../../src/commands/spec.js";
 import { getMessages } from "../../src/core/messages.js";
 import { AMBIGUITY_WINDOW_MS } from "../../src/session/transcript-usage.js";
-import { CONSERVATIVE_COMPACTION_POINT, DEFAULT_1M_COMPACTION_POINT, TASK_MARGIN_TOKENS } from "../../src/session/context-ceiling.js";
+import { DEFAULT_1M_COMPACTION_POINT, TASK_MARGIN_TOKENS } from "../../src/session/context-ceiling.js";
 import { UsageError } from "../../src/core/errors.js";
-import { claudeProjectDir } from "../helpers/cost-project.js";
+import {
+  CEILING, HANDOFF_PATH, LOG_PATH, PLAN_PATH, addTranscripts, commandRunner, completeLog, handoffStateLines, specDoneProject, transcriptDir, writeManifest,
+} from "../helpers/spec-done-project.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
+import { HANDOFF_DUE_FILE } from "../../src/session/handoff-due.js";
 import { MISSING_COST_ROW, UNREADABLE_STATES } from "../../src/sdd/execution-rules.js";
 import { ROW_PROBLEM_CODES } from "../../src/sdd/execution-parser.js";
 
 const messages = getMessages("en");
-const PLAN_PATH = "specs/x/04-plan.md";
-const LOG_PATH = "specs/x/05-execution.md";
-const HANDOFF_PATH = "specs/x/.handoff.md";
 const TODAY = new Date(2026, 11, 18, 12);
 const STATE_BLOCK = "<!-- mgr-handoff-state:start -->\n- 1/2 done\n- next: P0.2\n- date: 2026-12-18\n<!-- mgr-handoff-state:end -->";
 
@@ -41,35 +41,13 @@ const PLAN = [
   "- **status:** todo",
   "",
 ].join("\n");
-const COST_HEADER = "| task | agente | modelo | esforço | tokens | chamadas | determinado | linhas |\n|---|---|---|---|---|---|---|---|\n";
-const COMPLETE_LOG = "<!-- mgr-execution-format: 1 -->\n# Log\n\n## P0.1 — First\n- **files:** a.js\n- **review:** independent · mgr-review · 0 standards · 0 spec\n\n"
-  + `## Custo de comissão\n\n${COST_HEADER}| P0.1 | orquestrador | opus | — | — | — | decisao | 10 |\n`;
+const COMPLETE_LOG = completeLog("First");
 
-const repoWith = (prepare = () => {}) => {
-  const root = tempDir("mgr-spec-done-progress-");
-  mkdirSync(path.join(root, "specs", "x"), { recursive: true });
-  writeFileSync(path.join(root, PLAN_PATH), PLAN);
-  writeFileSync(path.join(root, LOG_PATH), COMPLETE_LOG);
-  prepare(root);
-  return root;
-};
+const repoWith = (prepare) => specDoneProject({ prefix: "mgr-spec-done-progress-", plan: PLAN, log: COMPLETE_LOG, prepare });
 
 const HOME = tempDir("mgr-spec-done-home-");
 
-const run = (command, root, positional, flags = {}, onOut = () => {}, languageMessages = messages, extra = {}) => {
-  const out = [];
-  const err = [];
-  const io = {
-    out: (line) => {
-      out.push(line);
-      onOut(line);
-    },
-    err: (line) => err.push(line),
-    style: { dim: (text) => text },
-  };
-  const exitCode = command({ root, cwd: root, flags, positional, io, M: languageMessages, home: HOME, env: {}, ...extra });
-  return { exitCode, out, err };
-};
+const run = commandRunner(HOME);
 
 const planText = (root) => readFileSync(path.join(root, PLAN_PATH), "utf8");
 
@@ -131,25 +109,16 @@ test("should answer spec done with the JSON of the contract, keeping the LOG-1 l
 });
 
 const ONE_TASK_PLAN = PLAN.split("### P0.2")[0];
-const projectTranscripts = (root) => claudeProjectDir(path.join(HOME, ".claude"), root);
-
-const assistantLine = (id, tokens, model) => JSON.stringify({
-  type: "assistant",
-  timestamp: "2026-12-11T10:00:00Z",
-  message: { id, model, usage: { input_tokens: 0, cache_read_input_tokens: tokens, cache_creation_input_tokens: 0, output_tokens: 1 } },
-});
-
 const contextRepo = ({ transcripts = [], closesBlock = false, engines = ["claude-code"], broken = false, manifest, noDir = false, userOnly = false, config, settings, model } = {}) =>
   repoWith((root) => {
-    mkdirSync(path.join(root, ".mgr-core"), { recursive: true });
-    writeFileSync(path.join(root, ".mgr-core", "manifest.json"), manifest ?? JSON.stringify({ engines }));
+    writeManifest(root, manifest ?? JSON.stringify({ engines }));
     if (config) writeFileSync(path.join(root, ".mgr-core", "config.json"), JSON.stringify(config));
     if (settings) {
       mkdirSync(path.join(root, ".claude"), { recursive: true });
       writeFileSync(path.join(root, ".claude", "settings.json"), JSON.stringify(settings));
     }
     if (closesBlock) writeFileSync(path.join(root, PLAN_PATH), ONE_TASK_PLAN);
-    const dir = projectTranscripts(root);
+    const dir = transcriptDir(HOME, root);
     rmSync(dir, { recursive: true, force: true });
     if (broken) {
       mkdirSync(path.dirname(dir), { recursive: true });
@@ -157,31 +126,25 @@ const contextRepo = ({ transcripts = [], closesBlock = false, engines = ["claude
       return;
     }
     if (noDir) return;
-    mkdirSync(dir, { recursive: true });
+    addTranscripts(dir, transcripts, model);
     if (userOnly) writeFileSync(path.join(dir, "u.jsonl"), `${JSON.stringify({ type: "user", timestamp: "2026-12-11T10:00:00Z" })}\n`);
-    transcripts.forEach(({ name, tokens, ageMs = 0 }) => {
-      const file = path.join(dir, name);
-      writeFileSync(file, `${assistantLine(name, tokens, model)}\n`);
-      const time = new Date(Date.now() - ageMs);
-      utimesSync(file, time, time);
-    });
   });
 
 const doneOf = (root, flags = {}) => {
   const result = run(specDone, root, ["x", "P0.1"], flags);
   const all = flags.json ? result.err.slice(2) : result.out.slice(2);
-  assert.deepEqual(all.slice(-2), [messages.specDoneHandoffStateWriting(HANDOFF_PATH), messages.specDoneHandoffStateWritten(HANDOFF_PATH)]);
+  assert.deepEqual(all.slice(-2), handoffStateLines(messages));
   const lines = all.slice(0, -2);
   return { ...result, lines, json: flags.json ? JSON.parse(result.out.join("\n")) : undefined };
 };
 
-const CEILING = CONSERVATIVE_COMPACTION_POINT - TASK_MARGIN_TOKENS;
 const SESSION = { name: "s.jsonl", tokens: CEILING };
+const GUARD_LINES = (languageMessages) => [languageMessages.specDoneHandoffGuardWriting(HANDOFF_DUE_FILE), languageMessages.specDoneHandoffGuardWritten(HANDOFF_DUE_FILE)];
 
 test("should report ceiling as the only reason when the context equals the ceiling and the block is open", () => {
   const { exitCode, lines, json } = doneOf(contextRepo({ transcripts: [SESSION] }), { json: true });
   assert.equal(exitCode, 0);
-  assert.deepEqual(lines, [messages.specDoneContextMeasured(CEILING, CEILING, "conservative-default"), messages.specDoneHandoffCeiling]);
+  assert.deepEqual(lines, [messages.specDoneContextMeasured(CEILING, CEILING, "conservative-default"), messages.specDoneHandoffCeiling, ...GUARD_LINES(messages)]);
   assert.deepEqual({ ...json.context, file: path.basename(json.context.file) }, { state: "measured", tokens: CEILING, ceiling: CEILING, ceilingOrigin: "conservative-default", file: "s.jsonl" });
   assert.deepEqual(json.handoff, { due: true, reasons: ["ceiling"] });
 });
@@ -201,7 +164,7 @@ test("should report block-end with the block when the task closes it and the con
 
 test("should report both reasons with their own sentence when the block closes and the ceiling is reached", () => {
   const { lines, json } = doneOf(contextRepo({ transcripts: [SESSION], closesBlock: true }), { json: true });
-  assert.deepEqual(lines, [messages.specDoneContextMeasured(CEILING, CEILING, "conservative-default"), messages.specDoneHandoffBoth("P0")]);
+  assert.deepEqual(lines, [messages.specDoneContextMeasured(CEILING, CEILING, "conservative-default"), messages.specDoneHandoffBoth("P0"), ...GUARD_LINES(messages)]);
   assert.deepEqual(json.handoff, { due: true, reasons: ["block-end", "ceiling"], block: "P0" });
 });
 
@@ -211,6 +174,7 @@ test("should declare the context in the other language with its own sentences", 
   assert.deepEqual(out.slice(2), [
     pt.specDoneContextMeasured(CEILING, CEILING, "conservative-default"),
     pt.specDoneHandoffBoth("P0"),
+    ...GUARD_LINES(pt),
     pt.specDoneHandoffStateWriting(HANDOFF_PATH),
     pt.specDoneHandoffStateWritten(HANDOFF_PATH),
   ]);
@@ -286,7 +250,7 @@ test("should keep the trigger in the context sentence and add the block-end sent
 
 test("should keep the lines on the standard output without --json", () => {
   const { out, err } = run(specDone, contextRepo({ transcripts: [SESSION] }), ["x", "P0.1"]);
-  assert.equal(out.length, 6);
+  assert.equal(out.length, 8);
   assert.deepEqual(err, []);
 });
 
@@ -301,7 +265,7 @@ test("should not print nor answer the context nor take the snapshot when the tas
   assert.equal(refused.exitCode, 1);
   assert.equal(JSON.parse(refused.out.join("\n")).context, undefined);
   assert.deepEqual(refused.err, []);
-  assert.equal(existsSync(path.join(root, ".specs-cache")), false);
+  assert.equal(existsSync(path.join(root, ".specs-cache", "x")), false);
 });
 
 const REFUSALS = [

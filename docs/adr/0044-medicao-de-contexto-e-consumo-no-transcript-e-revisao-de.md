@@ -98,3 +98,29 @@ A mesma evidência mostra duas causas de compactação. Oito compactações vier
 - **Positive:** a compactação por perda no tempo parado deixa de acontecer por padrão no Claude Code v2.1.290 ou mais novo, a versão em que a chave `idleCompaction` existe. O teto acompanha o ponto de compactação do modelo. A retomada com cache expirado é avisada antes do primeiro pedido. Uma sessão nova retoma pelo disco a qualquer momento (L3.4).
 - **Negative:** o método passa a escrever uma chave no `.claude/settings.local.json` do usuário, com posse rastreada. O `spec done` ganha mais uma gravação por task. O modo pacote é instrução, e a conferência só acusa a leitura integral depois do fato; um `Read` com `offset: 1` e sem `limit` escapa da contagem.
 - **Open limit:** a configuração gerenciada pela organização e o `--settings` vencem o `settings.local.json` (`settings.md`), e o `doctor` não confere esse caso. Voltar a um terminal aberto, sem `--resume`, não dispara o `SessionStart`; o `UserPromptSubmit` cobriria, mas só foi lido em resumo da página: [A CONFIRMAR]. A página do VS Code sobre compactação do Copilot não pôde ser lida: [A CONFIRMAR].
+
+## Emenda de 2026-12-26 (DT-22)
+
+### Context
+
+A terceira medição (`specs/process-token-economy/evidence/uc6-medicao-3.md`) mostrou 5 compactações por tamanho na sessão `a4cf020f`. Antes de cada uma, o último `spec done` já media o contexto acima do teto (320837, 329160, 339799, 358777 e 362878, contra 307000). O aviso se perdeu: o orquestrador filtrou a saída das 52 chamadas do `spec done`. Código de saída não resolve, porque depois de pipe o código é o do último comando (L2.6). O autor aprovou o desenho em 2026-12-26.
+
+### Decision
+
+1. **DT-22: a proteção do hand-off nega as comissões da sessão.** Quando o `spec done` mede o contexto e o hand-off está devido pelo motivo `ceiling`, grava `.specs-cache/handoff-due.json` (`schemaVersion`, `slug`, `task`, `session`, `tokens`, `ceiling`). O `block-end` não entra, porque o checkpoint do bloco já para e espera o autor. Quando o contexto medido volta a caber, o `spec done` apaga o registro se ele for da mesma sessão.
+2. **Hook `handoff-guard --hook <motor>` no evento `preCommission`.** No Claude Code, `PreToolUse` com matcher `Agent` e timeout 15. Nega com `permissionDecision: "deny"` quando o registro é válido e é da mesma sessão. Outra sessão passa, então uma sessão nova libera sozinha.
+3. **Falha aberta e declarada.** Stdin ou registro inválido não nega; o registro inválido sai numa linha do stderr. O hook sai 0 sempre.
+4. **Copilot sem a proteção**, por não declarar `preCommission`. Declarado no README.
+
+**Fontes.** Código: `src/session/handoff-due.js`, `src/session/handoff-guard.js`, `src/engines/claude-code.js` (evento, matcher e timeout). Documentação: `https://code.claude.com/docs/en/hooks`, lida em 2026-12-26 para o `PreToolUse`, `permissionDecision` e `permissionDecisionReason`.
+
+### Alternatives Considered
+
+- **Filtrar a saída ou confiar no código de saída do `spec done`:** rejeitado pela própria evidência. O filtro é do orquestrador, e o pipe troca o código de saída.
+- **Negar também no `block-end`:** rejeitado. Negar depois do checkpoint impediria o autor de seguir na mesma sessão quando ele decide seguir.
+
+### Consequences
+
+- **Positive:** as comissões da mesma sessão são negadas com a frase do hand-off, enquanto o registro gravado for o dela, mesmo quando a saída do `spec done` foi filtrada. Sessão nova libera. Esta emenda ainda não é verificada: a CA-40 é medida em sessão real (P4.11), e este ADR continua `Proposed` até lá.
+- **Negative:** o copilot fica sem a proteção. O hook só segura comissões, e o orquestrador ainda pode trabalhar sozinho até a compactação. O `spec done` ganha uma gravação ou uma remoção extra quando o contexto está acima ou volta a caber. Quando o contexto cabe, o `spec done` de outra sessão não apaga o registro de uma sessão antiga (`clearHandoffDue` só apaga o da mesma sessão): ele não nega nada na sessão nova e fica no disco até ser apagado à mão ou substituído pelo registro que um `spec done` gravar ao atingir o teto.
+- **Open limit:** [A CONFIRMAR na sessão real] se o `PreToolUse` com matcher `Agent` dispara também para comissões em segundo plano (`run_in_background`).

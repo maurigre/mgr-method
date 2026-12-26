@@ -68,11 +68,15 @@ export default {
   // https://code.claude.com/docs/en/hooks on 2026-12-17: "`resume` (`--resume`, `--continue`, `/resume`)"
   // and "`fork`" (forked session); with either, the input also carries `seconds_since_last_response`,
   // `context_tokens`, `prompt_cache_likely_expired` and `estimated_cache_write_usd` (v2.1.251 or later).
-  hookEvents: { sessionStart: "SessionStart", sessionResume: "SessionStart" },
+  // `preCommission` runs before the orchestrator commissions a subagent, so the hand-off guard can deny
+  // it (DT-22). Source: https://code.claude.com/docs/en/hooks, read on 2026-12-26: the `PreToolUse` event
+  // takes `permissionDecision` and `permissionDecisionReason` ("For "deny", shown to Claude"), and `Agent`
+  // is among the tools its matcher matches.
+  hookEvents: { sessionStart: "SessionStart", sessionResume: "SessionStart", preCommission: "PreToolUse" },
   // O matcher é POR EVENTO, e não por motor: `startup` é do `SessionStart`, e o `PreCompact` filtra
   // por gatilho de compactação. Trocar um pelo outro faz o hook não disparar, em silêncio — é o
   // mesmo modo de falha do alias `view` que o gate do copilot sofreu em 2026-09-11.
-  hookMatchers: { sessionStart: "startup", sessionResume: "resume|fork", preCompact: "manual|auto" },
+  hookMatchers: { sessionStart: "startup", sessionResume: "resume|fork", preCompact: "manual|auto", preCommission: "Agent" },
   // Timeout POR EVENTO, pela mesma razão do matcher. A doc declara, textualmente, "Seconds before
   // canceling (...) Defaults: 600 for `command`" — dez minutos. O `precompact` lê o stdin e espera
   // EOF, então sem teto uma invocação à mão fica pendurada. 15s é escolha de desenho, igual à do
@@ -81,7 +85,8 @@ export default {
   // `null` no `sessionStart` de propósito: declarar um teto ali mudaria a entrada já instalada na
   // máquina de quem tem o MGR, e a invariante 8 desta fatia proíbe tocar o hook de sessão.
   // `sessionResume` gets 15s because it is a NEW entry; the same design choice as `preCompact`, not a measurement.
-  hookTimeouts: { sessionStart: null, sessionResume: 15, preCompact: 15 },
+  // `preCommission` gets 15s for the same reason (DT-22): a design choice, not a measurement.
+  hookTimeouts: { sessionStart: null, sessionResume: 15, preCompact: 15, preCommission: 15 },
   // Idle auto-compaction setting, as data. Source:
   // https://code.claude.com/docs/en/settings-reference#idlecompaction (2026-12-17). Quoted:
   //   "`false`: Claude Code doesn't compact while your session is idle or automatically on resume"

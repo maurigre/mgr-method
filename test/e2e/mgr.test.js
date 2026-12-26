@@ -3046,7 +3046,7 @@ test("o MGR grava uma entrada por evento que o motor declara, e nenhuma a mais",
     const motor = engineDescriptor(id);
     writeHook(id, repo, { command: "node mgr" });
     const gravado = JSON.parse(readFileSync(path.join(repo, ...motor.hookFile), "utf8"));
-    const esperados = [motor.hookEvents.sessionStart, motor.compaction.event].filter(Boolean);
+    const esperados = [motor.hookEvents.sessionStart, motor.compaction.event, motor.hookEvents.preCommission].filter(Boolean);
     assert.deepEqual(Object.keys(gravado.hooks).sort(), [...esperados].sort(),
       `${id}: gravar hook em evento que o motor não tem é escrever no vazio`);
   }

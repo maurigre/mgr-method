@@ -31,6 +31,15 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
 - **`spec cost --role task-review`** (DT-20.6, DT-21): o modelo vem do transcript (`<synthetic>` fora), e o
   JSON traz `fullReads` com as leituras inteiras de spec, plano, execução, PRD, leis de execução e guia. O
   aviso de leitura integral sai só com `--role task-review`.
+- **Proteção do hand-off nas comissões da sessão** (DT-22, emenda de 2026-12-26): quando o `spec done` mede o
+  contexto no teto ou acima (motivo `ceiling`), grava `.specs-cache/handoff-due.json` e o hook novo `mgr-runtime
+  handoff-guard --hook <motor>`, no evento `preCommission` (claude-code: `PreToolUse`, matcher `Agent`), nega as
+  comissões da mesma sessão, com a frase do hand-off, enquanto o registro gravado for o dela. Sessão nova libera
+  sozinha; o arquivo se apaga com `spec done` quando o contexto volta a caber na mesma sessão, ou à mão. Falha
+  aberta: registro ou stdin inválido não nega; o registro inválido, inclusive o ilegível por erro de disco, sai
+  declarado no stderr. O descritor do copilot não declara o evento e ele fica sem a proteção, como declarado no
+  README. Limite: o hook só segura comissões, e [A CONFIRMAR na sessão real] se o `PreToolUse` dispara também
+  para comissões em segundo plano. Verificação em sessão real pendente (CA-40).
 - **Spec no formato 2: inventário de estados adversos e premissas a medir** (fatia
   `adverse-states-inventory`, [ADR-0043](docs/adr/0043-spec-no-formato-2-inventario-de-estados-adversos-e-premissas.md)).
   Com `<!-- mgr-spec-format: 2 -->`, o `spec validate` confere as entradas `IN-<n>` (ou `IN-none`) e as

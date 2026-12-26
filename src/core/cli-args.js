@@ -168,6 +168,7 @@ export const PACKAGE_COMMANDS = Object.freeze({
 export const RUNTIME_COMMANDS = Object.freeze({
   detect: entry(["hook"], { hookMode: true, requiresHook: true }),
   "resume-notice": entry(["hook"], { hookMode: true }),
+  "handoff-guard": entry(["hook"], { hookMode: true }),
   ...SHARED_COMMANDS,
   instructions: entry(["json"]),
   "instructions write": entry(["engines"]),

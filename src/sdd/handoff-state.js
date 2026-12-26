@@ -5,8 +5,7 @@
 // errors carry a stable `code` and the command maps each one to its own message.
 import { Buffer } from "node:buffer";
 import { rawMarkdownLines, withoutCr } from "../core/markdown.js";
-import { ancestorsOf, readState } from "./local-copy.js";
-import { replaceFile } from "./replace-file.js";
+import { replaceFile, replaceTarget } from "./replace-file.js";
 
 export const HANDOFF_STATE_START = "<!-- mgr-handoff-state:start -->";
 export const HANDOFF_STATE_END = "<!-- mgr-handoff-state:end -->";
@@ -86,21 +85,21 @@ const READ_REFUSALS = Object.freeze({
 
 const CAUSE_REFUSALS = Object.freeze({ changed: "handoff-changed", "no-permission": "no-permission", "write-failed": "write-failed" });
 
-function readCurrent(repo, file, injected = {}) {
-  const read = readState(repo, file, injected);
-  if (read.state === "regular") return { state: "regular", original: read.content, ancestors: read.ancestors };
-  if (read.state !== "absent") return { refusal: refusal({ code: READ_REFUSALS[read.state], file }) };
-  const ancestors = ancestorsOf(repo, file);
-  if (ancestors.state !== "clear") return { refusal: refusal({ code: "write-failed", file, error: `ancestor-${ancestors.state}` }) };
-  return { state: "absent", ancestors: ancestors.ids };
+// A code of `replaceTarget` with no refusal of its own is an `ancestor-<state>` of an absent file.
+function readCurrent(repo, file, disk) {
+  const target = replaceTarget(repo, file, disk);
+  if (target.state !== "refused") return target;
+  const own = READ_REFUSALS[target.code];
+  const reason = own === undefined ? { code: "write-failed", file, error: target.code } : { code: own, file };
+  return { refusal: refusal(reason) };
 }
 
 function inspect(repo, file, injected) {
-  const current = readCurrent(repo, file, injected);
+  const current = readCurrent(repo, file, injected.disk);
   if (current.refusal) return { refusal: current.refusal };
   if (current.state === "absent") return { current, before: "" };
-  const before = current.original.toString("utf8");
-  if (!Buffer.from(before, "utf8").equals(current.original)) {
+  const before = current.content.toString("utf8");
+  if (!Buffer.from(before, "utf8").equals(current.content)) {
     return { refusal: refusal({ code: "write-failed", file, error: "not-utf8" }) };
   }
   return { current, before };
@@ -113,7 +112,7 @@ function inspect(repo, file, injected) {
  *
  * @param {string} repo the project root
  * @param {string} file the path of the hand-off file, relative to `repo`, with `/`
- * @param {Object} injected replaces some disk calls of the read, only in the tests
+ * @param {Object} injected `injected.disk` replaces the queries of the read, only in the tests
  * @return {{ok: true} | {refused: Array<Object>}} the reasons `{ code, file, error? }` of the refusal
  */
 export function checkHandoffState(repo, file, injected = {}) {
@@ -145,8 +144,7 @@ export function writeHandoffState(repo, file, block, injected = {}) {
   const updated = withHandoffState(before, block);
   if (updated.refused) return refusal({ code: updated.refused, file });
   const { text } = updated;
-  const original = current.state === "regular" ? { kind: "file", content: current.original } : { kind: "absent" };
-  const replaced = replaceFile(repo, { file, ancestors: current.ancestors, original, text }, injected);
+  const replaced = replaceFile(repo, { file, ancestors: current.ancestors, original: current.original, text }, injected);
   if (replaced.outcome === "written") return { outcome: "written", file };
   const reason = { code: CAUSE_REFUSALS[replaced.cause], file };
   return refusal(replaced.error === undefined ? reason : { ...reason, error: replaced.error });

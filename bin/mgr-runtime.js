@@ -21,6 +21,8 @@ import { renderError } from "../src/core/errors.js";
 import { getMessages } from "../src/core/messages.js";
 import { projectRoot } from "../src/sdd/project-root.js";
 import { resumeNotice, resumeNoticeOutput } from "../src/session/resume-notice.js";
+import { HANDOFF_DUE_FILE, readHandoffDue } from "../src/session/handoff-due.js";
+import { handoffGuard, handoffGuardOutput } from "../src/session/handoff-guard.js";
 import { confirmInTerminal, detectUserLanguage } from "../src/install/prompts.js";
 import { escreverSync, lerPayload, modificados, readStdinText } from "./hook-io.js";
 import { createReviewIo } from "./review-io.js";
@@ -88,6 +90,22 @@ async function resumeNoticeCommand(messages, engineId) {
   return 0;
 }
 
+// The edge reads the record and stdin; the decision (deny only in the session that owns the hand-off) is the core's.
+async function handoffGuardCommand(messages, engineId) {
+  try {
+    if (!engineIds().includes(engineId)) return 0;
+    const due = readHandoffDue(projectRoot(process.cwd()).root);
+    if (due.state === "invalid") process.stderr.write(`${messages.handoffGuardInvalid(HANDOFF_DUE_FILE, due.reason)}\n`);
+    const text = await readStdinText();
+    const result = handoffGuard({ text, due });
+    const output = handoffGuardOutput(result, messages);
+    if (output !== "") process.stdout.write(`${output}\n`);
+  } catch {
+    // With no possible decision the commission goes on (DT-22): the command exits 0 and never blocks.
+  }
+  return 0;
+}
+
 async function main() {
   const [, , command, ...rest] = process.argv;
   const { flags, positional, unknownFlag, missingValue, seen } = parseArgs(rest, { engines: engineIds() });
@@ -143,6 +161,7 @@ async function main() {
         try { return await detectHook({ ...base, proc: hookProc }); } catch { return 0; }
       case "precompact": return await precompactHook({ ...base, positional: [], proc: hookProc });
       case "resume-notice": return await resumeNoticeCommand(M, flags.hook);
+      case "handoff-guard": return await handoffGuardCommand(M, flags.hook);
       case "version": case "--version": case "-v": {
         let version = manifest.version;
         try { version = readVersion(); } catch { /* fica a versão do manifesto */ }

@@ -22,11 +22,12 @@ const entrada = (comando) => ({ matcher: "startup", hooks: [{ type: "command", c
 
 const resumeEntry = (comando) => ({ matcher: "resume|fork", hooks: [{ type: "command", command: comando, timeout: 15 }] });
 const CURRENT_RESUME = `${COMANDO} resume-notice --hook claude-code # mgr-session-hook`;
+const guarda = { matcher: "Agent", hooks: [{ type: "command", command: `${COMANDO} handoff-guard --hook claude-code # mgr-session-hook`, timeout: 15 }] };
 
 test("should report no rewritten event when the MGR command is already the current one", () => {
   const atual = `${COMANDO} detect --hook claude-code # mgr-session-hook`;
   const compactacao = { matcher: "manual|auto", hooks: [{ type: "command", command: `${COMANDO} precompact --hook claude-code # mgr-session-hook`, timeout: 15 }] };
-  comArquivo({ SessionStart: [entrada(atual), resumeEntry(CURRENT_RESUME)], PreCompact: [compactacao] }, (repo) => {
+  comArquivo({ SessionStart: [entrada(atual), resumeEntry(CURRENT_RESUME)], PreCompact: [compactacao], PreToolUse: [guarda] }, (repo) => {
     const result = syncOwnedHooks("claude-code", repo, { command: COMANDO });
     assert.equal(result.outcome, "synced");
     assert.deepEqual(result.rewritten, [], "instalação já convergida não tem linha de diferença (X-23)");
@@ -38,9 +39,9 @@ test("should leave the file byte for byte untouched when nothing changes, whatev
   const atual = `${COMANDO} detect --hook claude-code # mgr-session-hook`;
   const compactacao = { matcher: "manual|auto", hooks: [{ type: "command", command: `${COMANDO} precompact --hook claude-code # mgr-session-hook`, timeout: 15 }] };
   const sessao = [entrada(atual), resumeEntry(CURRENT_RESUME)];
-  comArquivo({ SessionStart: sessao, PreCompact: [compactacao] }, (repo) => {
+  comArquivo({ SessionStart: sessao, PreCompact: [compactacao], PreToolUse: [guarda] }, (repo) => {
     const file = path.join(repo, ".claude", "settings.local.json");
-    writeFileSync(file, JSON.stringify({ hooks: { SessionStart: sessao, PreCompact: [compactacao] } }), "utf8");
+    writeFileSync(file, JSON.stringify({ hooks: { SessionStart: sessao, PreCompact: [compactacao], PreToolUse: [guarda] } }), "utf8");
     const before = readFileSync(file);
     assert.deepEqual(planOwnedHooks("claude-code", repo, { command: COMANDO }), { added: [], rewrite: [] });
     const result = syncOwnedHooks("claude-code", repo, { command: COMANDO });
@@ -53,8 +54,8 @@ test("should plan the rewrite of the events whose command will change, without w
   comArquivo({ SessionStart: [entrada('node "/old/mgr.js" detect --hook claude-code # mgr-session-hook')] }, (repo) => {
     const file = path.join(repo, ".claude", "settings.local.json");
     const before = readFileSync(file);
-    assert.deepEqual(planOwnedHooks("claude-code", repo, { command: COMANDO }), { added: ["SessionStart", "PreCompact"], rewrite: ["SessionStart"] });
-    assert.deepEqual(planOwnedHooks("claude-code", repo), { added: ["SessionStart", "PreCompact"], rewrite: [] }, "sem command não há o que reescrever");
+    assert.deepEqual(planOwnedHooks("claude-code", repo, { command: COMANDO }), { added: ["SessionStart", "PreCompact", "PreToolUse"], rewrite: ["SessionStart"] });
+    assert.deepEqual(planOwnedHooks("claude-code", repo), { added: ["SessionStart", "PreCompact", "PreToolUse"], rewrite: [] }, "sem command não há o que reescrever");
     assert.ok(readFileSync(file).equals(before), "o cálculo não escreve");
   });
 });
@@ -72,7 +73,7 @@ test("should add the resume entry to a file that only has the startup entry", ()
   const atual = `${COMANDO} detect --hook claude-code # mgr-session-hook`;
   comArquivo({ SessionStart: [entrada(atual)] }, (repo) => {
     const result = syncOwnedHooks("claude-code", repo, { command: COMANDO });
-    assert.deepEqual(result.added, ["SessionStart", "PreCompact"]);
+    assert.deepEqual(result.added, ["SessionStart", "PreCompact", "PreToolUse"]);
     assert.deepEqual(readSessionStart(repo), [entrada(atual), resumeEntry(CURRENT_RESUME)]);
   });
 });
@@ -142,7 +143,7 @@ test("should sync an old install holding only an edited startup entry and no Pre
   comArquivo({ SessionStart: [edited] }, (repo) => {
     const result = syncOwnedHooks("claude-code", repo, { command: COMANDO });
     assert.equal(result.outcome, "synced");
-    assert.deepEqual(result.added, ["SessionStart", "PreCompact"]);
+    assert.deepEqual(result.added, ["SessionStart", "PreCompact", "PreToolUse"]);
     assert.equal(readSessionStart(repo).filter((item) => item.matcher === "startup|clear").length, 1);
     assert.equal(readSessionStart(repo).filter((item) => item.matcher === "startup").length, 0);
   });

@@ -16,6 +16,7 @@ import { checkHandoffState, handoffStateBlock, writeHandoffState } from "../sdd/
 import { gitComLog } from "./review.js";
 import { REASONS as PROGRESS_REASONS, applyDone, applyProgress, handoffDecision, planDone, planProgress, renderProgress } from "../sdd/plan-progress.js";
 import { sessionContext } from "../session/measuring-engines.js";
+import { HANDOFF_DUE_FILE, clearHandoffDue, handoffGuardAction, writeHandoffDue } from "../session/handoff-due.js";
 import { coreDir } from "../install/installer.js";
 import { readConfig, readContextCeiling } from "../plugins/registry.js";
 import { blocking, findingTexts, summarize } from "../sdd/findings.js";
@@ -378,6 +379,25 @@ function doneLines(M, context, handoff) {
   return [CONTEXT_LINE[context.state](M, context), ...(handoff.due ? [handoffLine(M, handoff)] : [])];
 }
 
+// The record that makes the next commission of the session be denied (DT-22): written when the measured context
+// reached the ceiling, removed when a measured context of the same session fits again, untouched when the context
+// was not measured. A failure is a declared line and never changes the exit code.
+function updateHandoffGuard(M, { root, slug, taskId, context, handoff, print }) {
+  const action = handoffGuardAction({ context, handoff, slug, task: taskId });
+  if (action.action === "none") return;
+  if (action.action === "write") {
+    print(M.specDoneHandoffGuardWriting(HANDOFF_DUE_FILE));
+    const written = writeHandoffDue(root, action.record);
+    print(written.outcome === "written"
+      ? M.specDoneHandoffGuardWritten(HANDOFF_DUE_FILE)
+      : M.specDoneHandoffGuardFailed(HANDOFF_DUE_FILE, written.code));
+    return;
+  }
+  const cleared = clearHandoffDue(root, action.session, () => print(M.specDoneHandoffGuardClearing(HANDOFF_DUE_FILE)));
+  if (cleared.outcome === "cleared") print(M.specDoneHandoffGuardCleared(HANDOFF_DUE_FILE));
+  if (cleared.outcome === "failed") print(M.specDoneHandoffGuardFailed(HANDOFF_DUE_FILE, cleared.code));
+}
+
 // The snapshot of the task (DT-6, `writeSnapshot` in `src/sdd/review-pack.js`), in the shape of contract 1: a count
 // of the paths, not their list. LOG-1 line right before the snapshot; its git calls log their LOG-2 lines through
 // `logLine`, so `--json` keeps stdout clean.
@@ -442,6 +462,7 @@ export function specDone({ root, flags, positional, io, M, home = os.homedir(), 
   const context = sessionContext({ repo: root, home, env, ...ceilingOption });
   const handoff = handoffDecision({ planText: plan.text, taskId, context });
   for (const line of doneLines(M, context, handoff)) logLine(io, flags)(line);
+  updateHandoffGuard(M, { root, slug, taskId, context, handoff, print: logLine(io, flags) });
   const state = planNext.choose(parsePlan(plan.text));
   const block = handoffStateBlock({ done: state.doneCount, total: state.taskCount, next: state.task?.id ?? null, date: localDate(now) });
   logLine(io, flags)(M.specDoneHandoffStateWriting(stateFile));

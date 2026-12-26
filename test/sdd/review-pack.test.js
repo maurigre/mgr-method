@@ -1667,3 +1667,12 @@ test("should refuse the write as write-failed and leave no temporary file when t
 test("should rethrow an error that is not a disk error", () => {
   assert.throws(() => writeReviewPack(plannedRoot(), { file: undefined, text: "x" }), (error) => error.syscall === undefined);
 });
+
+test("should refuse the write as write-failed before replacing when a folder above the pack is not there", () => {
+  const root = plannedRoot();
+  const file = `.specs-cache/${SLUG}/review/missing/../${TASK}.md`;
+  const { disk, names } = failingAt(0, "EACCES");
+  assert.deepEqual(writeReviewPack(root, { file, text: "x" }, { reads: disk }), { state: "failed", code: "write-failed", file });
+  assert.deepEqual(names, []);
+  assert.equal(existsSync(path.join(root, PACK_FILE)), false);
+});

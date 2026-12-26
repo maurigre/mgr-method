@@ -25,10 +25,10 @@ import { SPECS_DIR, artifactFiles } from "./artifacts.js";
 import { EXECUTION_FILE, readLog } from "./execution-validator.js";
 import { parse as parseExecution } from "./execution-parser.js";
 import { blobOids, caminhoSeguro, classifyPaths, GUIDE_PATH, guideIndex, OID, reviewableNames } from "./external-review.js";
-import { ancestorsOf, isAccessDenied, isDiskError, readState } from "./local-copy.js";
+import { isAccessDenied, isDiskError, readState } from "./local-copy.js";
 import { readPlan } from "./plan-progress.js";
 import { TASK_HEADER } from "./plan-parser.js";
-import { replaceFile } from "./replace-file.js";
+import { replaceFile, replaceTarget } from "./replace-file.js";
 import { parse as parseSpec } from "./spec-parser.js";
 import { formatUnifiedDiff, unifiedDiff } from "./text-diff.js";
 
@@ -606,13 +606,12 @@ export function planReviewPack(root, { slug, task, git }, messages) {
   return { outcome: "planned", file, text, answer: packAnswer(root, { task, file, sources, changed, cited }) };
 }
 
-// The current copy of the pack: `{state: "absent", ancestors}`, `{state: "regular", original, ancestors}` or
-// `{state: "refused", code}`. The `replaceFile` union (`{ kind: "absent" }` or `{ kind: "file", content }`) is built only in the call to it.
+// The current copy of the pack, as `replaceTarget` reads it, with its refusal translated: a code with no
+// refusal of its own is an `ancestor-<state>` of an absent file, which is `write-failed`.
 function packCopy(root, file) {
-  const current = readState(root, file);
-  if (current.state === "regular") return { state: "regular", original: current.content, ancestors: current.ancestors };
-  if (current.state !== "absent") return { state: "refused", code: NON_REGULAR_REFUSALS[current.state] };
-  return { state: "absent", ancestors: ancestorsOf(root, file).ids };
+  const target = replaceTarget(root, file);
+  if (target.state !== "refused") return target;
+  return { state: "refused", code: NON_REGULAR_REFUSALS[target.code] ?? "write-failed" };
 }
 
 const writeFailure = (code, file) => ({ state: "failed", code, file });
@@ -626,8 +625,7 @@ export function writeReviewPack(root, { file, text }, injected = {}) {
     mkdirSync(path.join(root, path.posix.dirname(file)), { recursive: true });
     const copy = packCopy(root, file);
     if (copy.state === "refused") return writeFailure(copy.code, file);
-    const original = copy.state === "absent" ? { kind: "absent" } : { kind: "file", content: copy.original };
-    const replaced = replaceFile(root, { file, ancestors: copy.ancestors, original, text }, injected);
+    const replaced = replaceFile(root, { file, ancestors: copy.ancestors, original: copy.original, text }, injected);
     if (replaced.outcome === "written") return { state: "written" };
     return writeFailure(replaced.cause === "no-permission" ? "no-permission" : "write-failed", file);
   } catch (error) {

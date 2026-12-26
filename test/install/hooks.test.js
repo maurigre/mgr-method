@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { applyIdleCompactionPolicy, hookCommand, hookFilePath, HOOK_MARKER, removeHook, removeIdleCompaction, runtimeCommand, uninstallIdleCompaction, writeHook, writeIdleCompaction } from "../../src/install/hooks.js";
+import { applyIdleCompactionPolicy, eventsFor, hookCommand, hookFilePath, HOOK_MARKER, removeHook, removeIdleCompaction, runtimeCommand, syncOwnedHooks, uninstallIdleCompaction, writeHook, writeIdleCompaction } from "../../src/install/hooks.js";
 import { readIdleCompactionOwnership, writeIdleCompactionOwnership } from "../../src/plugins/registry.js";
 import { ids as engineIds } from "../../src/engines/index.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
@@ -366,6 +366,68 @@ test("should rewrite a startup entry whose matcher was edited without adding a s
   assert.equal(startupOf(entries).length, 1);
   assert.equal(resumeOf(entries).length, 1);
   assert.ok(startupOf(entries)[0].hooks[0].command.startsWith("/new/mgr detect"));
+});
+
+const guardEntry = (command) => ({
+  matcher: "Agent",
+  hooks: [{ type: "command", command: `${command} handoff-guard --hook claude-code # ${HOOK_MARKER}`, timeout: 15 }],
+});
+const preToolUseOf = (repo) => ler(hookFilePath(CLAUDE, repo)).hooks.PreToolUse;
+
+test("should write the hand-off guard entry in PreToolUse for claude-code", () => {
+  const repo = diretorioTemporario();
+
+  writeHook(CLAUDE, repo, { command: MGR });
+
+  assert.deepEqual(preToolUseOf(repo), [guardEntry(MGR)]);
+});
+
+test("should write no pre-commission entry when the descriptor does not declare the event", () => {
+  const descriptor = {
+    hookEvents: { sessionStart: "OnStart" },
+    hookMatchers: { sessionStart: null, preCommission: "Agent" },
+    hookTimeouts: { sessionStart: null, preCommission: 15 },
+    compaction: { event: null },
+  };
+
+  const entries = eventsFor(descriptor, "desk", "CMD");
+
+  assert.deepEqual(entries.map(({ event }) => event), ["OnStart"]);
+  assert.equal(entries.some(({ command }) => command.includes("handoff-guard")), false);
+});
+
+test("should give copilot no hand-off guard entry", () => {
+  const repo = diretorioTemporario();
+
+  const written = readFileSync(writeHook("copilot", repo, { command: MGR }), "utf8");
+
+  assert.equal(written.includes("handoff-guard"), false);
+});
+
+test("should add the hand-off guard entry on update to an install that lacked it", () => {
+  const repo = diretorioTemporario();
+  writeHook(CLAUDE, repo, { command: MGR });
+  const file = hookFilePath(CLAUDE, repo);
+  const previous = ler(file);
+  delete previous.hooks.PreToolUse;
+  writeFileSync(file, JSON.stringify(previous, null, 2), "utf8");
+
+  const result = syncOwnedHooks(CLAUDE, repo, { command: MGR });
+
+  assert.deepEqual(result.added, ["PreToolUse"]);
+  assert.deepEqual(preToolUseOf(repo), [guardEntry(MGR)]);
+});
+
+test("should remove only the MGR entry from PreToolUse on uninstall", () => {
+  const repo = diretorioTemporario();
+  const foreign = { matcher: "Agent", hooks: [{ type: "command", command: "my-guard.sh" }] };
+  const file = escreverSettings(repo, CLAUDE, { hooks: { PreToolUse: [foreign] } });
+  writeHook(CLAUDE, repo, { command: MGR });
+  assert.deepEqual(preToolUseOf(repo), [foreign, guardEntry(MGR)]);
+
+  removeHook(CLAUDE, repo);
+
+  assert.deepEqual(ler(file), { hooks: { PreToolUse: [foreign] } });
 });
 
 const coreOf = (repo) => path.join(repo, ".mgr-core");

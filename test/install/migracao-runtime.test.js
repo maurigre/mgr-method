@@ -191,7 +191,7 @@ test("should rewrite the existing MGR hook on update, add the missing PreCompact
     assert.ok(existsSync(path.join(repo, ...RUNTIME_ENTRY)));
     assert.equal(readModel(repo), MODEL_CORE_RUNTIME);
     const settings = JSON.parse(readFileSync(file, "utf8"));
-    assert.deepEqual(Object.keys(settings.hooks).sort(), ["PreCompact", "SessionStart"]);
+    assert.deepEqual(Object.keys(settings.hooks).sort(), ["PreCompact", "PreToolUse", "SessionStart"]);
     const precompact = settings.hooks.PreCompact[0].hooks[0];
     assert.ok(precompact.command.includes("mgr-session-hook"));
     assert.ok(precompact.command.includes(path.join(repo, ...RUNTIME_ENTRY)));

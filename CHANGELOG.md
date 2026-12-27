@@ -120,6 +120,11 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
 - **Gatilho do hand-off e do arquivamento (`L3.3`, `L3.4`, `L3.8`):** passam a valer no primeiro de três
   gatilhos — o fim de um bloco, o teto do runtime que o `spec done` informa, ou o percentual da janela
   (75% para o arquivamento, ~95% para o hand-off). Sem contagem real, vale o evento (`L3.8`).
+- **Fim de bloco não encerra mais a sessão com contexto medido abaixo do teto (`L3.4`, DT-23, emenda
+  de 2026-12-27):** o hand-off continua devido, e o `spec done` informa `handoff.endSession`, falso
+  nesse caso. A sessão encerra no teto, em ~95% da janela (ou ainda acima de 75% depois de arquivar)
+  e no fim do bloco com o contexto não medido (`unavailable`, `ambiguous`, `failed`) ou medido sem
+  teto. As frases do hand-off dizem o que fazer em cada caso.
 - **Revisão por task a partir de um pacote:** a skill `spec-execute` pede o `spec review-pack` antes do
   `spec done` e o `code-analyzer` revisa o pacote; sem o comando (runtime antigo), a revisão não é pulada.
 - **Task `decisao` comissionada por padrão:** a task com `determined: decisao` vai para a comissão, em vez

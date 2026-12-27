@@ -297,6 +297,12 @@ Both `block-end` and `ceiling` wait for the task that just closed to be recorded
 middle; `block-end` also comes after the block checkpoint, which stays blocking. The window-percentage
 trigger writes the hand-off as soon as it is reached, even in the middle of a task.
 
+Writing the hand-off does not always end the session (L3.4). For `block-end` and `ceiling`, follow the
+sentence of `spec done` (`handoff.endSession` with `--json`): at the end of a block with the context
+measured below the ceiling, go on in this session after the block checkpoint; at the ceiling, or at the
+end of a block with the context not measured or measured with no ceiling, go on in a new session. The
+window-percentage trigger (~95%, or still >75% after archiving) always ends the session.
+
 A commission denied by the pre-commission hook, with the hand-off sentence (it names
 `.specs-cache/handoff-due.json`), is the `ceiling` trigger of L3.4. Write the hand-off and stop: do not
 retry the commission, and do not do the task yourself in the orchestrator to get around the denial. The

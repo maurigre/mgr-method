@@ -246,6 +246,10 @@ Execution laws (binding — they take precedence over this file's prose): {{MGR_
 This skill's role is **Planner**. Context control is **L3.1–L3.8**: mandatory tiers, archiving
 and hand-off on the first of three triggers (end of a block, the runtime ceiling reported by
 `spec done`, or the window percentage: 75% / ~95%), and the ANTI-COMPACTION hard rule.
+Writing the hand-off does not always end the session (L3.4): at the end of a block with the context
+measured below the ceiling, the work goes on in this session after the block checkpoint; at the
+ceiling, at ~95% (or still >75% after archiving), or at the end of a block with the context not
+measured or measured with no ceiling, it goes on in a new session.
 
 (During Phase 5, the detailed control — archiving, hand-off, anti-compaction — is
 driven by `spec-execute`; the laws above also apply while planning.)

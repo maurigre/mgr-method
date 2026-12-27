@@ -156,11 +156,15 @@ export function blockClosed(parsed, taskId) {
 // context reached the ceiling (`ceiling`), in this order. Only a `measured` context can reach the ceiling; any other
 // state gives no reason. `block` is set only with `block-end`. `planText` must already carry the task marked `done`,
 // so the block is judged on the status the command just wrote.
+// DT-23: `endSession` is true at the ceiling, and at the end of a block whenever the context is not measured with
+// an integer ceiling; a block end under a measured context below the ceiling keeps the session open.
 export function handoffDecision({ planText, taskId, context }) {
   const { closed, block } = blockClosed(parse(planText), taskId);
-  const atCeiling = context.state === "measured" && Number.isInteger(context.ceiling) && context.tokens >= context.ceiling;
+  const measuredWithCeiling = context.state === "measured" && Number.isInteger(context.ceiling);
+  const atCeiling = measuredWithCeiling && context.tokens >= context.ceiling;
   const reasons = [...(closed ? ["block-end"] : []), ...(atCeiling ? ["ceiling"] : [])];
-  return { due: reasons.length > 0, reasons, ...(closed ? { block } : {}) };
+  const endSession = atCeiling || (closed && !measuredWithCeiling);
+  return { due: reasons.length > 0, reasons, endSession, ...(closed ? { block } : {}) };
 }
 
 function dependencyReasons(parsed, task) {

@@ -290,8 +290,22 @@ block checkpoint, which stays blocking), the ceiling reported by `spec done` (re
 task that just closed is recorded, never in the middle of a task; for the third trigger it is written
 as soon as it is reached, even in the middle of a task. Generate `/specs/<slug>/.handoff.md` with the
 state (done/missing), pending tasks, decisions, modified uncommitted files, next task and
-resumption instructions; end the session. On resumption, **load only S/A/B(pending)/D — never
-archived E/F**.
+resumption instructions.
+
+Writing the hand-off and ending the session are two decisions. The hand-off is written in every row
+below, and again at the next trigger when the session went on; whether the session ends depends on
+the situation:
+
+| Situation | Hand-off written | Session ends |
+|---|---|---|
+| End of a block, context `measured` below the ceiling | yes | no: go on in this session, after the block checkpoint |
+| Ceiling reached, with or without the end of a block | yes | yes |
+| End of a block, context not measured (`unavailable`, `ambiguous`, `failed`) or measured with no ceiling | yes | yes |
+| ~95% of the hard limit, or still >75% after archiving | yes | yes |
+
+For `block-end` and `ceiling`, `spec done` reports the decision in `handoff.endSession` and its
+sentence says it; the window-percentage trigger ends the session whatever that field said. On
+resumption, **load only S/A/B(pending)/D — never archived E/F**.
 
 ### L3.5 — Raw output admission lock `[All]`
 
@@ -316,7 +330,8 @@ end of each priority block and every N tasks. This is the case when `spec done` 
 as `unavailable` (nothing to measure, with its `reason`), `ambiguous` (more than one transcript in
 the same window, none chosen) or `failed` (the transcripts could not be listed or read): only a
 `measured` context can reach the ceiling, so the ceiling trigger gives no reason then, and the
-trigger goes back to the end of the block and to this law.
+trigger goes back to the end of the block and to this law. With no measurement, the end of a block
+ends the session (`L3.4`): write the hand-off and go on in a new one.
 
 ---
 

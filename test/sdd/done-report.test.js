@@ -128,6 +128,7 @@ test("should give the ceiling at exactly the constant of the transcript module",
   assert.deepEqual(handoffDecision({ planText: planWith([["P1.1", "done"], ["P1.2", "todo"]]), taskId: "P1.1", context }), {
     due: true,
     reasons: ["ceiling"],
+    endSession: true,
   });
 });
 
@@ -136,6 +137,7 @@ test("should not give the ceiling one token below the constant of the transcript
   assert.deepEqual(handoffDecision({ planText: planWith([["P1.1", "done"], ["P1.2", "todo"]]), taskId: "P1.1", context }), {
     due: false,
     reasons: [],
+    endSession: false,
   });
 });
 
@@ -157,7 +159,25 @@ test("should give block-end with the block when the last todo of its level close
     due: true,
     reasons: ["block-end"],
     block: "P1",
+    endSession: false,
   });
+});
+
+test("should end the session at the block end when the context is not measured with a ceiling", () => {
+  const unmeasured = [
+    { state: "unavailable", reason: "no-usage-record" },
+    { state: "ambiguous", files: ["/x/a.jsonl", "/x/b.jsonl"] },
+    { state: "failed", code: "EACCES" },
+    { ...measured(CONTEXT_CEILING_TOKENS - 1), ceiling: null },
+  ];
+  for (const context of unmeasured) {
+    assert.deepEqual(handoffDecision({ planText: planWith([["P1.1", "done"], ["P1.2", "done"]]), taskId: "P1.2", context }), {
+      due: true,
+      reasons: ["block-end"],
+      block: "P1",
+      endSession: true,
+    });
+  }
 });
 
 test("should give no reason and no block while another task of the level is still todo below the ceiling", () => {
@@ -165,6 +185,7 @@ test("should give no reason and no block while another task of the level is stil
   assert.deepEqual(handoffDecision({ planText: planWith([["P1.1", "todo"], ["P1.2", "done"]]), taskId: "P1.2", context }), {
     due: false,
     reasons: [],
+    endSession: false,
   });
 });
 
@@ -173,6 +194,7 @@ test("should give ceiling alone and no block when the ceiling is reached while t
   assert.deepEqual(handoffDecision({ planText: planWith([["P1.1", "todo"], ["P1.2", "done"]]), taskId: "P1.2", context }), {
     due: true,
     reasons: ["ceiling"],
+    endSession: true,
   });
 });
 
@@ -181,6 +203,7 @@ test("should give no ceiling reason when the engine has no ceiling", () => {
   assert.deepEqual(handoffDecision({ planText: planWith([["P1.1", "todo"], ["P1.2", "done"]]), taskId: "P1.2", context }), {
     due: false,
     reasons: [],
+    endSession: false,
   });
 });
 
@@ -190,6 +213,7 @@ test("should give both reasons in the spec order with the block when the block c
     due: true,
     reasons: ["block-end", "ceiling"],
     block: "P1",
+    endSession: true,
   });
 });
 
@@ -203,6 +227,7 @@ test("should give no ceiling for any state other than measured, however high the
     assert.deepEqual(handoffDecision({ planText: planWith([["P1.1", "todo"], ["P1.2", "done"]]), taskId: "P1.2", context }), {
       due: false,
       reasons: [],
+      endSession: false,
     });
   }
 });

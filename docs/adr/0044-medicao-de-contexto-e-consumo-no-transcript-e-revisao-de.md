@@ -124,3 +124,39 @@ A terceira medição (`specs/process-token-economy/evidence/uc6-medicao-3.md`) m
 - **Positive:** as comissões da mesma sessão são negadas com a frase do hand-off, enquanto o registro gravado for o dela, mesmo quando a saída do `spec done` foi filtrada. Sessão nova libera. Esta emenda ainda não é verificada: a CA-40 é medida em sessão real (P4.11), e este ADR continua `Proposed` até lá.
 - **Negative:** o copilot fica sem a proteção. O hook só segura comissões, e o orquestrador ainda pode trabalhar sozinho até a compactação. O `spec done` ganha uma gravação ou uma remoção extra quando o contexto está acima ou volta a caber. Quando o contexto cabe, o `spec done` de outra sessão não apaga o registro de uma sessão antiga (`clearHandoffDue` só apaga o da mesma sessão): ele não nega nada na sessão nova e fica no disco até ser apagado à mão ou substituído pelo registro que um `spec done` gravar ao atingir o teto.
 - **Open limit:** [A CONFIRMAR na sessão real] se o `PreToolUse` com matcher `Agent` dispara também para comissões em segundo plano (`run_in_background`).
+
+## Emenda de 2026-12-27 (DT-23)
+
+### Context
+
+Na fatia `managed-block-second-opening`, a sessão `9ef1cf77` pediu sessão nova depois de um bloco de 3 tasks, com o contexto em 154.580 tokens e o teto em 307.000. O autor recusou ("Isso não e pratico"). A regra vinha da D-3, que não olha o tamanho do bloco: o fim de cada bloco de prioridade encerrava a sessão, medido o contexto ou não. O autor aprovou o desenho em 2026-12-27.
+
+Medido nos transcripts das sessões principais em 2026-12-27: uma sessão nova grava de 35.000 a 45.000 tokens de cache no primeiro turno, e de 76.000 a 135.000 até o turno 20 (sessões `7be95b38`, `4b0c8782`, `a4cf020f` e `9ef1cf77`; os números até o turno 20 incluem trabalho útil). Turno é uma chamada ao modelo na conversa principal. A sessão `9ef1cf77` fechou o bloco de 3 tasks em 22 turnos. Preço de tabela do Opus 5.5 e 5.6 lido em 2026-12-27 (`https://platform.claude.com/docs/en/about-claude/pricing`): gravação de 1 hora a US$ 8 e leitura a US$ 0,20 por milhão de tokens.
+
+Estimativa (não medida): a 155.000 tokens, trocar de sessão só se paga depois de dezenas de turnos. A conta usa os preços acima.
+
+### Decision
+
+1. **DT-23: o fim do bloco grava o hand-off e só encerra a sessão sem medição.** A regra do `spec done` passa a ser a da tabela abaixo.
+
+| Situação no `spec done` | Hand-off gravado | Encerra a sessão |
+|---|---|---|
+| Fim do bloco, contexto medido abaixo do teto | sim | **não** |
+| Teto atingido, com ou sem fim do bloco | sim | sim |
+| Fim do bloco, contexto não medido (`unavailable`, `ambiguous`, `failed`) ou medido sem teto | sim | sim, como antes |
+
+2. **Campo `endSession`.** `handoffDecision` devolve o booleano `endSession`: verdadeiro com o motivo `ceiling`, ou com `block-end` quando não há contexto `measured` com teto inteiro. `due`, `reasons` e `block` não mudam. No `--json`, o campo sai dentro de `handoff`. Na saída humana, a frase do hand-off diz o que fazer: seguir nesta sessão depois do checkpoint (contexto medido abaixo do teto), ou seguir numa sessão nova.
+3. **O checkpoint do bloco continua bloqueante.** Muda só a troca de sessão.
+4. **A proteção da DT-22 não muda.** Continua só com o motivo `ceiling`, como na seção de 2026-12-26.
+5. **O gatilho por porcentagem da janela (~95%) não muda.**
+
+### Alternatives Considered
+
+- **Tirar o `block-end` dos motivos:** rejeitado. O hand-off gravado por bloco protege o trabalho se a sessão cair, e sem o motivo ele deixaria de ser gravado no fim do bloco.
+- **Um segundo limite, menor que o teto, para encerrar a sessão no fim do bloco:** rejeitado. Não há medição que indique o valor.
+
+### Consequences
+
+- **Positive:** o fim do bloco deixa de obrigar uma sessão nova quando o contexto medido cabe no teto. O hand-off continua gravado por bloco.
+- **Negative:** a sessão mais longa relê mais contexto por turno, e o efeito sobre o custo e a qualidade não foi medido. Esse é o limite declarado da emenda.
+- **Open limit:** a regra depende da medição do contexto. Com `unavailable`, `ambiguous` ou `failed`, ou com o contexto medido sem teto, o fim do bloco continua encerrando a sessão, como antes.

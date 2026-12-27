@@ -83,7 +83,7 @@ test("should clear the record and write none when the only hand-off reason is th
   const { exitCode, out } = run(root);
   assert.equal(exitCode, 0);
   assert.deepEqual(guardLines(out, 10), [
-    messages.specDoneHandoffBlockEnd("P0"),
+    messages.specDoneHandoffBlockEndContinue("P0"),
     messages.specDoneHandoffGuardClearing(HANDOFF_DUE_FILE),
     messages.specDoneHandoffGuardCleared(HANDOFF_DUE_FILE),
   ]);

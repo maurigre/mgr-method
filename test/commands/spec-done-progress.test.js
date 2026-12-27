@@ -97,7 +97,7 @@ test("should answer spec done with the JSON of the contract, keeping the LOG-1 l
     task: "P0.1",
     reasons: [],
     context: { state: "unavailable", reason: "engine-without-usage" },
-    handoff: { due: false, reasons: [] },
+    handoff: { due: false, reasons: [], endSession: false },
   });
   assert.deepEqual(err, [
     messages.specDoneMarking("P0.1", PLAN_PATH),
@@ -146,26 +146,26 @@ test("should report ceiling as the only reason when the context equals the ceili
   assert.equal(exitCode, 0);
   assert.deepEqual(lines, [messages.specDoneContextMeasured(CEILING, CEILING, "conservative-default"), messages.specDoneHandoffCeiling, ...GUARD_LINES(messages)]);
   assert.deepEqual({ ...json.context, file: path.basename(json.context.file) }, { state: "measured", tokens: CEILING, ceiling: CEILING, ceilingOrigin: "conservative-default", file: "s.jsonl" });
-  assert.deepEqual(json.handoff, { due: true, reasons: ["ceiling"] });
+  assert.deepEqual(json.handoff, { due: true, reasons: ["ceiling"], endSession: true });
 });
 
 test("should report no hand-off and a single line when the context is one token under the ceiling and the block is open", () => {
   const { lines, json } = doneOf(contextRepo({ transcripts: [{ ...SESSION, tokens: CEILING - 1 }] }), { json: true });
   assert.deepEqual(lines, [messages.specDoneContextMeasured(CEILING - 1, CEILING, "conservative-default")]);
   assert.equal(json.context.tokens, CEILING - 1);
-  assert.deepEqual(json.handoff, { due: false, reasons: [] });
+  assert.deepEqual(json.handoff, { due: false, reasons: [], endSession: false });
 });
 
 test("should report block-end with the block when the task closes it and the context is under the ceiling", () => {
   const { lines, json } = doneOf(contextRepo({ transcripts: [{ ...SESSION, tokens: 10 }], closesBlock: true }), { json: true });
-  assert.deepEqual(lines, [messages.specDoneContextMeasured(10, CEILING, "conservative-default"), messages.specDoneHandoffBlockEnd("P0")]);
-  assert.deepEqual(json.handoff, { due: true, reasons: ["block-end"], block: "P0" });
+  assert.deepEqual(lines, [messages.specDoneContextMeasured(10, CEILING, "conservative-default"), messages.specDoneHandoffBlockEndContinue("P0")]);
+  assert.deepEqual(json.handoff, { due: true, reasons: ["block-end"], block: "P0", endSession: false });
 });
 
 test("should report both reasons with their own sentence when the block closes and the ceiling is reached", () => {
   const { lines, json } = doneOf(contextRepo({ transcripts: [SESSION], closesBlock: true }), { json: true });
   assert.deepEqual(lines, [messages.specDoneContextMeasured(CEILING, CEILING, "conservative-default"), messages.specDoneHandoffBoth("P0"), ...GUARD_LINES(messages)]);
-  assert.deepEqual(json.handoff, { due: true, reasons: ["block-end", "ceiling"], block: "P0" });
+  assert.deepEqual(json.handoff, { due: true, reasons: ["block-end", "ceiling"], block: "P0", endSession: true });
 });
 
 test("should declare the context in the other language with its own sentences", () => {
@@ -232,7 +232,7 @@ for (const [description, options, kind, expected] of DEGRADED) {
     assert.match(planText(root), /- \*\*status:\*\* done/);
     assert.equal(lines.length, 1);
     assert.ok(lines[0].endsWith("`L3.8`"), lines[0]);
-    assert.deepEqual(json.handoff, { due: false, reasons: [] });
+    assert.deepEqual(json.handoff, { due: false, reasons: [], endSession: false });
     if (expected) assert.equal(lines[0], expected());
     if (json.context.reason) assert.ok(!lines[0].includes(json.context.reason), lines[0]);
     if (kind === "ambiguous") assert.equal(json.context.state, "ambiguous");
@@ -245,7 +245,22 @@ for (const [description, options, kind, expected] of DEGRADED) {
 test("should keep the trigger in the context sentence and add the block-end sentence when the context is not measured and the block closes", () => {
   const { lines, json } = doneOf(contextRepo({ transcripts: [], closesBlock: true }), { json: true });
   assert.deepEqual(lines, [messages.specDoneContextUnavailable("no-transcript"), messages.specDoneHandoffBlockEnd("P0")]);
-  assert.deepEqual(json.handoff, { due: true, reasons: ["block-end"], block: "P0" });
+  assert.deepEqual(json.handoff, { due: true, reasons: ["block-end"], block: "P0", endSession: true });
+});
+
+test("should keep the block-end continue sentence literal in both languages", () => {
+  assert.equal(messages.specDoneHandoffBlockEndContinue("P0"), "hand-off due, reason `block-end`: block P0 is closed and the context is under the ceiling; write the hand-off and, after the checkpoint, continue in this session");
+  assert.equal(getMessages("pt-BR").specDoneHandoffBlockEndContinue("P0"), "hand-off devido, motivo `block-end`: o bloco P0 está fechado e o contexto está abaixo do teto; grave o hand-off e, depois do checkpoint, siga nesta sessão");
+});
+
+test("should tell the reader to continue in a new session in the sentences that end the session, in both languages", () => {
+  const pt = getMessages("pt-BR");
+  assert.equal(messages.specDoneHandoffBlockEnd("P0"), "hand-off due, reason `block-end`: block P0 is closed; write the hand-off and continue in a new session");
+  assert.equal(messages.specDoneHandoffCeiling, "hand-off due, reason `ceiling`: the context reached the declared ceiling; write the hand-off and continue in a new session");
+  assert.equal(messages.specDoneHandoffBoth("P0"), "hand-off due, reasons `block-end` and `ceiling`: block P0 is closed and the context reached the declared ceiling; write the hand-off and continue in a new session");
+  assert.equal(pt.specDoneHandoffBlockEnd("P0"), "hand-off devido, motivo `block-end`: o bloco P0 está fechado; grave o hand-off e siga numa sessão nova");
+  assert.equal(pt.specDoneHandoffCeiling, "hand-off devido, motivo `ceiling`: o contexto chegou ao teto declarado; grave o hand-off e siga numa sessão nova");
+  assert.equal(pt.specDoneHandoffBoth("P0"), "hand-off devido, motivos `block-end` e `ceiling`: o bloco P0 está fechado e o contexto chegou ao teto declarado; grave o hand-off e siga numa sessão nova");
 });
 
 test("should keep the lines on the standard output without --json", () => {

@@ -364,12 +364,14 @@ const CONTEXT_LINE = Object.freeze({
   failed: (M, context) => M.specDoneContextReadFailed(context.code),
 });
 
-// The hand-off sentence of the reasons: the two reasons together have a sentence of their own.
+// The hand-off sentence: the two reasons together have one of their own, and the end of a block alone has two, chosen
+// by `endSession` (DT-23).
 function handoffLine(M, handoff) {
   const blockEnd = handoff.reasons.includes("block-end");
   const ceiling = handoff.reasons.includes("ceiling");
   if (blockEnd && ceiling) return M.specDoneHandoffBoth(handoff.block);
-  return blockEnd ? M.specDoneHandoffBlockEnd(handoff.block) : M.specDoneHandoffCeiling;
+  if (!blockEnd) return M.specDoneHandoffCeiling;
+  return handoff.endSession ? M.specDoneHandoffBlockEnd(handoff.block) : M.specDoneHandoffBlockEndContinue(handoff.block);
 }
 
 // The context, then the hand-off when it is due; the snapshot line comes after them (contract 1, at most three

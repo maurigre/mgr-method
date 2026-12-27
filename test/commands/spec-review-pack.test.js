@@ -57,7 +57,7 @@ const gitPort = ({ repo = true, head = true, dirty = [], toplevel } = {}) => ({
   head: () => (head ? { found: true, commit: COMMIT } : { found: false }),
   submoduleHead: (cwd) => ({ ok: true, toplevel: toplevel ?? cwd, commit: COMMIT }),
   dirty: () => ({ ok: true, files: dirty.map((name) => (Buffer.isBuffer(name) ? name : Buffer.from(name))) }),
-  changedFiles: () => ({ ok: true, files: [] }),
+  filesSince: () => ({ ok: true, files: [] }),
   treeAt: () => ({ ok: true, entries: [] }),
   objects: () => ({ ok: true, objects: [] }),
 });
@@ -225,6 +225,25 @@ test("should answer the contract 2 JSON with the snapshot base and no before or 
   assert.equal("before" in answer.changed[0], false);
   assert.equal("after" in answer.changed[0], false);
 });
+
+const GUIDE = "docs/sdd/09-review-rules.md";
+const UNREAD_SOURCES = [
+  ["a directory", "not-a-regular-file", (file) => mkdirSync(file, { recursive: true })],
+  ["unreadable", "no-permission", (file) => {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, "rules\n", { mode: 0o000 });
+  }],
+];
+
+for (const [name, code, prepare] of UNREAD_SOURCES) {
+  test(`should refuse the pack naming the guide when the guide is ${name}`, { skip: process.getuid?.() === 0 }, () => {
+    const root = setupRoot();
+    prepare(path.join(root, GUIDE));
+    const { exitCode, out } = run(root, ["x", "P0.2"], { flags: { json: true } });
+    assert.equal(exitCode, 1);
+    assert.deepEqual(JSON.parse(out.join("\n")).reasons, [{ code, file: GUIDE }]);
+  });
+}
 
 test("should answer absent in the JSON hash of a source the project does not have", () => {
   const root = setupRoot();

@@ -12,7 +12,7 @@
 // caller found with `artifactFiles`.
 //
 // The core never spawns a process. `git` is the port the border injects: `isRepo`, `head`, `dirty` and
-// `changedFiles` (names as Buffers), `submoduleHead` (the root of the checkout), `treeAt` (entry paths as
+// `filesSince` (names as Buffers), `submoduleHead` (the root of the checkout), `treeAt` (entry paths as
 // Buffers) and `objects` (one call for many oids).
 // `fs` is the disk (`existsSync`, `mkdirSync`, `readFileSync`, `rmSync`, `lstatSync`, `writeFileSync`),
 // replaceable only in the tests. Nothing here throws on an expected failure; the result says so.
@@ -96,9 +96,17 @@ function writeSnapshotFiles(dir, { task, head, entries }, fs) {
   return manifest.files;
 }
 
+// The folders the snapshot removes and writes under. A link in one of them would carry both outside the project.
+function reachesThroughLink(root, slug, fs) {
+  return [CACHE_DIR, slug, "review", "snapshot"].some((_, index, names) => {
+    const folder = path.join(root, ...names.slice(0, index + 1));
+    return pathExists(folder, fs) && fs.lstatSync(folder).isSymbolicLink();
+  });
+}
+
 // Writes `.specs-cache/<slug>/review/snapshot.json` and the copies of the dirty files. States: `written` (with the
 // manifest files), `skipped` (not a git repository) and `failed` (with a code). `specs/` and `.specs-cache/` are
-// left out, a name that is not UTF-8 refuses the whole snapshot, and so does a path that is not safe (SEC-2). A
+// left out, a name that is not UTF-8 refuses the whole snapshot, and so does a path that is not safe or a cache folder that is a link (SEC-2). A
 // git port that throws, as a temporary folder that cannot be made, is `failed` too: the `spec done` never crashes
 // on it after the plan is written (DT-4, H-27).
 export function writeSnapshot({ root, slug, task, git, fs = DISK }) {
@@ -113,6 +121,7 @@ export function writeSnapshot({ root, slug, task, git, fs = DISK }) {
     if (!dirty.ok) return failed("git-status");
     const candidates = candidatePaths(dirty.files);
     if (candidates.state === "failed") return candidates;
+    if (reachesThroughLink(root, slug, fs)) return failed("path-unsafe");
     const dir = path.join(root, CACHE_DIR, slug, "review");
     const entries = candidates.paths.map((filePath) => readEntry(root, filePath, fs));
     const refused = entries.find((entry) => entry.state === "failed");
@@ -226,10 +235,11 @@ function readTreeBase(git, root, commit, paths) {
   return { state: "listed", tree: tracked, blobs };
 }
 
-// Files changed between the snapshot head and the current HEAD: a commit in between must not hide a change.
+// Files changed between the snapshot head and the current HEAD: a commit in between must not
+// hide a change, nor a rebase that dropped the snapshot head, so the two commits are compared directly.
 function movedFiles(root, from, to, git) {
   if (from === to) return { state: "listed", files: [] };
-  const changed = git.changedFiles(root, from);
+  const changed = git.filesSince(root, from);
   if (!changed.ok) return gitFailed("git-diff");
   return { state: "listed", files: changed.files };
 }
@@ -406,7 +416,7 @@ const SOURCE_KEYS = ["plan", "prd", "spec", "guide"];
 // Every path the pack shows is relative to the root, so the same tree gives the same pack in any checkout.
 const relativeTo = (root, file) => path.relative(root, path.resolve(root, file)).split(path.sep).join("/");
 
-const longestBacktickRun = (text) => Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+const longestBacktickRun = (text) => (text.match(/`+/g) ?? []).reduce((longest, run) => Math.max(longest, run.length), 0);
 
 // A block fenced with a fence longer than any run of backticks inside it, so the text is copied as it is.
 function fenced(info, body) {
@@ -530,12 +540,15 @@ const NON_REGULAR_REFUSALS = Object.freeze({
 
 // A source is `{path, state: "present", content}` or `{path, state: "absent"}`: the sha256 of nothing is a plausible
 // value that never was the hash of a file, so an absent source has none and is declared as absent.
+// A source that exists and cannot be read is `refused`: a pack without the rules must not say the project has none.
 const textOf = (source) => (source.state === "present" ? source.content.toString("utf8") : "");
 const hashOf = (source) => (source.state === "present" ? sha256(source.content) : "absent");
 
 function sourceOf(root, relative, absolutePath = path.join(root, relative)) {
   const read = readState(root, relative);
-  return read.state === "regular" ? { path: absolutePath, state: "present", content: read.content } : { path: absolutePath, state: "absent" };
+  if (read.state === "regular") return { path: absolutePath, state: "present", content: read.content };
+  if (read.state === "absent") return { path: absolutePath, state: "absent" };
+  return { path: absolutePath, state: "refused", code: NON_REGULAR_REFUSALS[read.state], file: relative };
 }
 
 // PRD and spec come from `artifactFiles`, never from the convention (DT-7.5); the guide from its fixed path.
@@ -597,6 +610,8 @@ export function planReviewPack(root, { slug, task, git }, messages) {
     spec: artifactSource(root, slug, "03-spec.md"),
     guide: sourceOf(root, GUIDE_PATH),
   };
+  const unread = Object.values(sources).find((source) => source.state === "refused");
+  if (unread) return planRefusal({ code: unread.code, file: unread.file });
   const cited = citedLines(
     taskLines(plan.text, task).join("\n"),
     [sources.prd, sources.spec].filter((source) => source.state === "present").map((source) => ({ file: source.path, text: textOf(source) })),
@@ -616,12 +631,14 @@ function packCopy(root, file) {
 
 const writeFailure = (code, file) => ({ state: "failed", code, file });
 
-// Writes the planned pack over `.specs-cache/<slug>/review/<task>.md`. The folder is made first. A disk error is
+// Writes the planned pack over `.specs-cache/<slug>/review/<task>.md`. A cache folder that is a link is refused
+// before the folder is made. A disk error is
 // `write-failed` with nothing written; any other error is a defect and goes up. Result: `{state: "written"}` or
 // `{state: "failed", code, file}`. `injected` goes to `replaceFile` and replaces some of its disk calls, only in the
 // tests, to make the write fail.
 export function writeReviewPack(root, { file, text }, injected = {}) {
   try {
+    if (reachesThroughLink(root, file.split("/")[1], DISK)) return writeFailure("not-a-regular-file", file);
     mkdirSync(path.join(root, path.posix.dirname(file)), { recursive: true });
     const copy = packCopy(root, file);
     if (copy.state === "refused") return writeFailure(copy.code, file);

@@ -119,6 +119,14 @@ function groupHunks(script, context) {
   return hunks;
 }
 
+// A new or an emptied file needs no search, and the trace of Myers grows with the square of the edit distance: a
+// large new file would exhaust the memory.
+function scriptOf(oldLines, newLines) {
+  if (oldLines.length === 0) return newLines.map((token) => ({ prefix: "+", token }));
+  if (newLines.length === 0) return oldLines.map((token) => ({ prefix: "-", token }));
+  return editScript(oldLines, newLines, shortestEditTrace(oldLines, newLines));
+}
+
 /**
  * Computes the hunks that turn `before` into `after`, with Myers' algorithm on lines.
  *
@@ -132,8 +140,7 @@ function groupHunks(script, context) {
 export function unifiedDiff(before, after, { context = 3 } = {}) {
   const oldLines = splitLines(before);
   const newLines = splitLines(after);
-  const trace = shortestEditTrace(oldLines, newLines);
-  return groupHunks(editScript(oldLines, newLines, trace), context);
+  return groupHunks(scriptOf(oldLines, newLines), context);
 }
 
 /**

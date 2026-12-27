@@ -151,3 +151,13 @@ test("should produce a hunk with an empty new range when the text is emptied", (
   assert.equal(hunks[0].newLines, 0);
   assert.equal(applyHunks(before, hunks), "");
 });
+
+for (const [name, sides, prefix] of [["new", (text) => ["", text], "+"], ["emptied", (text) => [text, ""], "-"]]) {
+  test(`should diff a large ${name} file without exhausting the memory`, () => {
+    const lines = Array.from({ length: 200000 }, (_, index) => `line ${index}\n`);
+    const hunks = unifiedDiff(...sides(lines.join("")));
+    assert.equal(hunks.length, 1);
+    assert.equal(hunks[0].lines.length, lines.length);
+    assert.equal(hunks[0].lines.at(-1), `${prefix}${lines.at(-1)}`);
+  });
+}

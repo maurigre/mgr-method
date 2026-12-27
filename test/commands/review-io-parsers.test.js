@@ -352,3 +352,22 @@ for (const [call, argv] of [
     assert.equal(readFileSync(record, "utf8").split("\n").length - 1, 1);
   });
 }
+
+test("should list a file changed only in a commit that a rewrite dropped from the history", () => {
+  const repo = gitRepository();
+  const run = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo, env: GIT_ENV, encoding: "utf8" }).trim();
+  const commitFile = (content) => {
+    writeFileSync(path.join(repo, "dropped.txt"), content);
+    run("add", "dropped.txt");
+    run("commit", "-q", "-m", content);
+    return run("rev-parse", "HEAD");
+  };
+  const base = commitFile("one");
+  const dropped = commitFile("two");
+  run("reset", "-q", "--hard", base);
+  writeFileSync(path.join(repo, "HEAD"), "a file named like the revision");
+  const { git } = createReviewIo({ env: GIT_ENV });
+  assert.deepEqual(git.filesSince(repo, dropped), { ok: true, files: [Buffer.from("dropped.txt")] });
+  assert.deepEqual(git.filesSince(repo, base), { ok: true, files: [] });
+  assert.deepEqual(git.filesSince(repo, "0".repeat(40)), { ok: false });
+});

@@ -48,7 +48,7 @@ function gitPort({
       calls.objects.push(oids);
       return { ok: objectsOk, objects: oids.map((oid) => blobs[oid]) };
     },
-    changedFiles: () => committed,
+    filesSince: () => committed,
   };
 }
 
@@ -205,6 +205,20 @@ test("should refuse the whole snapshot when a dirty path climbs out of the repos
   assert.deepEqual(result, { state: "failed", code: "path-unsafe" });
   assert.equal(existsSync(path.join(root, ".specs-cache")), false);
 });
+
+for (const linked of [".specs-cache", `.specs-cache/${SLUG}`, `.specs-cache/${SLUG}/review`, `.specs-cache/${SLUG}/review/snapshot`]) {
+  test(`should refuse the snapshot and leave the target alone when ${linked} is a link`, () => {
+    const root = repositoryWith({ "src/a.js": "a\n" });
+    const outside = tempDir("mgr-snapshot-outside-");
+    const kept = path.join(outside, "snapshot.json");
+    writeFileSync(kept, "keep\n");
+    mkdirSync(path.dirname(path.join(root, linked)), { recursive: true });
+    symlinkSync(outside, path.join(root, linked));
+    const result = writeSnapshot({ root, slug: SLUG, task: TASK, git: gitPort({ dirty: ["src/a.js"] }) });
+    assert.deepEqual(result, { state: "failed", code: "path-unsafe" });
+    assert.equal(readFileSync(kept, "utf8"), "keep\n");
+  });
+}
 
 test("should refuse a slug that climbs out of the cache folder", () => {
   const root = repositoryWith({ "src/a.js": "a\n" });
@@ -1570,11 +1584,12 @@ test("should read the PRD from the path artifactFiles finds and cite its lines",
   assert.deepEqual(planned.answer.cited, [{ id: "CA-1", resolved: true, at: [{ file: `specs/${SLUG}/02-prd.md`, line: 1 }] }]);
 });
 
-test("should treat a PRD that is not a regular file as absent", () => {
+test("should refuse the pack naming the PRD when the PRD is not a regular file", () => {
   const root = plannedRoot();
   mkdirSync(path.join(root, "specs", SLUG, "02-prd.md"));
   const planned = planFor(root, recordingGit().git);
-  assert.equal(planned.answer.sha256.prd, "absent");
+  assert.equal(planned.outcome, "refused");
+  assert.deepEqual(planned.reasons, [{ code: "not-a-regular-file", file: `specs/${SLUG}/02-prd.md` }]);
 });
 
 test("should write the planned pack and overwrite it with the same bytes the second time", () => {
@@ -1585,6 +1600,15 @@ test("should write the planned pack and overwrite it with the same bytes the sec
   assert.equal(first.toString("utf8"), planned.text);
   assert.deepEqual(writeReviewPack(root, planned), { state: "written" });
   assert.deepEqual(readFileSync(path.join(root, planned.file)), first);
+});
+
+test("should refuse the pack and make no folder outside the project when the cache folder is a link", () => {
+  const root = plannedRoot();
+  const outside = tempDir("mgr-pack-outside-");
+  symlinkSync(outside, path.join(root, ".specs-cache"));
+  const file = `.specs-cache/${SLUG}/review/${TASK}.md`;
+  assert.deepEqual(writeReviewPack(root, { file, text: "x" }), { state: "failed", code: "not-a-regular-file", file });
+  assert.deepEqual(readdirSync(outside), []);
 });
 
 test("should fail the write with write-failed when a disk error stops the folder", () => {

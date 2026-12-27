@@ -113,7 +113,9 @@ an extension — it is fabrication.
 
 Real problems with no matching rule/line go to **"Non-blocking suggestions"**, explicitly
 marked as NOT being grounds for reproval. Pointing it out as a suggestion beats fabricating a
-rule.
+rule. Open with **Defect:** each suggestion that names wrong behaviour, possible data loss or a false
+statement, with the input or state that shows it, so the executor does not take it for a preference.
+Never write that a problem is "for the gate": report it now, in the axis or in the suggestions.
 
 In doubt about whether a rule/requirement exists: do NOT report it as a Reproval. Policy: in
 the absence of an explicit textual excerpt, the code is conformant.

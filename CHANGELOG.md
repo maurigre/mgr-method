@@ -38,8 +38,8 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
   sozinha; o arquivo se apaga com `spec done` quando o contexto volta a caber na mesma sessão, ou à mão. Falha
   aberta: registro ou stdin inválido não nega; o registro inválido, inclusive o ilegível por erro de disco, sai
   declarado no stderr. O descritor do copilot não declara o evento e ele fica sem a proteção, como declarado no
-  README. Limite: o hook só segura comissões, e [A CONFIRMAR na sessão real] se o `PreToolUse` dispara também
-  para comissões em segundo plano. Verificação em sessão real pendente (CA-40).
+  README. Limite: o hook só segura as comissões da conversa principal. Verificado em sessão real em 2026-12-27
+  (CA-40), também com comissões do tipo que roda em segundo plano por padrão.
 - **Spec no formato 2: inventário de estados adversos e premissas a medir** (fatia
   `adverse-states-inventory`, [ADR-0043](docs/adr/0043-spec-no-formato-2-inventario-de-estados-adversos-e-premissas.md)).
   Com `<!-- mgr-spec-format: 2 -->`, o `spec validate` confere as entradas `IN-<n>` (ou `IN-none`) e as
@@ -126,6 +126,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
   nesse caso. A sessão encerra no teto, em ~95% da janela (ou ainda acima de 75% depois de arquivar)
   e no fim do bloco com o contexto não medido (`unavailable`, `ambiguous`, `failed`) ou medido sem
   teto. As frases do hand-off dizem o que fazer em cada caso.
+- **Defeito conhecido se corrige na task que o achou:** a skill `spec-execute` deixa de aceitar "fica para
+  o gate" como destino, e só o usuário adia uma correção; a `code-analyzer` marca com **Defect:** a sugestão
+  que aponta comportamento errado, perda de dado ou afirmação falsa.
 - **Revisão por task a partir de um pacote:** a skill `spec-execute` pede o `spec review-pack` antes do
   `spec done` e o `code-analyzer` revisa o pacote; sem o comando (runtime antigo), a revisão não é pulada.
 - **Task `decisao` comissionada por padrão:** a task com `determined: decisao` vai para a comissão, em vez

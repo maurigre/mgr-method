@@ -1,5 +1,5 @@
 // The decision of the pre-commission hook (DT-22 of process-token-economy): a commission is denied only in the
-// session whose context passed the ceiling. Pure functions: the edge reads stdin and the record on disk.
+// session whose context reached the ceiling. Pure functions: the edge reads stdin and the record on disk.
 import { HANDOFF_DUE_FILE } from "./handoff-due.js";
 
 const allow = (reason) => ({ decision: "allow", reason });

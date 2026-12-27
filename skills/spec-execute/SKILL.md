@@ -157,6 +157,13 @@ worst auditor of it. Cost never decides whether the gate runs.
   applied; quality/language idiom per the guide) → fix or, in doubt, ask → record (task,
   files, decisions, premises, result). Test task in a Java project → invoke `junit-clean`
   with the scope.
+- **A known defect does not leave the task.** "Left for the gate" is not a destination. Behaviour that is
+  wrong against the spec or the plan, data that can be lost and documentation that states something false
+  are fixed in the task that found them, whoever found them and whatever the review called them. When the
+  fix does not fit the task, STOP and ask (`L4.5`): only the user defers it, and their answer goes in the
+  `decisions` field. Code that was there before this work follows `L6.6`: ask before editing it. A
+  preference (wording, organization) is not a defect: apply it when the planned artifact stays the same,
+  otherwise drop it, and create no task for it.
 - **Who reviews is not who wrote.** Commission the per-task review to `mgr-task-review`, which runs the
   `code-analyzer` (`node {{MGR_RUNTIME}} agents task-review --json` gives its model and effort). If the
   installation has no `mgr-task-review` (an old one), commission `mgr-review` instead and declare the

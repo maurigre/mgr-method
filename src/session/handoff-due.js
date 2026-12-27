@@ -1,5 +1,5 @@
 // The record of a hand-off that is due (DT-22 of process-token-economy, amendment of 2026-12-26): `spec done`
-// writes it when the measured context passed the ceiling, and the pre-commission hook reads it. It is read and
+// writes it when the measured context reached the ceiling, and the pre-commission hook reads it. It is read and
 // replaced as the hand-off state block is (`handoff-state.js`). Results are data: codes only, no sentence.
 import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -30,7 +30,7 @@ export function sessionOf(file) {
 
 /**
  * What `spec done` does with the record: nothing when the context was not measured; writes it when the context
- * passed the ceiling; otherwise clears the one of the same session. Pure: the caller does the disk work.
+ * reached the ceiling; otherwise clears the one of the same session. Pure: the caller does the disk work.
  *
  * @param {{ context: {state: string, file?: string, tokens?: number, ceiling?: number},
  *     handoff: {reasons: string[]}, slug: string, task: string }} request `context` is the measured context of the

@@ -139,8 +139,9 @@ function main() {
       // tail, e isso ja mascarou lint quebrado numa sessao inteira.
       let codigo = 0;
       console.log(`  rodando ${rotulo}`);
+      // No output limit: the suite passed 1 MiB, the default, and a green run was killed and reported as red.
       try {
-        execFileSync(comando[0], comando.slice(1), { cwd: arvore, env: ambienteDoCi(), stdio: "pipe" });
+        execFileSync(comando[0], comando.slice(1), { cwd: arvore, env: ambienteDoCi(), stdio: "pipe", maxBuffer: Infinity });
       } catch (erro) {
         codigo = erro.status ?? 1;
         falhas.push([rotulo, `${erro.stdout ?? ""}${erro.stderr ?? ""}`]);

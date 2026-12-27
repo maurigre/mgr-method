@@ -194,6 +194,23 @@ test("should write the pack with the LOG-1 lines around the write and only the c
   assert.match(pack, /^\+new$/m);
 });
 
+const PROGRESS_BLOCK_CASES = [
+  ["a loose fence", "```"],
+  ["a line shaped as the task header", "### P0.2 — Not the task"],
+];
+
+for (const [name, line] of PROGRESS_BLOCK_CASES) {
+  test(`should copy the whole task section when the progress block holds ${name}`, () => {
+    const root = setupRoot();
+    const block = ["<!-- >>> mgr-progress >>> -->", "- [x] P0.1 — First", line, "- [ ] P0.2 — Second", "<!-- <<< mgr-progress <<< -->"].join("\n");
+    writeFileSync(path.join(root, PLAN_PATH), `${PLAN.replace("# Plan\n", `# Plan\n${block}\n`).trimEnd()}\n\n### P0.3 — Third\n`);
+    assert.equal(run(root, ["x", "P0.2"]).exitCode, 0);
+    const pack = readFileSync(path.join(root, PACK_PATH), "utf8");
+    assert.ok(pack.includes(PLAN.slice(PLAN.indexOf("### P0.2 — Second")).trimEnd()));
+    for (const outside of ["- [x] P0.1 — First", "### P0.2 — Not the task", "### P0.3 — Third"]) assert.ok(!pack.includes(outside));
+  });
+}
+
 test("should answer the contract 2 JSON with the snapshot base and no before or after bytes", () => {
   const root = setupRoot();
   const { exitCode, out } = run(root, ["x", "P0.2"], { flags: { json: true } });

@@ -27,7 +27,7 @@ import { parse as parseExecution } from "./execution-parser.js";
 import { blobOids, caminhoSeguro, classifyPaths, GUIDE_PATH, guideIndex, OID, reviewableNames } from "./external-review.js";
 import { isAccessDenied, isDiskError, readState } from "./local-copy.js";
 import { readPlan } from "./plan-progress.js";
-import { TASK_HEADER } from "./plan-parser.js";
+import { PROGRESS_BORDERS, TASK_HEADER, parse as parsePlan } from "./plan-parser.js";
 import { replaceFile, replaceTarget } from "./replace-file.js";
 import { parse as parseSpec } from "./spec-parser.js";
 import { formatUnifiedDiff, unifiedDiff } from "./text-diff.js";
@@ -418,14 +418,14 @@ function fenced(info, body) {
 const TOP_HEADING = new RegExp(`^${HEADING_INDENT}#{1,2}(?:[ \\t]|\\r?$)`);
 
 // The task section, verbatim, from its header to the next task header or the next heading of level 1 or 2, none of
-// them counting inside a fence (DT-7.2, H-22). The caller checks the task first.
+// them counting inside a fence (DT-7.2, H-22). The plan parser says where the task starts, and the borders keep a
+// loose fence in the progress block from hiding the sections below it. The caller checks the task first.
 function taskLines(planText, task) {
   const rows = planText.split("\n");
-  const scanned = rawMarkdownLines(planText);
-  const start = scanned.findIndex((row) => TASK_HEADER.exec(row)?.[1] === task);
-  if (start === -1) return [];
-  const next = scanned.findIndex((row, index) => index > start && (TASK_HEADER.test(row) || TOP_HEADING.test(row)));
-  return rows.slice(start, next === -1 ? rows.length : next);
+  const start = parsePlan(planText).tasks.find((entry) => entry.id === task)?.line;
+  if (start === undefined) return [];
+  const next = rawMarkdownLines(planText, PROGRESS_BORDERS).findIndex((row, index) => index >= start && (TASK_HEADER.test(row) || TOP_HEADING.test(row)));
+  return rows.slice(start - 1, next === -1 ? rows.length : next);
 }
 
 // The sha256 of the four sources and of each changed file as it is now. A deleted file has no current content, so it

@@ -69,11 +69,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
   do `04-plan.md` numa gravação só (CA-3), e recusa com exit 1, sem mudar o plano (CA-4), com um destes
   códigos: `no-plan`, `unknown-task`, `dependency-open`, `execution-findings`, `execution-unreadable`,
   `not-a-regular-file`, `no-permission`, `plan-changed`, `write-failed`, `plan-not-utf8` (bytes que não são
-  UTF-8), `task-duplicated` (ID de task repetido), `progress-block-unclosed` (bloco sem fecho) e
-  `progress-block-malformed` (borda seguida de mais de um `\r`). O `spec progress` imprime a lista derivada
-  do `status` e, com `--write`, regenera só o bloco (CA-7), com as mesmas recusas do plano; a listagem sem
-  `--write` não recusa `plan-not-utf8`, `task-duplicated` nem as duas do bloco. A skill `spec-execute` passa a fechar cada task pelo `spec done` (provado por
-  `test/conteudo/task-progress-log.test.js`).
+  UTF-8), `task-duplicated` (ID de task repetido), `progress-block-unclosed` (bloco sem fecho),
+  `progress-block-malformed` (borda seguida de mais de um `\r`) e `progress-block-fenced` (cerca de código
+  dentro do bloco). O `spec progress` imprime a lista derivada do `status` e, com `--write`, regenera só o
+  bloco (CA-7), com as mesmas recusas do plano; a listagem sem `--write` não recusa `plan-not-utf8`,
+  `task-duplicated` nem as três do bloco. A skill `spec-execute` passa a fechar cada task pelo `spec done`
+  (provado por `test/conteudo/task-progress-log.test.js`).
 - **Bloco `mgr-progress` no plano e `PLAN-7`** (CA-2): o bloco é parte aditiva do `mgr-plan-format: 1`,
   sem versão nova; quando existe, a divergência com o `status` é `PLAN-7`. Plano sem bloco não ganha
   `PLAN-7`; a regra nova `PLAN-12` acusa o ID de task escrito mais de uma vez, e um plano CRLF passa a ter os
@@ -192,6 +193,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
 - O `mgr-runtime spec` com um nome herdado de todo objeto, como `toString` ou `constructor`, quebrava
   com o stack do Node: o despacho passa a aceitar só os subcomandos próprios e responde "comando
   desconhecido".
+- **Segunda abertura no bloco gerenciado** (fatia `managed-block-second-opening`): um bloco com outra
+  abertura antes do seu fechamento passa a ser bloco sem fecho, no plano, no `.gitignore` e no arquivo
+  de instruções, em vez de ser lido e regravado com perda do texto entre as duas aberturas. O comando
+  que grava ou remove o bloco sai 1 até a correção à mão, também com duas aberturas sem texto entre elas.
+  Dois blocos completos seguidos continuam aceitos. O `uninstall` do escopo `project` passa a conferir o `.gitignore`
+  antes de remover qualquer coisa, como já fazia com o arquivo de instruções, e o `spec done` e o `spec progress --write`
+  recusam uma cerca de código dentro do bloco de progresso (`progress-block-fenced`).
 - O `spec validate` travava com o `05-execution.md` como FIFO e lançava erro com ele como diretório: a
   proveniência passa a ler sem seguir link e pula o que não é arquivo comum (CA-6).
 - O parser do plano lê plano com fim de linha CRLF: antes, num plano CRLF o marcador era reconhecido, mas

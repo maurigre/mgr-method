@@ -9,8 +9,8 @@
 import { Buffer } from "node:buffer";
 import path from "node:path";
 import { InvariantError, UsageError } from "../core/errors.js";
-import { markdownLines, rawMarkdownLines, withoutCr, withoutEveryCr } from "../core/markdown.js";
-import { locateBlock } from "../install/managed-block.js";
+import { FENCE, markdownLines, rawMarkdownLines, withoutCr, withoutEveryCr } from "../core/markdown.js";
+import { findBorders, locateBlock } from "../install/managed-block.js";
 import { FIELD, FORMAT_MARKER, PLAN_FILE, PROGRESS_BORDERS, PROGRESS_CLOSE, PROGRESS_OPEN, STATUS_DONE, insideProgress, parse, priorityLevel, progressItems, repeatedTasks } from "./plan-parser.js";
 import { DISK_QUERIES, readState } from "./local-copy.js";
 import { replaceFile } from "./replace-file.js";
@@ -34,6 +34,7 @@ export const REASONS = Object.freeze({
   planNotUtf8: "plan-not-utf8",
   taskDuplicated: "task-duplicated",
   blockMalformed: "progress-block-malformed",
+  blockFenced: "progress-block-fenced",
 });
 
 const TITLE = /^#\s/;
@@ -186,8 +187,9 @@ const refused = (reasons) => ({ outcome: "refused", reasons });
 
 // A block opened and never closed: writing over it would duplicate the border. It is a refusal, never an
 // exception, so `--json` answers it as any other (R1-P6 of the external review). The question goes to the
-// writer's own `locateBlock`, over the same lines `rewrite` gives it; the parser finds the borders with the
-// same `findBorders` (R2-S1), so both read a border ending in `\r\r\n` as no border.
+// writer's own `locateBlock`, over the same lines `rewrite` gives it, and it refuses a second opening too. The
+// parser finds the borders with the same `findBorders` (R2-S1): a border ending in `\r\r\n` after the opening
+// ends the search without closing the block, for the parser and the writer alike.
 function unclosedReasons(text, file) {
   try {
     locateBlock(rawMarkdownLines(text, PROGRESS_BORDERS), PROGRESS_BORDERS, file);
@@ -198,16 +200,28 @@ function unclosedReasons(text, file) {
   }
 }
 
-// A line that is a border followed by more than one `\r` is a border for neither the parser nor the writer
-// (R2-S1), so a write would add a new block and leave that line, and the old block, in the plan. It is refused
-// as the unclosed block is (class C4 of the external review).
+// A line that is a border followed by more than one `\r` neither opens nor closes a block, for the parser and the
+// writer alike (R2-S1). In the place of the opening, a write would add a new block and leave that line, and the old
+// block, in the plan. It is refused wherever it is outside a
+// fenced example, as the unclosed block is (class C4 of the external review).
 const nearBorder = (line) => withoutCr(line) !== withoutEveryCr(line) && PROGRESS_BORDERS.includes(withoutEveryCr(line));
 function malformedReasons(text, file) {
   return rawMarkdownLines(text, PROGRESS_BORDERS).some(nearBorder) ? [{ code: REASONS.blockMalformed, file }] : [];
 }
 
+// The MGR never writes a fence inside the progress block (`renderProgress`), so a fence line between the borders
+// is the person's text, or the border belongs to an example. The borders are the ones the parser finds; the fence
+// lines are read from the original text, because `rawMarkdownLines` blanks the fences outside the copied block.
+// Without both borders there is no block to check here.
+function fencedReasons(text, file) {
+  const { start, end } = findBorders(rawMarkdownLines(text, PROGRESS_BORDERS), PROGRESS_OPEN, PROGRESS_CLOSE);
+  if (end === -1) return [];
+  const inside = text.split("\n").slice(start + 1, end);
+  return inside.some((line) => FENCE.test(line)) ? [{ code: REASONS.blockFenced, file }] : [];
+}
+
 // Every reason the block cannot be written over.
-const blockReasons = (text, file) => [...unclosedReasons(text, file), ...malformedReasons(text, file)];
+const blockReasons = (text, file) => [...unclosedReasons(text, file), ...malformedReasons(text, file), ...fencedReasons(text, file)];
 
 // The decision of `spec done` over a plan already read as a regular file. `facts` is `{ taskId, text,
 // parsed, execution: { state, file, findings } }`, where `findings` are the `EXEC-*` of the log with the

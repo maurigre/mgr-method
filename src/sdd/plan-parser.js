@@ -72,8 +72,10 @@ export function parse(rawText) {
   // blanked, no final `\r` at all and the line numbers of the original. A CRLF plan once read as all `todo`,
   // because the field form ends in `$` (P1.19); a last line ending in a lone `\r` was a field for the writer
   // and not for the parser (class C4, review of P2.42). The borders of the progress block are the exception:
-  // they are found on the lines that keep their `\r`, so a border ending in `\r\r\n` is not a border. The
-  // format marker counts only outside the closed block, whose lines are the runtime's (DT-4).
+  // they are found on the lines that keep their `\r`. A border ending in `\r\r\n` does not open the block. After
+  // the opening it is not skipped: it interrupts the search and leaves the block without a closing line (`findBorders` in
+  // `src/install/managed-block.js`). The format marker counts only outside the closed block, whose lines
+  // are the runtime's (DT-4).
   const linhas = markdownLines(rawText, PROGRESS_BORDERS);
   const progress = parseProgress(linhas, findBorders(rawMarkdownLines(rawText, PROGRESS_BORDERS), PROGRESS_OPEN, PROGRESS_CLOSE));
   const marcador = linhas.filter((_, indice) => !insideProgress(progress, indice)).join("\n").match(FORMAT_MARKER);

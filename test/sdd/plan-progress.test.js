@@ -102,6 +102,14 @@ test("should give a plan the parser reads back with the task done and the block 
   assert.deepEqual(reparsed.progress.items.map(({ id, done, title }) => ({ id, title, done })), progressItems(reparsed.tasks));
 });
 
+test("should mark the task done when the only fences are outside a complete block", () => {
+  const example = ["```", "npm test", "```"].join("\n");
+  const text = PLAN.replace("Intro.", [example, OPEN, "- [ ] P0.1 — First", "- [ ] P0.2 — Second", CLOSE, "", example].join("\n"));
+  const decision = decide(text, "P0.1");
+  assert.equal(decision.outcome, "marked");
+  assert.equal(decision.text, text.replace("- [ ] P0.1", "- [x] P0.1").replace("- **status:** todo", "- **status:** done"));
+});
+
 const UNCLOSED = PLAN.replace("Intro.", `${OPEN}\n- [ ] P0.1 — First`);
 
 test("should throw managedBlockNoClosingLine naming the plan when the block is opened and never closed", () => {
@@ -186,6 +194,7 @@ const REASON_KEYS = {
   "plan-not-utf8": ["specDonePlanNotUtf8", ["specs/x/04-plan.md"]],
   "task-duplicated": ["specDoneTaskDuplicated", ["specs/x/04-plan.md", "P0.1"]],
   "progress-block-malformed": ["specDoneBlockMalformed", ["specs/x/04-plan.md"]],
+  "progress-block-fenced": ["specDoneBlockFenced", ["specs/x/04-plan.md"]],
 };
 
 test("should have one message key for every refusal code, and no key for a code that does not exist", () => {
@@ -330,3 +339,21 @@ test("should throw naming the task when the task is not in the plan", () => {
   assert.throws(() => blockClosed(parse(planOf(["P1.1", "done"])), "P9.9"), (error) =>
     error instanceof InvariantError && error.key === "specDoneUnknownTask" && error.params[0] === "P9.9");
 });
+
+const CLOSED_SECOND_BLOCK = `${OPEN}\n- [ ] P0.1 — First\n- [ ] P0.2 — Second\n${CLOSE}\n`;
+const MEASURED_CASE = PLAN.replace("# Plan\n", `# Plan\n${OPEN}\n`).concat(CLOSED_SECOND_BLOCK);
+const FENCED_EXAMPLE_WITH_CLOSING_BORDER = ["```markdown", CLOSE, "```", ""].join("\n");
+const MEASURED_CASE_WITH_EXAMPLE = PLAN.replace("# Plan\n", `# Plan\n${OPEN}\n${FENCED_EXAMPLE_WITH_CLOSING_BORDER}`).concat(CLOSED_SECOND_BLOCK);
+
+const UNCLOSED_TASK_CASES = [
+  ["the measured case", MEASURED_CASE],
+  ["the measured case with a fenced example glued to the first block", MEASURED_CASE_WITH_EXAMPLE],
+];
+
+for (const [name, text] of UNCLOSED_TASK_CASES) {
+  test(`should read every task between the two blocks and leave progress closed false for ${name}`, () => {
+    const parsed = parse(text);
+    assert.deepEqual(parsed.tasks.map((task) => task.id), ["P0.1", "P0.2"]);
+    assert.equal(parsed.progress.closed, false);
+  });
+}

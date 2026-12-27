@@ -1159,9 +1159,11 @@ async function cmdUpdate(flags, positional) {
 async function cmdUninstall(flags, positional) {
   const repo = path.resolve(positional[0] || ".");
   const scope = flags.scope || "project";
-  // O plano roda antes de qualquer remoção: a recusa (sem instalação ou manifesto recusado) sai
-  // pelo catch comum, e os caminhos ignorados são avisados antes da confirmação.
+  // The checks run before any removal: a refusal (no installation, a refused manifest, or a managed
+  // block with no closing line) leaves through the common catch, and the ignored paths are announced
+  // before the confirmation.
   const plan = installer.planUninstall(scope, repo);
+  if (scope === "project") planGitignore(repo);
   for (const item of plan.ignored) console.log(M.uninstallPathIgnored(item.path));
   const instrRemove = instructionsToRemove(repo, { scope, projectInstalled: Boolean(installer.detectPrior("project", repo)) });
   for (const { file } of instrRemove) console.log(M.instructionsToRemove(file));

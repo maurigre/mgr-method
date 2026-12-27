@@ -12,6 +12,8 @@ import { ROW_PROBLEM_CODES } from "../../src/sdd/execution-parser.js";
 const messages = getMessages("en");
 const PLAN_PATH = "specs/x/04-plan.md";
 const LOG_PATH = "specs/x/05-execution.md";
+const OPEN = "<!-- >>> mgr-progress >>> -->";
+const CLOSE = "<!-- <<< mgr-progress <<< -->";
 
 const PLAN = [
   "<!-- mgr-plan-format: 1 -->",
@@ -157,23 +159,31 @@ test("should answer a refusal with the JSON of the contract and exit 1", () => {
   });
 });
 
-const UNCLOSED = PLAN.replace("# Plan\n", "# Plan\n<!-- >>> mgr-progress >>> -->\n");
+const UNCLOSED = PLAN.replace("# Plan\n", `# Plan\n${OPEN}\n`);
 const repoWithUnclosed = () => repoWith((dir) => writeFileSync(path.join(dir, PLAN_PATH), UNCLOSED));
+const MEASURED_CASE = UNCLOSED.concat(`${OPEN}\n- [ ] P0.1 — First\n- [ ] P0.2 — Second\n${CLOSE}\n`);
+const UNCLOSED_CASES = [
+  ["the unclosed block", UNCLOSED],
+  ["the measured case in LF", MEASURED_CASE],
+  ["the measured case in CRLF", MEASURED_CASE.replaceAll("\n", "\r\n")],
+];
 
-test("should refuse the unclosed block with exit 1 and no write, in both commands", () => {
-  const root = repoWithUnclosed();
-  const cases = [
-    [specDone, ["x", "P0.1"], {}, messages.specDoneRefused("x", "P0.1")],
-    [specProgress, ["x"], { write: true }, messages.specProgressRefused("x")],
-  ];
-  for (const [command, positional, flags, header] of cases) {
-    const { exitCode, out, err } = run(command, root, positional, flags);
-    assert.equal(exitCode, 1);
-    assert.deepEqual(out, []);
-    assert.deepEqual(err, [messages.errorPrefix(header), messages.managedBlockNoClosingLine(PLAN_PATH)]);
-  }
-  assert.equal(planText(root), UNCLOSED);
-});
+for (const [description, plan] of UNCLOSED_CASES) {
+  test(`should refuse the unclosed block with exit 1 and no write, in both commands, for ${description}`, () => {
+    const root = repoWith((dir) => writeFileSync(path.join(dir, PLAN_PATH), plan));
+    const cases = [
+      [specDone, ["x", "P0.1"], {}, messages.specDoneRefused("x", "P0.1")],
+      [specProgress, ["x"], { write: true }, messages.specProgressRefused("x")],
+    ];
+    for (const [command, positional, flags, header] of cases) {
+      const { exitCode, out, err } = run(command, root, positional, flags);
+      assert.equal(exitCode, 1);
+      assert.deepEqual(out, []);
+      assert.deepEqual(err, [messages.errorPrefix(header), messages.managedBlockNoClosingLine(PLAN_PATH)]);
+    }
+    assert.equal(planText(root), plan);
+  });
+}
 
 test("should answer the unclosed block as a JSON refusal of spec done", () => {
   const root = repoWithUnclosed();
@@ -185,13 +195,15 @@ test("should answer the unclosed block as a JSON refusal of spec done", () => {
   assert.equal(planText(root), UNCLOSED);
 });
 
-test("should still list the progress of a plan whose block has no closing line when nothing is written", () => {
-  const root = repoWithUnclosed();
-  const { exitCode, out } = run(specProgress, root, ["x"]);
-  assert.equal(exitCode, 0);
-  assert.deepEqual(out, ["- [ ] P0.1 — First", "- [ ] P0.2 — Second"]);
-  assert.equal(planText(root), UNCLOSED);
-});
+for (const [description, plan] of UNCLOSED_CASES) {
+  test(`should still list the progress of a plan whose block has no closing line when nothing is written, for ${description}`, () => {
+    const root = repoWith((dir) => writeFileSync(path.join(dir, PLAN_PATH), plan));
+    const { exitCode, out } = run(specProgress, root, ["x"]);
+    assert.equal(exitCode, 0);
+    assert.deepEqual(out, ["- [ ] P0.1 — First", "- [ ] P0.2 — Second"]);
+    assert.equal(planText(root), plan);
+  });
+}
 
 test("should refuse spec done without the slug and the task, and spec progress without the slug", () => {
   const root = repoWith();
@@ -419,19 +431,29 @@ test("should refuse task-duplicated with exit 1 and no write, in both commands a
 });
 
 const NEAR_BORDER = PLAN.replace("# Plan\n", "# Plan\n<!-- >>> mgr-progress >>> -->\r\r\n");
+const FENCED_BLOCK = PLAN.replace("# Plan\n", `# Plan\n${OPEN}\n- [ ] P0.1 — First\n\`\`\`\n- [ ] P0.2 — Second\n${CLOSE}\n`);
 
-test("should refuse progress-block-malformed with exit 1 and no write, in both commands and both languages", () => {
-  const root = repoWith((dir) => writeFileSync(path.join(dir, PLAN_PATH), NEAR_BORDER));
-  for (const languageMessages of [messages, getMessages("pt-BR")]) {
-    const cases = [
-      [specDone, ["x", "P0.1"], {}, languageMessages.specDoneRefused("x", "P0.1")],
-      [specProgress, ["x"], { write: true }, languageMessages.specProgressRefused("x")],
-    ];
-    for (const [command, positional, flags, header] of cases) {
-      const { exitCode, err } = run(command, root, positional, flags, () => {}, languageMessages);
-      assert.equal(exitCode, 1);
-      assert.deepEqual(err, [languageMessages.errorPrefix(header), languageMessages.specDoneBlockMalformed(PLAN_PATH)]);
+const BLOCK_REFUSALS = [
+  ["progress-block-malformed", NEAR_BORDER, "specDoneBlockMalformed"],
+  ["progress-block-fenced", FENCED_BLOCK, "specDoneBlockFenced"],
+];
+
+for (const [code, plan, messageKey] of BLOCK_REFUSALS) {
+  test(`should refuse ${code} with exit 1 and no write, in both commands and both languages`, () => {
+    const root = repoWith((dir) => writeFileSync(path.join(dir, PLAN_PATH), plan));
+    for (const languageMessages of [messages, getMessages("pt-BR")]) {
+      const cases = [
+        [specDone, ["x", "P0.1"], {}, languageMessages.specDoneRefused("x", "P0.1")],
+        [specProgress, ["x"], { write: true }, languageMessages.specProgressRefused("x")],
+      ];
+      for (const [command, positional, flags, header] of cases) {
+        const { exitCode, err } = run(command, root, positional, flags, () => {}, languageMessages);
+        assert.equal(exitCode, 1);
+        assert.deepEqual(err, [languageMessages.errorPrefix(header), languageMessages[messageKey](PLAN_PATH)]);
+      }
     }
-  }
-  assert.equal(planText(root), NEAR_BORDER);
-});
+    const { out } = run(specDone, root, ["x", "P0.1"], { json: true });
+    assert.deepEqual(JSON.parse(out.join("\n")).reasons, [{ code, file: PLAN_PATH }]);
+    assert.equal(planText(root), plan);
+  });
+}

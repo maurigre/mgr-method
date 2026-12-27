@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { UsageError } from "../core/errors.js";
-import { withoutCr } from "../core/markdown.js";
+import { withoutCr, withoutEveryCr } from "../core/markdown.js";
 
 const lerTexto = (file) => (existsSync(file) ? readFileSync(file, "utf8") : null);
 
@@ -19,21 +19,26 @@ const depoisDoBloco = (linhas, end) => linhas.slice(end + 1).join("\n");
 // Terminador da linha de fecho, que o bloco substituído carregava. Só existe se há conteúdo depois.
 const terminadorDoFecho = (linhas, end) => (linhas[end].endsWith("\r") ? "\r\n" : "\n");
 
-// The borders in the lines, pure and without refusing: `start` is -1 when there is no opening, and `end` is
-// -1 when there is no closing after it. A line is a border when it equals the border without its final
-// `\r`. The plan parser reads the progress block with it, so the reader and the writer agree on a border in
-// `\r\r\n` (R2-S1 of the external review of task-progress-log). `core/markdown.js` repeats the comparison to
-// copy a contiguous block, because `core/` does not import from `install/`.
+// The borders in the lines, pure and without refusing: `start` is -1 when there is no opening. After the
+// opening, the next border decides: a closing ends the block, and `end` is its index; another opening, or a
+// border followed by more than one `\r`, leaves the block without a closing of its own, and `end` is -1, as
+// when there is no border at all. The text before a later closing may be the person's, and taking that closing
+// would rewrite it. The plan parser reads the progress block with it, so the reader and the writer agree on a
+// border in `\r\r\n` (R2-S1 of the external review of task-progress-log). `core/markdown.js` repeats the
+// comparison to copy a contiguous block, because `core/` does not import from `install/`.
 export function findBorders(lines, opening, closing) {
   const start = lines.findIndex((line) => withoutCr(line) === opening);
-  const end = start === -1 ? -1 : lines.findIndex((line, i) => i > start && withoutCr(line) === closing);
-  return { start, end };
+  if (start === -1) return { start, end: -1 };
+  const next = lines.findIndex((line, i) => i > start && [opening, closing].includes(withoutEveryCr(line)));
+  const closed = next !== -1 && withoutCr(lines[next]) === closing;
+  return { start, end: closed ? next : -1 };
 }
 
 /**
- * Posição do bloco nas linhas: `{ found: false }` ou `{ found: true, start, end }`. Bloco aberto e
- * sem fecho é recusado: acrescentar outro bloco por cima dele duplicaria a marca, e remover às cegas
- * apagaria linhas que não são do MGR.
+ * Position of the block in the lines: `{ found: false }` or `{ found: true, start, end }`. An opened block
+ * with no closing line is refused, and so is one with a second opening before its closing (see
+ * `findBorders`): adding another block over it would duplicate the mark, and removing it blindly would
+ * erase lines that are not MGR's.
  */
 export function locateBlock(lines, block, file) {
   const { start, end } = findBorders(lines, block[0], block[block.length - 1]);

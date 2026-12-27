@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
@@ -24,6 +24,7 @@ import {
 } from "../../src/install/prompts.js";
 import { instructions } from "../../src/commands/instructions.js";
 import { blockState } from "../../src/install/managed-block.js";
+import { GITIGNORE_BLOCK } from "../../src/install/gitignore.js";
 import { getMessages } from "../../src/core/messages.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
 
@@ -905,3 +906,150 @@ test("should refuse --json with exit 1 and a message naming the missing closing 
   assert.equal(err.length, 1);
   assert.ok(err[0].includes("has no closing line"));
 }));
+
+const GITIGNORE = ".gitignore";
+const [IGNORE_OPEN, ...IGNORE_REST] = GITIGNORE_BLOCK;
+const PERSON_LINE = "person-line/";
+const IGNORE_SECOND_OPENING = [IGNORE_OPEN, PERSON_LINE, ...GITIGNORE_BLOCK, ""].join("\n");
+const CLAUDE_SECOND_OPENING = [OPEN, "person line", ...BLOCO_CLAUDE, ""].join("\n");
+
+const uninstallProject = (repo, home, extra = []) =>
+  run(["uninstall", "--scope", "project", "-y", ...extra, repo], { cwd: repo, home });
+
+const installWithOpenGitignore = (repo, home) => {
+  const installation = instalar(repo, home, "claude-code");
+  assert.equal(installation.status, 0, saidaDe(installation));
+  const file = path.join(repo, GITIGNORE);
+  writeFileSync(file, IGNORE_SECOND_OPENING, "utf8");
+  return file;
+};
+
+const REFUSING_COMMANDS = {
+  install: { installed: false, execute: (repo, home) => instalar(repo, home, "claude-code") },
+  update: { installed: true, execute: (repo, home) => run(["update", "-y", repo], { cwd: repo, home }) },
+  "instructions write": {
+    installed: true,
+    execute: (repo, home) => runtime(path.join(repo, ...RUNTIME), ["instructions", "write", "--engine", "claude-code"], { cwd: repo, home }),
+  },
+  uninstall: { installed: true, execute: (repo, home) => uninstallProject(repo, home) },
+};
+
+for (const { command, name, shape, content } of [
+  { command: "install", name: GITIGNORE, shape: "a second opening", content: IGNORE_SECOND_OPENING },
+  { command: "update", name: GITIGNORE, shape: "a second opening", content: IGNORE_SECOND_OPENING },
+  { command: "uninstall", name: GITIGNORE, shape: "a second opening", content: IGNORE_SECOND_OPENING },
+  { command: "uninstall", name: GITIGNORE, shape: "no closing line", content: [IGNORE_OPEN, PERSON_LINE, ...IGNORE_REST.slice(0, -1), ""].join("\n") },
+  { command: "install", name: CLAUDE, shape: "a second opening", content: CLAUDE_SECOND_OPENING },
+  { command: "update", name: CLAUDE, shape: "a second opening", content: CLAUDE_SECOND_OPENING },
+  { command: "instructions write", name: CLAUDE, shape: "a second opening", content: CLAUDE_SECOND_OPENING },
+  { command: "uninstall", name: CLAUDE, shape: "a second opening", content: CLAUDE_SECOND_OPENING },
+]) {
+  test(`should refuse ${command} and keep the whole tree when ${name} has ${shape}`, comCasaERepo(({ repo, home }) => {
+    const { installed, execute } = REFUSING_COMMANDS[command];
+    criarConstituicao(repo);
+    if (installed) assert.equal(instalar(repo, home, "claude-code").status, 0);
+    const file = path.join(repo, name);
+    writeFileSync(file, content, "utf8");
+    const before = arvore(repo);
+
+    const refusal = execute(repo, home);
+
+    assert.equal(refusal.status, 1, saidaDe(refusal));
+    assert.ok(contem(saidaDe(refusal), abertoMensagem(file)), saidaDe(refusal));
+    assert.deepEqual(arvore(repo), before);
+  }));
+}
+
+test("should uninstall and keep the person line once the refused .gitignore is fixed by hand", comCasaERepo(({ repo, home }) => {
+  const file = installWithOpenGitignore(repo, home);
+  assert.equal(uninstallProject(repo, home).status, 1);
+  writeFileSync(file, [PERSON_LINE, ...GITIGNORE_BLOCK, ""].join("\n"), "utf8");
+
+  const removal = uninstallProject(repo, home);
+
+  assert.equal(removal.status, 0, saidaDe(removal));
+  assert.equal(existsSync(path.join(repo, ".mgr-core")), false);
+  assert.equal(readFileSync(file, "utf8"), `${PERSON_LINE}\n`);
+}));
+
+test("should not refuse a global uninstall because of the open block in the project .gitignore", comCasaERepo(({ repo, home }) => {
+  const installation = instalarGlobal(repo, home);
+  assert.equal(installation.status, 0, saidaDe(installation));
+  const file = path.join(repo, GITIGNORE);
+  writeFileSync(file, IGNORE_SECOND_OPENING, "utf8");
+
+  const removal = run(["uninstall", "--scope", "global", "-y", repo], { cwd: repo, home });
+
+  assert.equal(removal.status, 0, saidaDe(removal));
+  assert.equal(readFileSync(file, "utf8"), IGNORE_SECOND_OPENING);
+}));
+
+test("should uninstall a project without .gitignore and not create the file", comCasaERepo(({ repo, home }) => {
+  assert.equal(instalar(repo, home, "claude-code").status, 0);
+  const file = path.join(repo, GITIGNORE);
+  rmSync(file, { force: true });
+
+  const removal = uninstallProject(repo, home);
+
+  assert.equal(removal.status, 0, saidaDe(removal));
+  assert.equal(existsSync(file), false);
+}));
+
+const keepAsIs = () => {};
+
+for (const { state, code, prepare, lock, unlock, skip } of [
+  {
+    state: "a directory",
+    code: "EISDIR",
+    prepare: (file) => {
+      rmSync(file, { force: true });
+      mkdirSync(file);
+    },
+    lock: keepAsIs,
+    unlock: keepAsIs,
+    skip: false,
+  },
+  {
+    state: "unreadable",
+    code: "EACCES",
+    prepare: keepAsIs,
+    lock: (file) => chmodSync(file, 0o000),
+    unlock: (file) => chmodSync(file, 0o644),
+    skip: process.getuid?.() === 0,
+  },
+]) {
+  test(`should refuse uninstall before removing anything when .gitignore is ${state}`, { skip }, comCasaERepo(({ repo, home }) => {
+    assert.equal(instalar(repo, home, "claude-code").status, 0);
+    const file = path.join(repo, GITIGNORE);
+    prepare(file);
+    const before = arvore(repo);
+    lock(file);
+    let removal;
+    try {
+      removal = uninstallProject(repo, home);
+    } finally {
+      unlock(file);
+    }
+
+    assert.equal(removal.status, 1, saidaDe(removal));
+    assert.ok(contem(saidaDe(removal), code), saidaDe(removal));
+    assert.equal(existsSync(file), true);
+    assert.deepEqual(arvore(repo), before);
+  }));
+}
+
+for (const { language, other } of [
+  { language: "en", other: "pt-BR" },
+  { language: "pt-BR", other: "en" },
+]) {
+  test(`should refuse uninstall for the open .gitignore block only in ${language}`, comCasaERepo(({ repo, home }) => {
+    const file = installWithOpenGitignore(repo, home);
+
+    const removal = uninstallProject(repo, home, ["--user-language", language]);
+
+    const output = saidaDe(removal);
+    assert.equal(removal.status, 1, output);
+    assert.ok(contem(output, getMessages(language).managedBlockNoClosingLine(file)), output);
+    assert.equal(contem(output, getMessages(other).managedBlockNoClosingLine(file)), false, output);
+  }));
+}

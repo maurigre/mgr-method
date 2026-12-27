@@ -188,3 +188,49 @@ test("should report no-file when removing a block from a missing file", () => {
 test("should return found false without markers instead of null", () => {
   assert.deepEqual(locateBlock(["antes", "depois"], BLOCO, "x"), { found: false });
 });
+
+const CLOSING = BLOCO[3];
+const WITHOUT_OWN_CLOSING = [
+  ["a second opening, in LF", `${ABERTURA}\nperson line\n${ABERTURA}\nline one\n${CLOSING}\n`],
+  ["a second opening, in CRLF", `${ABERTURA}\r\nperson line\r\n${ABERTURA}\r\nline one\r\n${CLOSING}\r\n`],
+  ["two openings glued together", `${ABERTURA}\n${ABERTURA}\n${CLOSING}\n`],
+  ["a second opening followed by two carriage returns", `${ABERTURA}\nperson line\n${ABERTURA}\r\r\nline one\n${CLOSING}\n`],
+  ["a closing followed by two carriage returns and a complete block below", `${ABERTURA}\nline one\n${CLOSING}\r\r\n${ABERTURA}\nline two\n${CLOSING}\n`],
+  ["a closing followed by two carriage returns and a loose closing below", `${ABERTURA}\nline one\n${CLOSING}\r\r\nperson line\n${CLOSING}\n`],
+];
+
+for (const [name, original] of WITHOUT_OWN_CLOSING) {
+  test(`should refuse to read, write and remove the block and keep the file byte for byte with ${name}`, () => {
+    const { dir, file } = comArquivo(original);
+    try {
+      for (const operation of [blockState, writeBlock, removeBlock]) {
+        assert.throws(() => operation(file, BLOCO), { message: MSG_SEM_FECHO(file) }, operation.name);
+      }
+      assert.equal(ler(file), original);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+const AFTER_THE_BLOCK = [
+  ["a second complete block", `${[ABERTURA, "second one", "second two", CLOSING].join("\n")}\n`],
+  ["a loose opening", `${ABERTURA}\nloose\n`],
+];
+
+for (const [name, rest] of AFTER_THE_BLOCK) {
+  test(`should change only the first block when writing and removing with ${name} after it`, () => {
+    const original = `${[ABERTURA, "old line", CLOSING].join("\n")}\nbetween\n${rest}`;
+    const { dir, file } = comArquivo(original);
+    try {
+      writeBlock(file, BLOCO);
+      assert.equal(ler(file), `${BLOCO.join("\n")}\nbetween\n${rest}`);
+
+      writeFileSync(file, original, "utf8");
+      assert.deepEqual(removeBlock(file, BLOCO), { outcome: "removed", file });
+      assert.equal(ler(file), `between\n${rest}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}

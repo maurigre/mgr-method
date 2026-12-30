@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { getMessages } from "../../src/core/messages.js";
+import { INTENTS } from "../../src/core/catalog.js";
 import { runMgr, tempOutsideGit as tempOutsideGitIn } from "../helpers/cli.js";
 
 const msg = getMessages("en");
@@ -32,21 +33,21 @@ function assertRefused(run, message, { beforeBanner = true } = {}) {
 }
 
 test("should refuse the bare --effort flag and write nothing", () => {
-  assertRefused(install(["--engine", "claude-code", "--effort", "max"]), msg.effortFlagBare(LEVELS));
+  assertRefused(install(["--engine", "claude-code", "--effort", "max"]), msg.effortFlagBare(LEVELS, INTENTS));
 });
 
 test("should refuse the bare --model flag and write nothing", () => {
-  assertRefused(install(["--engine", "claude-code", "--model", "opus"]), msg.modelFlagBare());
+  assertRefused(install(["--engine", "claude-code", "--model", "opus"]), msg.modelFlagBare(INTENTS));
 });
 
 test("should report the bare --model refusal before the bare --effort one", () => {
-  assertRefused(install(["--engine", "claude-code", "--model", "opus", "--effort", "max"]), msg.modelFlagBare());
+  assertRefused(install(["--engine", "claude-code", "--model", "opus", "--effort", "max"]), msg.modelFlagBare(INTENTS));
 });
 
 test("should refuse the bare --effort flag even when a per-intent effort flag is present", () => {
   assertRefused(
     install(["--engine", "claude-code", "--effort", "max", "--effort-review", "max"]),
-    msg.effortFlagBare(LEVELS),
+    msg.effortFlagBare(LEVELS, INTENTS),
   );
 });
 

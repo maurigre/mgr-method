@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execute, planInstall, update } from "../../src/install/installer.js";
-import { PERSONAL_KEYS, TEAM_KEYS, misplacedTeamKeys, previewPlan, readAgents, readInitials, readPersonal, writeInitials, writePersonal } from "../../src/plugins/registry.js";
+import { PERSONAL_KEYS, TEAM_KEYS, misplacedTeamKeys, previewPlan, readAgents, readContextCeiling, readIdleCompactionOwnership, readInitials, readPersonal, readSessionPolicy, writeIdleCompactionOwnership, writeInitials, writePersonal } from "../../src/plugins/registry.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
 
 const diretorioTemporario = () => tempDir("mgr-config-layers-");
@@ -99,10 +99,10 @@ test("should refuse an empty or non-string projectId on read and on write", () =
 });
 
 test("should fix the team and personal key lists of DT-2", () => {
-  assert.deepEqual([...PERSONAL_KEYS], ["projectId", "initials", "externalReviewConsent"]);
+  assert.deepEqual([...PERSONAL_KEYS], ["projectId", "initials", "externalReviewConsent", "idleCompactionWritten"]);
   assert.deepEqual([...TEAM_KEYS].sort(), [
-    "agents", "architecture", "detectionMode", "externalReview", "language", "lawsPreamble", "origin", "registries", "reviewGate", "runtimeVersioning",
-    "userLanguage",
+    "agents", "architecture", "context", "detectionMode", "externalReview", "language", "lawsPreamble", "origin", "registries", "reviewGate", "runtimeVersioning",
+    "session", "userLanguage",
   ]);
 });
 
@@ -714,4 +714,103 @@ test("should return the previous initials as a state when overwriting them", () 
   writeInitials(core, "mr");
 
   assert.deepEqual(writeInitials(core, "abcd").before, { state: "recorded", initials: "mr" });
+});
+
+test("should default idleCompaction to disable when session is absent or has no such key", () => {
+  assert.deepEqual(readSessionPolicy({}), { idleCompaction: "disable" });
+  assert.deepEqual(readSessionPolicy({ session: {} }), { idleCompaction: "disable" });
+});
+
+test("should accept disable and keep as idleCompaction values", () => {
+  assert.deepEqual(readSessionPolicy({ session: { idleCompaction: "disable" } }), { idleCompaction: "disable" });
+  assert.deepEqual(readSessionPolicy({ session: { idleCompaction: "keep" } }), { idleCompaction: "keep" });
+});
+
+test("should refuse any other idleCompaction value and name the key", () => {
+  for (const value of ["auto", "", "Keep", 0, 1, true, null, {}, []]) {
+    assert.throws(() => readSessionPolicy({ session: { idleCompaction: value } }), /invalid session\.idleCompaction/);
+  }
+});
+
+test("should refuse a session that is not an object", () => {
+  assert.throws(() => readSessionPolicy({ session: "keep" }), /invalid session/);
+});
+
+test("should read the context ceiling as absent when not set", () => {
+  assert.deepEqual(readContextCeiling({}), { state: "absent" });
+  assert.deepEqual(readContextCeiling({ context: {} }), { state: "absent" });
+});
+
+test("should accept a positive safe integer as the context ceiling", () => {
+  assert.deepEqual(readContextCeiling({ context: { ceilingTokens: 307000 } }), { state: "set", tokens: 307000 });
+  assert.deepEqual(readContextCeiling({ context: { ceilingTokens: 1 } }), { state: "set", tokens: 1 });
+  assert.deepEqual(readContextCeiling({ context: { ceilingTokens: Number.MAX_SAFE_INTEGER } }), { state: "set", tokens: Number.MAX_SAFE_INTEGER });
+});
+
+test("should refuse a context ceiling that is zero, negative, fractional, text, null, object or unsafe", () => {
+  for (const value of [0, -1, 1.5, "307000", null, {}, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => readContextCeiling({ context: { ceilingTokens: value } }), /invalid context\.ceilingTokens: .* \(expected a positive integer\)/);
+  }
+});
+
+test("should refuse a context that is not an object", () => {
+  assert.throws(() => readContextCeiling({ context: 307000 }), /invalid context/);
+});
+
+test("should read idle compaction ownership as false when config.local.json is absent", () => {
+  assert.equal(readIdleCompactionOwnership(diretorioTemporario()), false);
+});
+
+test("should record idle compaction ownership and read it back", () => {
+  const core = diretorioTemporario();
+  writeIdleCompactionOwnership(core, true);
+  assert.equal(readIdleCompactionOwnership(core), true);
+  assert.deepEqual(JSON.parse(readFileSync(path.join(core, "config.local.json"), "utf8")), { idleCompactionWritten: true });
+});
+
+test("should clear idle compaction ownership when written is truthy but not true", () => {
+  const core = diretorioTemporario();
+  writeIdleCompactionOwnership(core, true);
+  writeIdleCompactionOwnership(core, "yes");
+  assert.equal(readIdleCompactionOwnership(core), false);
+});
+
+test("should remove idle compaction ownership and the ownership key when it was the only entry", () => {
+  const core = diretorioTemporario();
+  writeIdleCompactionOwnership(core, true);
+  writeIdleCompactionOwnership(core, false);
+  assert.equal(readIdleCompactionOwnership(core), false);
+  assert.deepEqual(JSON.parse(readFileSync(path.join(core, "config.local.json"), "utf8")), {});
+});
+
+test("should not create config.local.json when clearing ownership that was never written", () => {
+  const core = diretorioTemporario();
+  writeIdleCompactionOwnership(core, false);
+  assert.equal(existsSync(path.join(core, "config.local.json")), false);
+});
+
+test("should preserve the other keys of config.local.json when writing and clearing ownership", () => {
+  const core = diretorioTemporario();
+  const file = path.join(core, "config.local.json");
+  writeFileSync(file, JSON.stringify({ projectId: "abc123", initials: "mr" }), "utf8");
+
+  writeIdleCompactionOwnership(core, true);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { projectId: "abc123", initials: "mr", idleCompactionWritten: true });
+
+  writeIdleCompactionOwnership(core, false);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { projectId: "abc123", initials: "mr" });
+});
+
+test("should not read ownership from a session section of the local file", () => {
+  const core = diretorioTemporario();
+  writeFileSync(path.join(core, "config.local.json"), JSON.stringify({ session: { idleCompactionWritten: true } }), "utf8");
+  assert.equal(readIdleCompactionOwnership(core), false);
+});
+
+test("should treat a session section in the local file as a team key and keep the ownership key personal", () => {
+  const core = diretorioTemporario();
+  writeFileSync(path.join(core, "config.local.json"), JSON.stringify({ session: { idleCompaction: "keep" }, idleCompactionWritten: true }), "utf8");
+  const personal = readPersonal(core);
+  assert.deepEqual(personal.ignoredTeam, ["session"]);
+  assert.deepEqual(personal.ignoredUnknown, []);
 });

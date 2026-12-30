@@ -2,9 +2,9 @@
 // review-proof-by-hash). This part is pure: the bytes of the proof go in and its state comes out.
 import path from "node:path";
 import { HEX64, OID, caminhoSeguro, conferirObjeto, decodePaths, ehUtf8, reviewedPaths, sha256 } from "./external-review.js";
-import { DISK_QUERIES, ancestorsOf, lookupUnlessChanged, readEntry, readState } from "./local-copy.js";
+import { DISK_QUERIES, UNREADABLE_STATES, lookupUnlessChanged, readEntry } from "./local-copy.js";
 import { readPlan, slugRefusals } from "./plan-progress.js";
-import { replaceFile } from "./replace-file.js";
+import { replaceFile, replaceTarget } from "./replace-file.js";
 import { SPECS_DIR } from "./artifacts.js";
 
 export const INTERNAL_REVIEW_FILE = "internal-review.json";
@@ -234,26 +234,30 @@ const sameIdentity = (left, right) => left.dev === right.dev && left.ino === rig
 const statOf = (absolute, reads) => lookupUnlessChanged(() => reads.lstat(absolute));
 const usableStat = (outcome) => outcome.kind === "value";
 
-// R2, the same for both commands: the proof by `readState`. Absent is no entry yet; any other state but a valid
-// regular file is `internal-review-invalid` with its state or its field, never read as absent (DT-4, DT-6).
+// R2, the same for both commands: the proof by `replaceTarget`. Absent is no entry yet; a proof that cannot be
+// read or parsed is `internal-review-invalid` with its state or its field, never read as absent (DT-4, DT-6). An
+// absent proof whose folders are no longer in place is still no entry, marked for the write to refuse.
 function proofOf(repo, slug, reads) {
   const file = path.posix.join(SPECS_DIR, slug, INTERNAL_REVIEW_FILE);
-  const read = readState(repo, file, { disk: reads });
-  if (read.state === "absent") return { file, absent: true, entries: [] };
-  if (read.state !== "regular") return { refused: [{ code: REVIEWED_REASONS.internalReviewInvalid, file, state: read.state }] };
-  const parsed = parseInternalReview(read.content, slug);
+  const target = replaceTarget(repo, file, reads);
+  if (target.state === "refused") {
+    return UNREADABLE_STATES.includes(target.code)
+      ? { refused: [{ code: REVIEWED_REASONS.internalReviewInvalid, file, state: target.code }] }
+      : { file, ancestorsChanged: true, entries: [] };
+  }
+  const { ancestors, original } = target;
+  if (target.state === "absent") return { file, ancestors, original, entries: [] };
+  const parsed = parseInternalReview(target.content, slug);
   if (parsed.state === "invalid") return { refused: [{ code: REVIEWED_REASONS.internalReviewInvalid, file, detail: parsed.detail }] };
-  return { file, absent: false, ancestors: read.ancestors, original: { kind: "file", content: read.content }, entries: parsed.review.entries };
+  return { file, ancestors, original, entries: parsed.review.entries };
 }
 
-// R2 for the write of `spec reviewed`: a proof never overwritten when invalid (DT-4) and, when absent, the
-// ancestors taken right after, so the write rereads them by identity; a folder that changed in between refuses.
+// R2 for the write of `spec reviewed`: a proof never overwritten when invalid (DT-4) and, when absent, with the
+// ancestors taken right after the read, so the write rereads them by identity; a folder that changed in between
+// refuses.
 function readProof(repo, slug, reads) {
   const proof = proofOf(repo, slug, reads);
-  if (proof.refused || !proof.absent) return proof;
-  const ancestors = ancestorsOf(repo, proof.file, reads);
-  if (ancestors.state !== "clear") return { refused: [{ code: REVIEWED_REASONS.internalReviewChanged, file: proof.file }] };
-  return { ...proof, ancestors: ancestors.ids, original: { kind: "absent" } };
+  return proof.ancestorsChanged ? { refused: [{ code: REVIEWED_REASONS.internalReviewChanged, file: proof.file }] } : proof;
 }
 
 // Step 5: a work tree whose root is the root of the MGR, compared by identity (`dev:ino` of the `lstat`), so the

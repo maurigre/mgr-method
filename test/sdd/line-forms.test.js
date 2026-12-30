@@ -8,7 +8,7 @@ import * as specParser from "../../src/sdd/spec-parser.js";
 
 const { CRITERION, FORMAT_MARKER: SPEC_MARKER, INPUT, NO_INPUTS, PREMISE, STATE, parse } = specParser;
 const { FIELD, FORMAT_MARKER: PLAN_MARKER, TASK_HEADER } = planParser;
-const { COST_ROW, FORMAT_MARKER: LOG_MARKER, SECTION_HEADING, TABLE_ROW } = executionParser;
+const { COST_ROW, COST_SECTION, FORMAT_MARKER: LOG_MARKER, SECTION_HEADING, TABLE_ROW } = executionParser;
 const { SECTION_END } = sddCheck;
 
 const NBSP = "\u00a0";
@@ -169,6 +169,16 @@ const TABLE = [
   ]),
   ...headings(SECTION_HEADING, "Title", [1, 2]),
   ...truncated(SECTION_HEADING, "## Title", "#"),
+
+  ...indented(COST_SECTION, "## Custo de comissão", [true, true, true, true, NO_MATCH]),
+  ...rows(COST_SECTION, [
+    ["without the accent", "## Custo de comissao", true],
+    ["tab after the hashes", "##\tCusto de comissão", true],
+    ["trailing spaces", "## Custo de comissão  ", true],
+    ["three hashes", "### Custo de comissão", NO_MATCH],
+    ["text after the title", "## Custo de comissão extra", NO_MATCH],
+    ["tab indent", "\t## Custo de comissão", NO_MATCH],
+  ]),
 
   ...indented(TABLE_ROW, "| a |", [true, true, true, true, NO_MATCH]),
   ...rows(TABLE_ROW, [

@@ -267,21 +267,45 @@ NEVER ask to "summarize the conversation", NEVER accept the tool's automatic com
 NEVER trade structured context for prose. ALWAYS archive raw facts to files and keep a
 cross-reference.
 
-### L3.3 — Archive at 75% of the window `[All]`
+### L3.3 — Archive at the end of a block, at the runtime ceiling, or at 75% of the window `[All]`
 
-Archive E→`05-execution.md` (a structured block per task: what was done, files, decisions) and
-F→`.specs-cache/<feature>/logs/`, replacing them in context with a short reference. **Validate
-that S/A/B remain intact.**
+Archive on the FIRST of three triggers: the last task of a priority block was marked `done`; the
+context that `spec done` reports, measured from the transcript, reached the runtime ceiling
+(the value the project fixed in its config, or else the engine's compaction point, from the user's
+setting or the documented default, minus one task's margin when it fits); or the context passed 75%
+of the window, which stays in force for windows smaller than the ceiling. When neither the runtime
+nor the tool gives a real count, archive by event (`L3.8`). Archive E→`05-execution.md` (a
+structured block per task: what was done, files,
+decisions) and F→`.specs-cache/<feature>/logs/`, replacing them in context with a short reference.
+**Validate that S/A/B remain intact.**
 
 **Size estimate:** 1 character ≈ 0.25 token + 20% buffer; if the tool exposes a real count, use it.
 Imprecision is acceptable — the 75% threshold has margin.
 
-### L3.4 — Hand-off at ~95% `[All]`
+### L3.4 — Hand-off at the end of a block, at the runtime ceiling, or at ~95% `[All]`
 
-If still >75% or ~95% of the hard limit: generate `/specs/<slug>/.handoff.md` with the
+The hand-off is due on the FIRST of three triggers: the end of a block (reason `block-end`, after the
+block checkpoint, which stays blocking), the ceiling reported by `spec done` (reason `ceiling`), or
+~95% of the hard limit (or still >75% after archiving). For `block-end` and `ceiling` it comes once the
+task that just closed is recorded, never in the middle of a task; for the third trigger it is written
+as soon as it is reached, even in the middle of a task. Generate `/specs/<slug>/.handoff.md` with the
 state (done/missing), pending tasks, decisions, modified uncommitted files, next task and
-resumption instructions; end the session. On resumption, **load only S/A/B(pending)/D — never
-archived E/F**.
+resumption instructions.
+
+Writing the hand-off and ending the session are two decisions. The hand-off is written in every row
+below, and again at the next trigger when the session went on; whether the session ends depends on
+the situation:
+
+| Situation | Hand-off written | Session ends |
+|---|---|---|
+| End of a block, context `measured` below the ceiling | yes | no: go on in this session, after the block checkpoint |
+| Ceiling reached, with or without the end of a block | yes | yes |
+| End of a block, context not measured (`unavailable`, `ambiguous`, `failed`) or measured with no ceiling | yes | yes |
+| ~95% of the hard limit, or still >75% after archiving | yes | yes |
+
+For `block-end` and `ceiling`, `spec done` reports the decision in `handoff.endSession` and its
+sentence says it; the window-percentage trigger ends the session whatever that field said. On
+resumption, **load only S/A/B(pending)/D — never archived E/F**.
 
 ### L3.5 — Raw output admission lock `[All]`
 
@@ -302,7 +326,12 @@ authorizes supposing**.
 ### L3.8 — Event trigger when there is no real count `[Executor]`
 
 If the tool does not expose a real window count, archive by event rather than by estimate: at the
-end of each priority block and every N tasks.
+end of each priority block and every N tasks. This is the case when `spec done` reports the context
+as `unavailable` (nothing to measure, with its `reason`), `ambiguous` (more than one transcript in
+the same window, none chosen) or `failed` (the transcripts could not be listed or read): only a
+`measured` context can reach the ceiling, so the ceiling trigger gives no reason then, and the
+trigger goes back to the end of the block and to this law. With no measurement, the end of a block
+ends the session (`L3.4`): write the hand-off and go on in a new one.
 
 ---
 

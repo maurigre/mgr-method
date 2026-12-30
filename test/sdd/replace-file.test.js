@@ -2,8 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { replaceFile } from "../../src/sdd/replace-file.js";
-import { ancestorsOf } from "../../src/sdd/local-copy.js";
+import { Buffer } from "node:buffer";
+import { replaceFile, replaceTarget } from "../../src/sdd/replace-file.js";
+import { DISK_QUERIES, ancestorsOf } from "../../src/sdd/local-copy.js";
 import { failingAt } from "../helpers/disk-faults.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
 
@@ -61,6 +62,63 @@ for (const [description, create, observe, expected] of CREATED_IN_BETWEEN) {
     assert.deepEqual(readdirSync(path.join(repo, "specs", "x")), ["internal-review.json"]);
   });
 }
+
+test("should target a regular file with its content as the original and the identity of its ancestors", () => {
+  const repo = repoWithFeatureFolder();
+  writeFileSync(path.join(repo, FILE), TEXT);
+  const content = Buffer.from(TEXT);
+  assert.deepEqual(replaceTarget(repo, FILE), {
+    state: "regular", content, original: { kind: "file", content }, ancestors: ancestorsOf(repo, FILE).ids,
+  });
+});
+
+test("should target an absent file with the identity of its ancestors", () => {
+  const repo = repoWithFeatureFolder();
+  assert.deepEqual(replaceTarget(repo, FILE), {
+    state: "absent", original: { kind: "absent" }, ancestors: ancestorsOf(repo, FILE).ids,
+  });
+});
+
+test("should refuse the target as ancestor-absent when a folder above an absent file does not exist", () => {
+  assert.deepEqual(replaceTarget(tempDir("replace-file-"), FILE), { state: "refused", code: "ancestor-absent" });
+});
+
+const FOLDER_AFTER_ABSENT_READ = 8;
+const LOST_ANCESTORS = [
+  ["ancestor-denied", "EACCES"],
+  ["ancestor-blocked", "ENOENT"],
+];
+
+for (const [code, diskCode] of LOST_ANCESTORS) {
+  test(`should refuse the target as ${code} when the folder changes after the file was read as absent`, () => {
+    const repo = repoWithFeatureFolder();
+    const { disk } = failingAt(FOLDER_AFTER_ABSENT_READ, diskCode);
+    assert.deepEqual(replaceTarget(repo, FILE, disk), { state: "refused", code });
+  });
+}
+
+const UNREADABLE_TARGETS = [
+  ["unexpected-type", "a directory", (repo) => mkdirSync(path.join(repo, FILE))],
+  ["unexpected-type", "a symbolic link", (repo) => symlinkSync("elsewhere", path.join(repo, FILE))],
+  ["ancestor-swapped", "behind a linked folder", (repo) => {
+    renameSync(path.join(repo, "specs", "x"), path.join(repo, "specs", "y"));
+    symlinkSync("y", path.join(repo, "specs", "x"));
+  }],
+];
+
+for (const [code, description, create] of UNREADABLE_TARGETS) {
+  test(`should refuse the target as ${code} when it is ${description}`, () => {
+    const repo = repoWithFeatureFolder();
+    create(repo);
+    assert.deepEqual(replaceTarget(repo, FILE), { state: "refused", code });
+  });
+}
+
+test("should refuse the target as no-permission when the read is denied", () => {
+  const repo = repoWithFeatureFolder();
+  const disk = { ...DISK_QUERIES, lstat: failing("EACCES") };
+  assert.deepEqual(replaceTarget(repo, FILE, disk), { state: "refused", code: "no-permission" });
+});
 
 const WRITES = [
   ["writeFileSync", { writeFileSync: failing("ENOSPC") }, "ENOSPC"],

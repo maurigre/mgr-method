@@ -8,10 +8,10 @@
 // status line and the block stays byte for byte.
 import { Buffer } from "node:buffer";
 import path from "node:path";
-import { UsageError } from "../core/errors.js";
+import { InvariantError, UsageError } from "../core/errors.js";
 import { FENCE, markdownLines, rawMarkdownLines, withoutCr, withoutEveryCr } from "../core/markdown.js";
 import { findBorders, locateBlock } from "../install/managed-block.js";
-import { FIELD, FORMAT_MARKER, PLAN_FILE, PROGRESS_BORDERS, PROGRESS_CLOSE, PROGRESS_OPEN, STATUS_DONE, insideProgress, parse, progressItems, repeatedTasks } from "./plan-parser.js";
+import { FIELD, FORMAT_MARKER, PLAN_FILE, PROGRESS_BORDERS, PROGRESS_CLOSE, PROGRESS_OPEN, STATUS_DONE, insideProgress, parse, priorityLevel, progressItems, repeatedTasks } from "./plan-parser.js";
 import { DISK_QUERIES, readState } from "./local-copy.js";
 import { replaceFile } from "./replace-file.js";
 import { ARCHIVE_DIR, SPECS_DIR, featureEntries } from "./artifacts.js";
@@ -141,6 +141,31 @@ export function markDone(text, parsed, taskId, { file = PLAN_FILE } = {}) {
 // The plan with only the block regenerated from the status (`spec progress --write`).
 export function regenerateProgress(text, parsed, { file = PLAN_FILE } = {}) {
   return rewrite(text, parsed.tasks, file);
+}
+
+// DT-4: the block of `taskId` is closed when every task with the same priority level is `done`, as `parsed`
+// reads them. The block is named by its level, `P<n>`. An unknown task is a caller error, thrown: when its level
+// has no task at all, `every` over an empty list would report the block closed.
+export function blockClosed(parsed, taskId) {
+  if (!parsed.tasks.some((task) => task.id === taskId)) throw new InvariantError("specDoneUnknownTask", [taskId]);
+  const level = priorityLevel(taskId);
+  const sameBlock = parsed.tasks.filter((task) => priorityLevel(task.id) === level);
+  return { closed: sameBlock.every((task) => task.status === STATUS_DONE), block: `P${level}` };
+}
+
+// DT-4 of process-token-economy: the hand-off is due at the end of a block (`block-end`) and when the measured
+// context reached the ceiling (`ceiling`), in this order. Only a `measured` context can reach the ceiling; any other
+// state gives no reason. `block` is set only with `block-end`. `planText` must already carry the task marked `done`,
+// so the block is judged on the status the command just wrote.
+// DT-23: `endSession` is true at the ceiling, and at the end of a block whenever the context is not measured with
+// an integer ceiling; a block end under a measured context below the ceiling keeps the session open.
+export function handoffDecision({ planText, taskId, context }) {
+  const { closed, block } = blockClosed(parse(planText), taskId);
+  const measuredWithCeiling = context.state === "measured" && Number.isInteger(context.ceiling);
+  const atCeiling = measuredWithCeiling && context.tokens >= context.ceiling;
+  const reasons = [...(closed ? ["block-end"] : []), ...(atCeiling ? ["ceiling"] : [])];
+  const endSession = atCeiling || (closed && !measuredWithCeiling);
+  return { due: reasons.length > 0, reasons, endSession, ...(closed ? { block } : {}) };
 }
 
 function dependencyReasons(parsed, task) {

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { collectInstallAnswers, CANCELLED } from "../../src/install/prompts.js";
 import { getMessages } from "../../src/core/messages.js";
 import { parseArgs, resolveModelFlags } from "../../src/core/cli-args.js";
+import { INTENTS } from "../../src/core/catalog.js";
 
 const msg = getMessages("en");
 
@@ -72,7 +73,7 @@ test("should record nothing for other with empty text", async () => {
   });
   const out = await collectInstallAnswers(ask, jaRespondido(["claude-code"]), opcoesSemDefault);
 
-  assert.equal(chamadas.filter((c) => c.tipo === "text").length, 3, "um identificador por intenção");
+  assert.equal(chamadas.filter((c) => c.tipo === "text").length, INTENTS.length, "um identificador por intenção");
   assert.deepEqual(out.models, {});
 });
 

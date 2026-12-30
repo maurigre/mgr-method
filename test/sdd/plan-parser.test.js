@@ -122,6 +122,21 @@ test("os planos reais continuam sem estado declarado — a chave é nova", () =>
   assert.ok(semEstado, "nenhuma fixture usa `status`, então o parse delas não pode ter mudado");
 });
 
+test("should read a declared determined value and mark it as declared", () => {
+  const [task] = parse("### P0.1 — x\n- **determined:** decisao\n").tasks;
+  assert.deepEqual([task.determined, task.determinedDeclared], ["decisao", true]);
+});
+
+test("should default determined to empty and undeclared when the field is absent", () => {
+  const [task] = parse("### P0.1 — x\n- **done_when:** ok\n").tasks;
+  assert.deepEqual([task.determined, task.determinedDeclared], ["", false]);
+});
+
+test("should keep the determined value raw, without validating it against a vocabulary", () => {
+  const [task] = parse("### P0.1 — x\n- **determined:** Decisão livre\n").tasks;
+  assert.equal(task.determined, "Decisão livre");
+});
+
 test("should not declare the format from a marker spread over several lines", () => {
   for (const marker of ["<!--\nmgr-plan-format: 1 -->", "<!-- mgr-plan-format:\n1 -->", "<!-- mgr-plan-format: 1\n-->"]) {
     assert.deepEqual(parse(novo.replace("<!-- mgr-plan-format: 1 -->", marker)).format, { declared: false, version: 0 });

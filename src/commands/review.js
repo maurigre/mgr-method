@@ -205,6 +205,7 @@ export function gitComLog(git, io, M, out = io.out) {
     head: comLog("rev-parse HEAD", git.head),
     dirty: comLog("status --porcelain", git.dirty),
     changedFiles: comLog("diff --name-only", git.changedFiles),
+    filesSince: comLog("diff --name-only", git.filesSince),
     treeAt: comLog("ls-tree -r", git.treeAt),
     // Sem oid pedido a borda não roda o git; anunciar a chamada seria afirmar o que não aconteceu (LOG-2).
     objects: (cwd, oids) => (oids.length ? comLog("cat-file --batch", git.objects)(cwd, oids) : git.objects(cwd, oids)),

@@ -18,15 +18,18 @@ test("should tell spec-execute to regenerate the progress block after editing th
   assert.ok(SPEC_EXECUTE.includes("`node {{MGR_RUNTIME}} spec progress <slug> --write`"));
 });
 
-test("should describe the log block of a task in format 1 and the refusal it enables", () => {
+test("should describe the log block of a task in both formats and the refusal it enables", () => {
   assert.ok(SPEC_EXECUTE.includes("`## <taskId> — <title>` with the fields `files`, `decisions`, `tests` and `review`"));
-  assert.ok(SPEC_EXECUTE.includes("`<!-- mgr-execution-format: 1 -->`"));
+  assert.ok(SPEC_EXECUTE.includes("with `N` 1 or 2"));
   assert.ok(SPEC_EXECUTE.includes("`spec done` refuses the task until they exist"));
 });
 
-test("should restrict the per-task review to the diff of the task and the spec lines it cites", () => {
-  assert.ok(SPEC_EXECUTE.includes("it receives the diff of the task and the spec lines the task cites"));
-  assert.ok(SPEC_EXECUTE.includes("The full review, on both axes, runs once in the closing gate"));
+test("should restrict the per-task review to the pack of the task and keep the full review for the closing gate", () => {
+  assert.ok(SPEC_EXECUTE.includes("the diff of the task and the spec lines it cites"));
+  assert.ok(SPEC_EXECUTE.includes("line 2 is `review-pack: <path>`"));
+  assert.ok(SPEC_EXECUTE.includes("The closing gate is commissioned without a pack"));
+  assert.ok(SPEC_EXECUTE.includes("The review is never skipped"));
+  assert.ok(SPEC_EXECUTE.includes("`independent · no review pack (<reason>)`"));
 });
 
 const TEMPLATES = path.join(bundle.skillsDir(), "spec-create", "templates");
@@ -42,9 +45,9 @@ test("should ship both plan examples at todo and cite spec done and spec progres
 
 test("should open the execution template with the format marker, a block with the four fields and the cost table", () => {
   const log = template("05-execution.md");
-  assert.ok(log.startsWith("<!-- mgr-execution-format: 1 -->\n"));
+  assert.ok(log.startsWith("<!-- mgr-execution-format: 2 -->\n"));
   for (const field of ["files", "decisions", "tests", "review"]) assert.ok(log.includes(`\n- **${field}:** `), field);
-  assert.ok(log.includes("\n## Custo de comissão\n\n| task | agente | modelo | esforço | tokens | chamadas | determinado | linhas |\n|---|---|---|---|---|---|---|---|\n"));
+  assert.ok(log.includes("\n## Custo de comissão\n\n| task | agent | model | effort | turns | cache read | cache created | output | determined | lines |\n|---|---|---|---|---|---|---|---|---|---|\n"));
 });
 
 const TEST_VALUES = [
@@ -54,7 +57,7 @@ const TEST_VALUES = [
   ["<junit-clean | code-analyzer | none>", "none"], ["<paths>", "a.js"], ["<decisions taken, each with its source>", "none"],
   ["<result, with the command that produced it>", "green"],
   ["independent · <reviewer> · <findings> (or: degraded · <reason>)", "independent · mgr-review · 0 standards · 0 spec"],
-  ["<agent>", "orquestrador"], ["<model>", "opus"], ["<effort>", "—"], ["<tokens, or — when not returned>", "—"], ["<calls, or —>", "—"],
+  ["<agent>", "orquestrador"], ["<model>", "opus"], ["<effort>", "—"], ["<turns, or —>", "—"], ["<cache read, or —>", "—"], ["<cache created, or —>", "—"], ["<output, or —>", "—"],
   ["<forma or decisao>", "decisao"], ["<lines>", "10"],
 ];
 

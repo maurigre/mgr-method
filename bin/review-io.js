@@ -176,9 +176,10 @@ export function parseStatusEntries(output) {
   return entries;
 }
 
+// The paths alone, still in raw bytes, as `changedFiles` does: a name that is not UTF-8 is the caller's to decide.
 export function parseStatusPaths(output) {
   const entries = parseStatusEntries(output);
-  return entries === null ? null : entries.map((entry) => entry.path.toString("utf8"));
+  return entries === null ? null : entries.map((entry) => entry.path);
 }
 
 // `git ls-files -s -z`: each entry is `<mode> <oid> <stage>\t<path>\0`, with the path in raw bytes. The stage
@@ -252,6 +253,13 @@ export function createReviewIo({ env = process.env, tmpRoot = os.tmpdir() } = {}
     const resultado = git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
     return gitOk(resultado) ? { found: true, commit: resultado.stdout.toString("utf8").trim() } : { found: false };
   };
+  // The `--` ends the revisions: without it, a file named `HEAD` at the root makes git refuse the argument.
+  const changedNames = (cwd, revisions) => {
+    const result = git(cwd, ["diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", ...revisions, "--"]);
+    if (!gitOk(result)) return { ok: false };
+    const files = separarPorNulo(result.stdout);
+    return files === null ? { ok: false } : { ok: true, files };
+  };
 
   return {
     // Chamada curta (versão, login): a saída volta como texto.
@@ -285,12 +293,10 @@ export function createReviewIo({ env = process.env, tmpRoot = os.tmpdir() } = {}
       head: (cwd) => resolver(cwd, "HEAD"),
       // Três pontos: desde a merge-base. `--no-renames`: rename aparece como remoção mais inclusão. Os
       // nomes saem em bytes crus: o núcleo decide o que fazer com o que não é UTF-8 (R4-P2).
-      changedFiles(cwd, baseCommit) {
-        const resultado = git(cwd, ["diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", `${baseCommit}...HEAD`]);
-        if (!gitOk(resultado)) return { ok: false };
-        const files = separarPorNulo(resultado.stdout);
-        return files === null ? { ok: false } : { ok: true, files };
-      },
+      changedFiles: (cwd, baseCommit) => changedNames(cwd, [`${baseCommit}...HEAD`]),
+      // Two commits compared directly, with no merge base: what the review pack needs when a rebase dropped the
+      // snapshot commit from the history.
+      filesSince: (cwd, commit) => changedNames(cwd, [commit, "HEAD"]),
       dirty(cwd) {
         const resultado = git(cwd, STATUS_ARGV);
         if (!gitOk(resultado)) return { ok: false };

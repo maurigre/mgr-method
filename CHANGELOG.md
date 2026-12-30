@@ -4,6 +4,42 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
 
 ## [Não lançado]
 ### Adicionado
+- **Compactação por tempo parado desligada por padrão** (emenda de 2026-12-18, DT-16): o config ganha
+  `session.idleCompaction` (`"disable"` padrão, `"keep"`). O `install` e o `update` gravam
+  `idleCompaction: false` no `.claude/settings.local.json` só se a chave estiver ausente, com a posse na
+  chave pessoal `idleCompactionWritten` do `config.local.json`. O `uninstall` e a troca para `"keep"`
+  removem a chave só se o valor ainda é `false` e a posse está gravada. Configuração gerenciada pela
+  organização e `--settings` vencem o arquivo local.
+- **Teto de contexto por motor** (DT-17): `context.ceilingTokens` no config, ou o ponto de compactação do
+  motor menos a margem de 60000, no lugar da constante de 450000. O `spec done` informa o teto e a origem
+  (`config`, `env`, `settings`, `model-default` ou `conservative-default`).
+- **Aviso de retomada** (DT-18): hook `SessionStart` com matcher `resume|fork` e o comando
+  `mgr-runtime resume-notice`, que avisa em `systemMessage` quando o cache expirou e o contexto é grande.
+  Nunca bloqueia a sessão.
+- **Estado do hand-off por task** (DT-19): o `spec done` regenera, no `.handoff.md`, o bloco entre
+  `mgr-handoff-state:start` e `mgr-handoff-state:end` com progresso, a próxima task pronta (a do `spec next`,
+  ou `none`) e data. O `.handoff.md` é conferido antes de gravar o plano: `not-a-regular-file` (link),
+  `no-permission`, `write-failed` com `error: not-utf8` ou, com uma pasta acima ausente,
+  `error: ancestor-absent`, `handoff-state-duplicated` ou
+  `handoff-state-unpaired` recusam com exit 1 sem tocar o plano; se a gravação do bloco falhar depois do
+  plano, sai o código do estado relido (os mesmos acima), `write-failed` com o erro do sistema quando a
+  própria gravação falha, ou `handoff-changed` quando o arquivo ou uma pasta acima dele mudou desde a
+  releitura; o plano fica `done` e o comando sai 1. Uma troca entre a última conferência e o `rename` não é
+  detectada (limite declarado).
+- **Intenção `task-review` e agente `mgr-task-review`** (DT-20), com `--model-task-review` e
+  `--effort-task-review`; a revisão por task sai do gate (`mgr-review`).
+- **`spec cost --role task-review`** (DT-20.6, DT-21): o modelo vem do transcript (`<synthetic>` fora), e o
+  JSON traz `fullReads` com as leituras inteiras de spec, plano, execução, PRD, leis de execução e guia. O
+  aviso de leitura integral sai só com `--role task-review`.
+- **Proteção do hand-off nas comissões da sessão** (DT-22, emenda de 2026-12-26): quando o `spec done` mede o
+  contexto no teto ou acima (motivo `ceiling`), grava `.specs-cache/handoff-due.json` e o hook novo `mgr-runtime
+  handoff-guard --hook <motor>`, no evento `preCommission` (claude-code: `PreToolUse`, matcher `Agent`), nega as
+  comissões da mesma sessão, com a frase do hand-off, enquanto o registro gravado for o dela. Sessão nova libera
+  sozinha; o arquivo se apaga com `spec done` quando o contexto volta a caber na mesma sessão, ou à mão. Falha
+  aberta: registro ou stdin inválido não nega; o registro inválido, inclusive o ilegível por erro de disco, sai
+  declarado no stderr. O descritor do copilot não declara o evento e ele fica sem a proteção, como declarado no
+  README. Limite: o hook só segura as comissões da conversa principal. Verificado em sessão real em 2026-12-27
+  (CA-40), também com comissões do tipo que roda em segundo plano por padrão.
 - **Spec no formato 2: inventário de estados adversos e premissas a medir** (fatia
   `adverse-states-inventory`, [ADR-0043](docs/adr/0043-spec-no-formato-2-inventario-de-estados-adversos-e-premissas.md)).
   Com `<!-- mgr-spec-format: 2 -->`, o `spec validate` confere as entradas `IN-<n>` (ou `IN-none`) e as
@@ -43,9 +79,32 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
   sem versão nova; quando existe, a divergência com o `status` é `PLAN-7`. Plano sem bloco não ganha
   `PLAN-7`; a regra nova `PLAN-12` acusa o ID de task escrito mais de uma vez, e um plano CRLF passa a ter os
   campos lidos e pode ganhar achados que não tinha.
+- **`spec cost <slug> <taskId> --role task|review [--round n] [--determined forma|decisao] [--lines n]
+  [--write] [--json]`** (fatia `process-token-economy`): mede o
+  consumo de uma comissão no transcript do motor e, com `--write`, grava a linha no log de execução. A
+  comissão é identificada pela marca `mgr-commission: <slug> <taskId> <role> <round>`. Recusa com exit 1,
+  sem gravar, com um destes códigos: `no-plan`, `unknown-task`, `commission-not-found`,
+  `commission-ambiguous`, `determined-missing`, `determined-mismatch`, `no-execution-log`,
+  `execution-format-1`, `log-changed`, `no-permission`, `write-failed`, `not-a-regular-file` e
+  `cost-row-not-visible`. Quando o motor não dá a medida, o resultado é `unavailable`, com o motivo
+  `engine-without-usage`, `no-usage-record` ou `transcript-unreadable`, e a linha leva `—`.
+- **`spec review-pack <slug> <taskId> [--json]`**: grava o pacote de revisão da task em
+  `.specs-cache/<slug>/review/<taskId>.md` (procedência com sha256, seção da task, diff de cada arquivo
+  mudado, linhas citadas e o índice do guia). A revisão por task parte dele e lê o disco quando o
+  pacote não basta; o gate de fechamento continua completo, sem pacote. Recusa com exit 1, sem gravar, com
+  um destes códigos: `no-plan`, `not-a-regular-file`, `no-permission`, `unknown-task`, `not-a-git-repo`, `not-repo-root`,
+  `path-unsafe`, `write-failed`, `git-failed`, `path-not-regular`, `path-not-utf8` e `snapshot-invalid`.
+- **Log de execução no formato 2** (`<!-- mgr-execution-format: 2 -->`): colunas `turnos`, `lidos`,
+  `gravados` e `saída`, medidas por comissão. A linha do formato 1 mede o contexto final, não o consumo.
+  As quatro são todas inteiras ou todas `—`; a mistura é `EXEC-3`, com o problema `measured-invalid`.
+- **`PLAN-13`**: acusa o campo `determined` com valor fora do vocabulário fechado (`forma`, `decisao`).
+  **`EXEC-4`** (aviso): linha do formato 1 mantida num log do formato 2; o número dela é o contexto
+  final, não o consumo, e ela não precisa ser reescrita.
+- **`spec next --json` traz `determined` e `determinedDeclared` em cada task**: o valor lido do plano e se
+  o plano o declarou.
 - **Log de execução com formato declarado** (`<!-- mgr-execution-format: 1 -->`) e as regras `EXEC-1` a
   `EXEC-3` no `spec validate` (CA-5); `EXEC-0` é aviso quando o log não pode ser lido (CA-6). Sem o
-  marcador, nada muda. O template `05-execution.md` já nasce no formato (CA-12).
+  marcador, nada muda. O template `05-execution.md` nasce marcado, hoje no formato 2 (acima).
 
 ### Planejado
 - **Quatro motores novos, decididos em 2026-09-12**, ao lado do claude-code e do copilot:
@@ -59,6 +118,27 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
 - Modo scaffold (geração de estrutura de código no greenfield).
 
 ### Modificado
+- **Gatilho do hand-off e do arquivamento (`L3.3`, `L3.4`, `L3.8`):** passam a valer no primeiro de três
+  gatilhos — o fim de um bloco, o teto do runtime que o `spec done` informa, ou o percentual da janela
+  (75% para o arquivamento, ~95% para o hand-off). Sem contagem real, vale o evento (`L3.8`).
+- **Fim de bloco não encerra mais a sessão com contexto medido abaixo do teto (`L3.4`, DT-23, emenda
+  de 2026-12-27):** o hand-off continua devido, e o `spec done` informa `handoff.endSession`, falso
+  nesse caso. A sessão encerra no teto, em ~95% da janela (ou ainda acima de 75% depois de arquivar)
+  e no fim do bloco com o contexto não medido (`unavailable`, `ambiguous`, `failed`) ou medido sem
+  teto. As frases do hand-off dizem o que fazer em cada caso.
+- **Defeito conhecido se corrige na task que o achou:** a skill `spec-execute` deixa de aceitar "fica para
+  o gate" como destino, e só o usuário adia uma correção; a `code-analyzer` marca com **Defect:** a sugestão
+  que aponta comportamento errado, perda de dado ou afirmação falsa.
+- **Revisão por task a partir de um pacote:** a skill `spec-execute` pede o `spec review-pack` antes do
+  `spec done` e o `code-analyzer` revisa o pacote; sem o comando (runtime antigo), a revisão não é pulada.
+- **Task `decisao` comissionada por padrão:** a task com `determined: decisao` vai para a comissão, em vez
+  de ficar fora dela.
+- **Migração do `.gitignore` (E-5):** o bloco gerenciado ganha a terceira linha, `.specs-cache/`. Quem
+  recusou o bloco passa a ver essa linha na lista do que ignorar por conta própria, e o `update` anuncia
+  a mudança.
+- **Migração do log de execução (DT-10):** o `spec cost --write` recusa o log do formato 1. Para migrar,
+  troque à mão o marcador de `<!-- mgr-execution-format: 1 -->` para `2`; as linhas antigas ficam e são
+  rotuladas como contexto final (legado). O log sem marcador precisa ganhar a linha do marcador.
 - **Slug e estados de `specs/` em `spec done`, `spec progress`, `spec reviewed` e `commit-check`** (fatia
   `adverse-states-inventory`). O slug passa por validação positiva antes de qualquer listagem: um segmento
   só, sem `/` nem barra invertida, diferente de `.`, `..` e `archive`. Com `specs/` trocado, passam ao
@@ -113,6 +193,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
 
 
 ### Corrigido
+- O `mgr-runtime spec` com um nome herdado de todo objeto, como `toString` ou `constructor`, quebrava
+  com o stack do Node: o despacho passa a aceitar só os subcomandos próprios e responde "comando
+  desconhecido".
 - **Segunda abertura no bloco gerenciado** (fatia `managed-block-second-opening`): um bloco com outra
   abertura antes do seu fechamento passa a ser bloco sem fecho, no plano, no `.gitignore` e no arquivo
   de instruções, em vez de ser lido e regravado com perda do texto entre as duas aberturas. O comando

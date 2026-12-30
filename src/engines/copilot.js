@@ -80,6 +80,8 @@ export default {
   // O teto já era 15s nos dois eventos deste motor; passou a DADO por evento, no lugar de literal
   // dentro do `hookEntry`, para que a entrada gravada continue byte a byte a mesma.
   hookTimeouts: { sessionStart: 15, preCompact: 15 },
+  // `null`: no documented idle compaction key for this engine; an invented key would be a guess (RN-2).
+  idleCompaction: null,
   hookEntry: (command, matcher, timeout) => ({
     type: "command",
     bash: command,
@@ -108,6 +110,9 @@ export default {
   // Lista **vazia** é "não se sabe onde", e o núcleo a trata como ausência, não como erro. Preencher
   // com caminhos plausíveis seria palpite sobre layout de terceiro, que é o que a RN-2 proíbe.
   sessionArtifacts: () => [],
+  // No transcript layout known for this engine. NOT measured, so `null` (not a guessed path), in the
+  // same spirit as the empty `sessionArtifacts` above.
+  transcripts: null,
   capabilities: {
     agentModel: true,
     agentEffort: false,

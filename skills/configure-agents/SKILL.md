@@ -1,6 +1,6 @@
 ---
 name: configure-agents
-description: Guides the user through declaring which model and which effort each MGR intent uses - drafting, execution and review - reading the current state, explaining what each intent does, and writing the choice with the MGR runtime's `agents set`. It conducts the decision and NEVER suggests a model for an intent, because the available models and the bill both belong to the user's account. Use when the user asks to configure or change the model of a step, set the effort of the review gate, acts on the warning that the agents are running on the session model, or asks how to stop editing `.mgr-core/config.json` by hand.
+description: Guides the user through declaring which model and which effort each MGR intent uses - drafting, execution, task-review and review - reading the current state, explaining what each intent does, and writing the choice with the MGR runtime's `agents set`. It conducts the decision and NEVER suggests a model for an intent, because the available models and the bill both belong to the user's account. Use when the user asks to configure or change the model of a step, set the effort of the review gate, acts on the warning that the agents are running on the session model, or asks how to stop editing `.mgr-core/config.json` by hand.
 license: Source-Available v1.0. LICENSE has complete terms
 ---
 
@@ -66,13 +66,14 @@ engine they do not have is offering them something that will be rejected.
 
 If the runtime is missing, follow the stop in "MGR runtime (mandatory)".
 
-## 2. The three intents
+## 2. The four intents
 
 | Intent | Agent | What it does | How often it runs |
 |---|---|---|---|
 | `drafting` | `mgr-draft` | Writes the PRD and the technical spec from the brief | A few times per feature |
 | `execution` | `mgr-task` | Implements one approved plan task, producing the declared artifact | Once per task, so many times per feature |
-| `review` | `mgr-review` | Reviews code against the rules guide and the originating spec, citing verbatim | Once per task, plus the closing gates |
+| `task-review` | `mgr-task-review` | Per-task review of one task's change against the rules guide and its spec, before the closing gate | Once per task |
+| `review` | `mgr-review` | Reviews code against the rules guide and the originating spec, citing verbatim | The closing gates (and per task on an installation without `mgr-task-review`) |
 
 That is the whole trade-off, stated as fact: `drafting` and `review` are where a mistake
 propagates, and `execution` is where the volume is. What follows from that is the user's call,

@@ -48,6 +48,37 @@ test("should have no circular import among the modules of src and bin (MNT-2)", 
   assert.deepEqual(ciclosDe(grafo), []);
 });
 
+function folderGraph(moduleGraph) {
+  const folderOf = (module) => {
+    const folder = path.dirname(module);
+    return folder === path.join(RAIZ, "src") ? module : folder;
+  };
+  const folders = new Map();
+  for (const [module, targets] of moduleGraph) {
+    const source = folderOf(module);
+    const known = folders.get(source) ?? new Set();
+    for (const target of targets) if (folderOf(target) !== source) known.add(folderOf(target));
+    folders.set(source, known);
+  }
+  return folders;
+}
+
+test("should have no cycle among the folders of src (ADR-0035)", () => {
+  assert.deepEqual(ciclosDe(folderGraph(grafoDeImports(modulosDe(path.join(RAIZ, "src"))))), []);
+});
+
+test("should report a cycle between two folders whose modules form none", () => {
+  const module = (name) => path.join(RAIZ, "src", name);
+  const graph = new Map([
+    [module("sdd/a.js"), [module("session/b.js")]],
+    [module("session/b.js"), []],
+    [module("session/c.js"), [module("sdd/d.js")]],
+    [module("sdd/d.js"), []],
+  ]);
+  assert.deepEqual(ciclosDe(graph), []);
+  assert.deepEqual(ciclosDe(folderGraph(graph)), ["src/sdd -> src/session -> src/sdd"]);
+});
+
 test("should report a cycle that the import graph closes", () => {
   const modulo = (nome) => path.join(RAIZ, "src", nome);
   const grafo = new Map([

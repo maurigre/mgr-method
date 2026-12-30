@@ -65,8 +65,9 @@ test("should pass PROGRESS_BORDERS as the last argument of every line read in th
 });
 
 const OTHER_LINE_READERS = PARSERS.filter((file) => !PROGRESS_READERS.includes(file));
+const RAW_LINE_SCANNERS = ["src/sdd/handoff-state.js", "src/sdd/review-pack.js", "src/session/cost-record.js"];
 
 test("should call markdownLines only from the progress readers and the other line readers", () => {
   const readers = sourceFiles().filter((file) => file !== LINE_SOURCE && read(file).match(LINE_READ_CALL) !== null).sort();
-  assert.deepEqual(readers, [...PROGRESS_READERS, ...OTHER_LINE_READERS].sort());
+  assert.deepEqual(readers, [...PROGRESS_READERS, ...OTHER_LINE_READERS, ...RAW_LINE_SCANNERS].sort());
 });

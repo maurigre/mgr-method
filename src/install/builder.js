@@ -356,8 +356,9 @@ function installAgent(engineId, engineAgentsDir, intent, policy, { reviewSkillRe
 
   const engine = engines.get(engineId);
   const descritor = catalog.AGENTS[intent];
-  const source = readFileSync(path.join(bundle.agentsDir(), `${descritor.agent}.md`), "utf8");
-  // O token da skill de review só existe no corpo do gate; nos outros o replaceAll não faz nada.
+  const source = readFileSync(path.join(bundle.agentsDir(), `${descritor.bodyFrom ?? descritor.agent}.md`), "utf8");
+  // The review skill token exists only in the body of `mgr-review`, which the gate and the per-task review share
+  // (`bodyFrom`); in the other bodies the replaceAll does nothing.
   const body = resolveUserLanguage(source, userLanguage)
     .replaceAll(catalog.REVIEW_SKILL_TOKEN, reviewSkillRef || catalog.REVIEW_SKILL_FALLBACK);
 
@@ -386,8 +387,8 @@ function installAgent(engineId, engineAgentsDir, intent, policy, { reviewSkillRe
 // `policies` é o mapa que o `registry.readAgents` devolve. A ordem é a de `catalog.INTENTS`, que é
 // a do fluxo e não a alfabética, para a saída ser estável e legível.
 //
-// `skipped` é acumulado SEM repetição: a capacidade que falta é do MOTOR, não da intenção, e
-// repeti-la uma vez por agente faria a borda avisar três vezes a mesma coisa.
+// `skipped` is accumulated WITHOUT repetition: the missing capability belongs to the ENGINE, not to the intent,
+// and repeating it once per agent would make the edge warn the same thing once per intent.
 export function installAgents(engineId, engineAgentsDir, policies, opts = {}) {
   const written = [];
   const blocked = [];

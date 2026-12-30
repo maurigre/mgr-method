@@ -13,15 +13,18 @@ import { instructions } from "../src/commands/instructions.js";
 import { origin } from "../src/commands/origin.js";
 import { review } from "../src/commands/review.js";
 import { sddCheck } from "../src/commands/sdd-check.js";
-import { specArchive, specCommitCheck, specDone, specNext, specProgress, specReviewed, specStatus, specValidate } from "../src/commands/spec.js";
+import { specArchive, specCommitCheck, specCost, specDone, specNext, specProgress, specReviewPack, specReviewed, specStatus, specValidate } from "../src/commands/spec.js";
 import { PACKAGE_COMMANDS, RUNTIME_COMMANDS, checkFlags, parseArgs, resolveEntry } from "../src/core/cli-args.js";
-import { ids as engineIds } from "../src/engines/index.js";
+import { get as engineDescriptor, ids as engineIds } from "../src/engines/index.js";
 import { readManifest, readUserLanguage } from "../src/install/manifest.js";
 import { renderError } from "../src/core/errors.js";
 import { getMessages } from "../src/core/messages.js";
 import { projectRoot } from "../src/sdd/project-root.js";
+import { resumeNotice, resumeNoticeOutput } from "../src/session/resume-notice.js";
+import { HANDOFF_DUE_FILE, readHandoffDue } from "../src/session/handoff-due.js";
+import { handoffGuard, handoffGuardOutput } from "../src/session/handoff-guard.js";
 import { confirmInTerminal, detectUserLanguage } from "../src/install/prompts.js";
-import { escreverSync, lerPayload, modificados } from "./hook-io.js";
+import { escreverSync, lerPayload, modificados, readStdinText } from "./hook-io.js";
 import { createReviewIo } from "./review-io.js";
 
 const hookProc = {
@@ -43,13 +46,17 @@ function specCommand(base, positional) {
   const sub = positional[0];
   // O archive recebe a borda do git: com a revisão externa ligada, a condição (4) confere o HEAD (DT-13).
   const arquivar = (contexto) => specArchive({ ...contexto, reviewIo: createReviewIo() });
-  const reviewed = (contexto) => specReviewed({ ...contexto, reviewIo: createReviewIo() });
-  const commitCheck = (contexto) => specCommitCheck({ ...contexto, reviewIo: createReviewIo() });
+  // done writes the review snapshot through the git port (DT-6; CA-17 for the skipped and failed paths), and
+  // review-pack reads the repository through it to build the pack.
+  const markDone = (context) => specDone({ ...context, reviewIo: createReviewIo() });
+  const reviewPack = (context) => specReviewPack({ ...context, reviewIo: createReviewIo() });
+  const reviewed = (context) => specReviewed({ ...context, reviewIo: createReviewIo() });
+  const commitCheck = (context) => specCommitCheck({ ...context, reviewIo: createReviewIo() });
   const table = {
-    status: specStatus, validate: specValidate, next: specNext, initials, archive: arquivar, done: specDone, progress: specProgress,
-    reviewed, "commit-check": commitCheck,
+    status: specStatus, validate: specValidate, next: specNext, initials, archive: arquivar, done: markDone, progress: specProgress,
+    cost: specCost, "review-pack": reviewPack, reviewed, "commit-check": commitCheck,
   };
-  if (!table[sub]) {
+  if (!Object.hasOwn(table, sub ?? "")) {
     console.error(base.M.runtimeUnknownSpecSub(sub || ""));
     return 1;
   }
@@ -67,6 +74,36 @@ function reviewCommand(base, positional, lang) {
     return 1;
   }
   return review({ ...base, reviewIo: createReviewIo(), confirm: confirmInTerminal({}, false), language: lang });
+}
+
+// The edge only reads stdin and looks up the descriptor; the decision (silent engine, invalid input) is the core's.
+async function resumeNoticeCommand(messages, engineId) {
+  try {
+    const engine = engineIds().includes(engineId) ? engineDescriptor(engineId) : undefined;
+    const text = engine === undefined ? "" : await readStdinText();
+    const result = resumeNotice({ text, env: process.env, engine });
+    const output = resumeNoticeOutput(result, messages);
+    if (output !== "") process.stdout.write(`${output}\n`);
+  } catch {
+    process.stdout.write(`${resumeNoticeOutput({ state: "invalid" }, messages)}\n`);
+  }
+  return 0;
+}
+
+// The edge reads the record and stdin; the decision (deny only in the session that owns the hand-off) is the core's.
+async function handoffGuardCommand(messages, engineId) {
+  try {
+    if (!engineIds().includes(engineId)) return 0;
+    const due = readHandoffDue(projectRoot(process.cwd()).root);
+    if (due.state === "invalid") process.stderr.write(`${messages.handoffGuardInvalid(HANDOFF_DUE_FILE, due.reason)}\n`);
+    const text = await readStdinText();
+    const result = handoffGuard({ text, due });
+    const output = handoffGuardOutput(result, messages);
+    if (output !== "") process.stdout.write(`${output}\n`);
+  } catch {
+    // With no possible decision the commission goes on (DT-22): the command exits 0 and never blocks.
+  }
+  return 0;
 }
 
 async function main() {
@@ -123,6 +160,8 @@ async function main() {
         if (!flags.hook) { console.error(M.runtimeDetectNeedsHook()); return 1; }
         try { return await detectHook({ ...base, proc: hookProc }); } catch { return 0; }
       case "precompact": return await precompactHook({ ...base, positional: [], proc: hookProc });
+      case "resume-notice": return await resumeNoticeCommand(M, flags.hook);
+      case "handoff-guard": return await handoffGuardCommand(M, flags.hook);
       case "version": case "--version": case "-v": {
         let version = manifest.version;
         try { version = readVersion(); } catch { /* fica a versão do manifesto */ }

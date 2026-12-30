@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
+  BLOCK_LINES,
   GITIGNORE_BLOCK,
   PERSONAL_LINES,
   planGitignore,
@@ -30,14 +31,19 @@ const ler = (repo) => readFileSync(arquivoDe(repo), "utf8");
 
 const BLOCO = GITIGNORE_BLOCK.join("\n");
 
-test("bloco literal tem as duas linhas de borda e as duas linhas pessoais da DT-4", () => {
+test("should keep the literal block with both borders, both personal lines and .specs-cache/", () => {
   assert.deepEqual(GITIGNORE_BLOCK, [
     "# >>> mgr-method (managed block: mgr uninstall removes it) >>>",
     ".mgr-core/config.local.json",
     ".mgr-core/.env",
+    ".specs-cache/",
     "# <<< mgr-method <<<",
   ]);
   assert.deepEqual(PERSONAL_LINES, [".mgr-core/config.local.json", ".mgr-core/.env"]);
+});
+
+test("should list every BLOCK_LINES entry in order inside the managed block", () => {
+  assert.deepEqual(GITIGNORE_BLOCK.slice(1, -1), BLOCK_LINES);
 });
 
 test("should append the managed block once", () => {
@@ -69,6 +75,37 @@ test("should keep every line outside the block byte for byte", () => {
   assert.ok(apos.startsWith(prefixo), "o conteúdo antes do bloco ficou byte a byte");
   assert.ok(apos.endsWith(sufixo), "o conteúdo depois do bloco ficou byte a byte");
   assert.ok(apos.includes(GITIGNORE_BLOCK.join("\r\n")), "o bloco foi reescrito no lugar, com o fim de linha do arquivo");
+});
+
+const OLD_BLOCK = [
+  "# >>> mgr-method (managed block: mgr uninstall removes it) >>>",
+  ".mgr-core/config.local.json",
+  ".mgr-core/.env",
+  "# <<< mgr-method <<<",
+].join("\n");
+
+test("should report outdated when the managed block lacks a line of the current one", () => {
+  const repo = comGitignore(`node_modules/\n${OLD_BLOCK}\n`);
+
+  assert.equal(planGitignore(repo).state, "outdated");
+});
+
+test("should replace only the outdated block and keep outside lines byte for byte", () => {
+  const prefix = "dist/ \r\n  #  comentário com espaço\r\n";
+  const suffix = "\r\n!keep.log\r\n";
+  const repo = comGitignore(`${prefix}${OLD_BLOCK.replace(/\n/g, "\r\n")}${suffix}`);
+
+  writeGitignoreBlock(repo);
+  const after = ler(repo);
+
+  assert.equal(after, `${prefix}${GITIGNORE_BLOCK.join("\r\n")}${suffix}`);
+  assert.equal(planGitignore(repo).state, "present");
+});
+
+test("should report present when the managed block matches the current one", () => {
+  const repo = comGitignore(`node_modules/\n${BLOCO}\n`);
+
+  assert.equal(planGitignore(repo).state, "present");
 });
 
 test("should remove only the managed block", () => {
@@ -182,7 +219,7 @@ test("should leave gitignore unchanged without a terminal and without -y", () =>
   assert.equal(r.status, 0, saida(r));
   assert.equal(ler(ctx.repo), "node_modules/\n");
   assert.match(saida(r), /Keep these out of version control/);
-  for (const linha of PERSONAL_LINES) assert.ok(saida(r).includes(linha), `a saída lista ${linha}`);
+  for (const linha of BLOCK_LINES) assert.ok(saida(r).includes(linha), `a saída lista ${linha}`);
 });
 
 test("should decline when the stub answers no", async () => {

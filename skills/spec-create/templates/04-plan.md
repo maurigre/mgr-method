@@ -24,6 +24,7 @@
 - **artifact:** <name, shape, signature and QUANTITY — the rail>
 - **done_when:** <observable criterion>
 - **helper_skill:** <junit-clean | code-analyzer | none>
+- **determined:** forma
 - **status:** todo
 
 ## P1 — Core
@@ -33,6 +34,7 @@
 - **files:** [<path>]
 - **artifact:** <name, shape, signature and QUANTITY>
 - **done_when:** <observable criterion>
+- **determined:** decisao
 - **status:** todo
 
 ## P2 — Complementary

@@ -13,6 +13,11 @@ export const ACCESS_DENIED = Symbol("access-denied");
 // A lookup the process has no permission for (R7-P1): the equality cannot be confirmed, so it diverges
 // as `unreadable` instead of ending the review with an exception.
 const DENIED = new Set(["EACCES", "EPERM"]);
+export const isAccessDenied = (error) => DENIED.has(error?.code);
+
+// A read error of the filesystem carries the `syscall` that failed (H-18 item 14, H-19 of process-token-economy).
+// Any other error is a defect and goes up.
+export const isDiskError = (error) => typeof error?.syscall === "string";
 
 // Every call the readers of this slice make to the disk: this module's, and the `readdir` with which the
 // discovery of the execution logs lists `specs/`. The readers take the whole set as an optional last argument
@@ -30,7 +35,7 @@ export function lookupUnlessChanged(query) {
     return { kind: "value", value: query() };
   } catch (error) {
     if (CHANGED.has(error.code)) return { kind: "changed" };
-    if (DENIED.has(error.code)) return { kind: "denied" };
+    if (isAccessDenied(error)) return { kind: "denied" };
     throw error;
   }
 }

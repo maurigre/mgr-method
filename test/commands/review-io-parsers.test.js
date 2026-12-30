@@ -136,13 +136,19 @@ for (const parser of PARSERS) {
 }
 
 test("should return the paths of a complete status output", () => {
-  assert.deepEqual(parseStatusPaths(Buffer.from(" M a.js\x00?? dir/b c.js\x00")), ["a.js", "dir/b c.js"]);
+  assert.deepEqual(parseStatusPaths(Buffer.from(" M a.js\x00?? dir/b c.js\x00")), [Buffer.from("a.js"), Buffer.from("dir/b c.js")]);
+});
+
+test("should return the raw bytes of a status path that is not valid UTF-8", () => {
+  const name = Buffer.from([0x61, 0xff, 0xfe, 0x62]);
+  const output = Buffer.concat([Buffer.from(" M "), name, Buffer.from([0x00])]);
+  assert.deepEqual(parseStatusPaths(output), [name]);
 });
 
 test("should accept every XY pair git-status documents for porcelain v1 without renames nor ignored files", () => {
   const pairs = [" A", " M", " D", " T", "M ", "MM", "MT", "MD", "T ", "TM", "TT", "TD", "A ", "AM", "AT", "AD", "D ",
     "DD", "AU", "UD", "UA", "DU", "AA", "UU", "??"];
-  for (const pair of pairs) assert.deepEqual(parseStatusPaths(Buffer.from(`${pair} a.js\x00`)), ["a.js"], pair);
+  for (const pair of pairs) assert.deepEqual(parseStatusPaths(Buffer.from(`${pair} a.js\x00`)), [Buffer.from("a.js")], pair);
 });
 
 test("should drop exactly the variables the installed git lists as local to a repository", () => {
@@ -346,3 +352,22 @@ for (const [call, argv] of [
     assert.equal(readFileSync(record, "utf8").split("\n").length - 1, 1);
   });
 }
+
+test("should list a file changed only in a commit that a rewrite dropped from the history", () => {
+  const repo = gitRepository();
+  const run = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo, env: GIT_ENV, encoding: "utf8" }).trim();
+  const commitFile = (content) => {
+    writeFileSync(path.join(repo, "dropped.txt"), content);
+    run("add", "dropped.txt");
+    run("commit", "-q", "-m", content);
+    return run("rev-parse", "HEAD");
+  };
+  const base = commitFile("one");
+  const dropped = commitFile("two");
+  run("reset", "-q", "--hard", base);
+  writeFileSync(path.join(repo, "HEAD"), "a file named like the revision");
+  const { git } = createReviewIo({ env: GIT_ENV });
+  assert.deepEqual(git.filesSince(repo, dropped), { ok: true, files: [Buffer.from("dropped.txt")] });
+  assert.deepEqual(git.filesSince(repo, base), { ok: true, files: [] });
+  assert.deepEqual(git.filesSince(repo, "0".repeat(40)), { ok: false });
+});

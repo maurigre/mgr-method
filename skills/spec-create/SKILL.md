@@ -192,7 +192,10 @@ NEVER by fixed architectural layers. The order within each priority comes from t
 split BEFORE the checkpoint.
 **Format:** the plan opens with `<!-- mgr-plan-format: 1 -->` and each task declares its fields
 with English keys — `priority`, `depends_on`, `files`, `artifact`, `done_when`, `helper_skill`
-and the optional `status` (`todo` or `done`), which `node {{MGR_RUNTIME}} spec next` reads.
+and the optional `status` (`todo` or `done`), which `node {{MGR_RUNTIME}} spec next` reads,
+and the optional `determined` (`forma` when the task gives the exact artifact — the exact text,
+signature or line — and `decisao` when a choice is left open; closed vocabulary, an identity like
+`status`; any other value is `PLAN-13`, an error under the plan marker and a warning without it).
 The keys are the parseable identity; the values are written in the user's language. `artifact`
 is the rail of L4.3: name, shape, signature and QUANTITY. Run `node {{MGR_RUNTIME}} spec validate` on the plan
 before the checkpoint — it checks structure only, never judgement.
@@ -241,9 +244,14 @@ without asking again (changing the policy = editing the CONSTITUTION).
 
 Execution laws (binding — they take precedence over this file's prose): {{MGR_LAWS}}
 This skill's role is **Planner**. Context control is **L3.1–L3.8**: mandatory tiers, archiving
-at 75%, hand-off at ~95%, and the ANTI-COMPACTION hard rule.
+and hand-off on the first of three triggers (end of a block, the runtime ceiling reported by
+`spec done`, or the window percentage: 75% / ~95%), and the ANTI-COMPACTION hard rule.
+Writing the hand-off does not always end the session (L3.4): at the end of a block with the context
+measured below the ceiling, the work goes on in this session after the block checkpoint; at the
+ceiling, at ~95% (or still >75% after archiving), or at the end of a block with the context not
+measured or measured with no ceiling, it goes on in a new session.
 
-(During Phase 5, the detailed control — archiving at 75%, hand-off, anti-compaction — is
+(During Phase 5, the detailed control — archiving, hand-off, anti-compaction — is
 driven by `spec-execute`; the laws above also apply while planning.)
 
 ## Behavior rules

@@ -138,6 +138,7 @@ export const RUNTIME_FILES = [
   "src/reviewers/index.js",
   "src/sdd/archive.js",
   "src/sdd/artifacts.js",
+  "src/sdd/determined-values.js",
   "src/sdd/doc-rules.js",
   "src/sdd/doc-validator.js",
   "src/sdd/execution-parser.js",
@@ -145,6 +146,7 @@ export const RUNTIME_FILES = [
   "src/sdd/execution-validator.js",
   "src/sdd/external-review.js",
   "src/sdd/findings.js",
+  "src/sdd/handoff-state.js",
   "src/sdd/internal-review.js",
   "src/sdd/local-copy.js",
   "src/sdd/plan-next.js",
@@ -157,6 +159,7 @@ export const RUNTIME_FILES = [
   "src/sdd/prov-validator.js",
   "src/sdd/provenance.js",
   "src/sdd/replace-file.js",
+  "src/sdd/review-pack.js",
   "src/sdd/review-run.js",
   "src/sdd/sdd-check.js",
   "src/sdd/spec-parser.js",
@@ -164,8 +167,16 @@ export const RUNTIME_FILES = [
   "src/sdd/spec-status.js",
   "src/sdd/spec-validation.js",
   "src/sdd/spec-validator.js",
+  "src/sdd/text-diff.js",
+  "src/session/context-ceiling.js",
   "src/session/context-manifest.js",
+  "src/session/cost-record.js",
+  "src/session/handoff-due.js",
+  "src/session/handoff-guard.js",
+  "src/session/measuring-engines.js",
   "src/session/precompact.js",
+  "src/session/resume-notice.js",
+  "src/session/transcript-usage.js",
 ];
 
 // Escolha do time sobre versionar o runtime (DT-1, DT-2). Ausente na config vale o padrao.
@@ -231,6 +242,21 @@ export const REVIEW_GATE = {
 // não tem como reprovar em vez de "corrigir".
 export const AGENTS = Object.freeze({
   review: Object.freeze({ ...REVIEW_GATE, needs: "read" }),
+  // The same body as `mgr-review` (`bodyFrom`), with no duplicated file: only the name and the description
+  // differ. `needs: "read"` is the same ADR-0010 invariant that holds for the gate.
+  "task-review": Object.freeze({
+    agent: "mgr-task-review",
+    bodyFrom: "mgr-review",
+    needs: "read",
+    description:
+      "MGR per-task review agent. Reviews one task's change against the project's rules guide "
+      + "and its spec, anchored in verbatim citation, and reports without changing anything.",
+    defaults: Object.freeze({
+      enabled: true,
+      model: Object.freeze({}),
+      effort: "high",
+    }),
+  }),
   drafting: Object.freeze({
     agent: "mgr-draft",
     // Devolve texto como resposta; só escreve em disco quando recebe o caminho exato.
@@ -246,7 +272,7 @@ export const AGENTS = Object.freeze({
   }),
   execution: Object.freeze({
     agent: "mgr-task",
-    // Implementa a task, então escreve. É a única das três que escreve.
+    // Implements the task, so it writes. It is the only intent that writes.
     needs: "write",
     description:
       "MGR task agent. Implements ONE approved plan task, producing exactly the artifact the plan "
@@ -260,7 +286,7 @@ export const AGENTS = Object.freeze({
 });
 
 // Ordem estável para a saída e para os testes: a que o fluxo executa, não a alfabética.
-export const INTENTS = Object.freeze(["drafting", "execution", "review"]);
+export const INTENTS = Object.freeze(["drafting", "execution", "task-review", "review"]);
 
 export const architectures = () => Object.keys(ARCHITECTURES);
 export const languages = () => Object.keys(LANGUAGE);

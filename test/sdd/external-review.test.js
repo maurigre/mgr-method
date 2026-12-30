@@ -9,6 +9,7 @@ import {
   classifyPaths,
   duplicateRuleIds,
   decodePaths,
+  guideIndex,
   quoteGitPath,
   ruleItems,
   fileHashes,
@@ -589,6 +590,75 @@ test("ruleItems should end an item at a blank line, a heading, a block quote or 
 
 test("ruleItems should keep both texts when the same rule ID starts two items", () => {
   assert.deepEqual(ruleItems("1. (T-1) primeiro\n\n1. (T-1) segundo\n").get("T-1"), ["1. (T-1) primeiro", "1. (T-1) segundo"]);
+});
+
+test("guideIndex should give each section its level, title and line range up to the next heading of any level", () => {
+  const text = "# Guia\nintro\n## Secao\n1. (A-1) um\n### Sub\n2. (B-1) dois\n\n# Fim\n";
+  assert.deepEqual(guideIndex(text).sections, [
+    { level: 1, title: "Guia", start: 1, end: 2, items: [] },
+    { level: 2, title: "Secao", start: 3, end: 4, items: [{ id: "A-1", start: 4, end: 4 }] },
+    { level: 3, title: "Sub", start: 5, end: 7, items: [{ id: "B-1", start: 6, end: 6 }] },
+    { level: 1, title: "Fim", start: 8, end: 8, items: [] },
+  ]);
+});
+
+test("guideIndex should end the last section at the end of the text and give an item its continuation lines", () => {
+  assert.deepEqual(guideIndex("# S\n1. (A-1) um\n   dois\n\n2. (A-2) tres\n").sections, [
+    { level: 1, title: "S", start: 1, end: 5, items: [{ id: "A-1", start: 2, end: 3 }, { id: "A-2", start: 5, end: 5 }] },
+  ]);
+  assert.deepEqual(guideIndex("# A\n1. (A-1) x").sections, [{ level: 1, title: "A", start: 1, end: 2, items: [{ id: "A-1", start: 2, end: 2 }] }]);
+});
+
+for (const [variant, text] of [
+  ["without a preamble", "# Regras\n## Grupo\n1. (A-1) um\n2. (B-1) dois\n### Outro\n3. (C-1) tres\n"],
+  ["with a preamble", "1. (Z-0) antes\n# Regras\n## Grupo\n1. (A-1) um\n2. (B-1) dois\n### Outro\n3. (C-1) tres\n"],
+]) {
+  test(`guideIndex should list the same item IDs as ruleItems in text order ${variant}`, () => {
+    const ids = guideIndex(text).sections.flatMap((section) => section.items.map((item) => item.id));
+    assert.deepEqual(ids, [...ruleItems(text).keys()]);
+  });
+}
+
+test("guideIndex should return only ids and line ranges, with no rule body text", () => {
+  assert.deepEqual(guideIndex("# Titulo\n1. (A-1) Corpo secreto da regra\n   continua aqui\n"), {
+    sections: [{ level: 1, title: "Titulo", start: 1, end: 3, items: [{ id: "A-1", start: 2, end: 3 }] }],
+  });
+});
+
+test("guideIndex should ignore headings deeper than level 3 and headings indented four spaces", () => {
+  assert.deepEqual(guideIndex("#### Quatro\n    # nao\n## Dois\n").sections, [
+    { level: 0, title: "", start: 1, end: 2, items: [] },
+    { level: 2, title: "Dois", start: 3, end: 3, items: [] },
+  ]);
+});
+
+test("guideIndex should emit a preamble section with the items before the first heading", () => {
+  assert.deepEqual(guideIndex("1. (A-1) um\n# Depois\n").sections, [
+    { level: 0, title: "", start: 1, end: 1, items: [{ id: "A-1", start: 1, end: 1 }] },
+    { level: 1, title: "Depois", start: 2, end: 2, items: [] },
+  ]);
+});
+
+test("guideIndex should emit one preamble section over the whole text when there is no heading", () => {
+  assert.deepEqual(guideIndex("1. (A-1) x\n   y").sections, [
+    { level: 0, title: "", start: 1, end: 2, items: [{ id: "A-1", start: 1, end: 2 }] },
+  ]);
+});
+
+test("guideIndex should return no section for an empty text", () => {
+  assert.deepEqual(guideIndex(""), { sections: [] });
+});
+
+test("guideIndex should not read a line as a heading when a no-break space follows the hashes", () => {
+  assert.deepEqual(guideIndex("# Um\n#\u00a0Title\n").sections, [{ level: 1, title: "Um", start: 1, end: 2, items: [] }]);
+});
+
+test("guideIndex should strip the closing sequence of hashes from the title", () => {
+  assert.deepEqual(guideIndex("## Title ##\n").sections, [{ level: 2, title: "Title", start: 1, end: 1, items: [] }]);
+});
+
+test("guideIndex should give a bare hash a level-1 section with an empty title", () => {
+  assert.deepEqual(guideIndex("#\n").sections, [{ level: 1, title: "", start: 1, end: 1, items: [] }]);
 });
 
 test("staleFiles should keep a path that was deleted and is still deleted out of the stale list", () => {

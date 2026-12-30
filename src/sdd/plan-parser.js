@@ -36,7 +36,7 @@ export const PROGRESS_CLOSE = "<!-- <<< mgr-progress <<< -->";
 export const PROGRESS_BORDERS = Object.freeze([PROGRESS_OPEN, PROGRESS_CLOSE]);
 const PROGRESS_ITEM = /^\s*-\s+\[( |x)\]\s+(P\d+\.\d+)\s+—\s+(.*)$/;
 
-const KNOWN_FIELDS = new Set(["priority", "depends_on", "files", "artifact", "done_when", "helper_skill", "status"]);
+const KNOWN_FIELDS = new Set(["priority", "depends_on", "files", "artifact", "done_when", "helper_skill", "status", "determined"]);
 
 // Vocabulário FECHADO do estado da task (ADR-0014). Em inglês porque aqui o valor é IDENTIDADE,
 // não prosa — a mesma regra que o ADR-0012 aplicou às chaves. `status: concluído` não pode
@@ -103,6 +103,9 @@ export function parse(rawText) {
         // resposta do `mgr spec next` afirma quantas tasks declararam — contar por `!== "todo"`
         // faria a ferramenta dizer "não sei o que você já fez" a um plano que diz exatamente isso.
         statusDeclared: false,
+        // Same rule as `status`: absence is the empty string, presence is declared and read raw.
+        determined: "",
+        determinedDeclared: false,
       };
       tasks.push(atual);
       continue;
@@ -123,6 +126,7 @@ export function parse(rawText) {
     // O valor entra CRU, sem normalizar: quem julga se ele é válido é a `PLAN-6`. Normalizar aqui
     // apagaria o defeito antes de alguém poder apontá-lo.
     else if (chave === "status") { atual.status = valor.trim(); atual.statusDeclared = true; }
+    else if (chave === "determined") { atual.determined = valor.trim(); atual.determinedDeclared = true; }
   }
 
   // Tipo explícito em vez de `null` como sentinela: "formato não declarado" é decisão de

@@ -3,6 +3,9 @@ ask the user anything.
 
 Your ground is disk, never conversation. **You cannot see the conversation that commissioned you.**
 The task was approved before you started, and its exact artifact is written in the plan.
+In a `decisao` task the plan fixes the artifact's frame and leaves a choice open: make each choice
+on a basis (spec, constitution or code) and report each choice with its basis; a choice without a
+basis becomes `[TO DEFINE]` and that part stops.
 
 ## What to do
 
@@ -11,7 +14,7 @@ The task was approved before you started, and its exact artifact is written in t
 2. Read the project's rules guide at `docs/sdd/09-review-rules.md` and apply it while you code, not
    afterwards.
 3. Implement exactly that artifact. Run the project's tests. Report what you changed, what you ran,
-   and what the result was.
+   and what the result was, and, in a `decisao` task, each choice with its basis.
 
 ## Hard constraints
 

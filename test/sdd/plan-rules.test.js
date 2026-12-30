@@ -193,6 +193,39 @@ test("PLAN-6 vale também no plano legado, e continua aviso", () => {
   );
 });
 
+// PLAN-13 (DT-5). Both sides: a value outside the vocabulary is reported, a value inside it is not.
+// The severity follows the marker, like the whole consistency family.
+const planWithDetermined = (value, withMarker = true) =>
+  plano(`### P0.1 — a\n- **artifact:** 1 x\n- **done_when:** y\n- **determined:** ${value}\n`, withMarker);
+
+test("should report PLAN-13 as an error when the plan declares the marker and determined is outside the vocabulary", () => {
+  const [finding] = check(planWithDetermined("dificil"), "04-plan.md").filter((f) => f.code === "PLAN-13");
+  assert.equal(finding.severity, "error");
+  assert.equal(finding.task, "P0.1");
+  assert.match(renderText(getMessages("pt-BR"), findingTexts(finding).message), /o campo `determined` com `dificil` está fora do vocabulário fechado, que aceita só `forma` e `decisao`/);
+});
+
+test("should report PLAN-13 as a warning when the plan has no marker and determined is outside the vocabulary", () => {
+  const [finding] = check(planWithDetermined("dificil", false), "04-plan.md").filter((f) => f.code === "PLAN-13");
+  assert.equal(finding.severity, "warning");
+});
+
+test("should report nothing for determined when it holds a value of the vocabulary", () => {
+  for (const valid of ["forma", "decisao"]) {
+    assert.deepEqual(codigos(check(planWithDetermined(valid), "04-plan.md")), [], `\`${valid}\` is in the vocabulary`);
+  }
+});
+
+test("should report nothing for determined when the field is absent", () => {
+  const withoutField = plano("### P0.1 — a\n- **artifact:** 1 x\n- **done_when:** y\n");
+  assert.deepEqual(codigos(check(withoutField, "04-plan.md")), []);
+});
+
+test("should keep the other findings of a plan unchanged when determined is absent", () => {
+  const withDependency = plano("### P0.1 — a\n- **depends_on:** [P9.9]\n- **artifact:** 1 x\n- **done_when:** y\n");
+  assert.deepEqual(codigos(check(withDependency, "04-plan.md")), ["PLAN-1"]);
+});
+
 // A fixture inválida existe para ser defeituosa, e a varredura por diretório não a alcança.
 // Sem esta asserção, nada afirma o defeito que ela promete no próprio cabeçalho.
 test("a fixture de plano inválido produz exatamente o PLAN-1 que ela promete", () => {

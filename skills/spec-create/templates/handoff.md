@@ -1,6 +1,6 @@
 # Session hand-off — <feature>
 
-**Generated at:** <timestamp> · **Reason:** context > 75% after archiving
+**Generated at:** <timestamp> · **Reason:** `block-end` | `ceiling` | ~95% of the hard limit (or still >75% after archiving)
 
 ## State
 **Done:** <summary>

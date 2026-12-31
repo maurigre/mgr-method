@@ -7,13 +7,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
 - **Log de execução no formato 3 e registro por bloco** (`<!-- mgr-execution-format: 3 -->`,
   [ADR-0045](docs/adr/0045-revisao-por-bloco-e-lugares-de-cada-regra.md)): a task sem risco registra
   `review: block`, e cada bloco terminado tem `## Block P<n> — <título>` com `review`, `summary`, `open` e
-  `outside_list`. **`EXEC-5`** acusa o registro ausente ou incompleto, e o `spec done` recusa a task que
-  fecha o bloco, mostrando o texto de cada `EXEC-*`. Os logs nos formatos 1 e 2 são conferidos como antes, salvo
+  `outside_list`. **`EXEC-5`** acusa o registro ausente, incompleto ou repetido (o registro ou um campo dele), e o `spec done` recusa a task que
+  fecha o bloco, mostrando o texto de cada `EXEC-*` (o `--json` traz só os códigos). Os logs nos formatos 1 e 2 são conferidos como antes, salvo
   o `EXEC-4`, que como aviso deixa de fazer o `spec done` recusar a task no formato 2;
   passar do 2 para o 3 é trocar o marcador à mão e escrever o registro de cada bloco já fechado.
 - **Campo `risk` na task do plano** (`data`, `security` ou `contract`) e **`PLAN-14`**, que acusa valor fora do
   vocabulário. Task com `risk` ou com `determined: decisao` é de risco: `review: block` nela dá `EXEC-2`.
-  Valor vazio ou fora do vocabulário em qualquer dos dois também conta como risco. O `spec next --json` traz
+  Valor vazio, repetido ou fora do vocabulário em qualquer dos dois também conta como risco. O `spec next --json` traz
   `risk` e `riskDeclared` na task oferecida.
 - **Seção "Lugares de cada regra" no template do plano:** para cada regra alterada, o padrão buscado, os
   lugares achados (conferidos pelo `PROV-2`) e o que ficou sem cobertura.
@@ -117,7 +117,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
 - **`PLAN-13`**: acusa o campo `determined` com valor fora do vocabulário fechado (`forma`, `decisao`).
   **`EXEC-4`** (aviso): linha do formato 1 mantida num log do formato 2; o número dela é o contexto
   final, não o consumo, e ela não precisa ser reescrita. Como aviso, não faz o `spec done` recusar a task.
-- **`spec next --json` traz `determined` e `determinedDeclared` em cada task**: o valor lido do plano e se
+- **`spec next --json` traz `determined` e `determinedDeclared` na task oferecida**: o valor lido do plano e se
   o plano o declarou.
 - **Log de execução com formato declarado** (`<!-- mgr-execution-format: 1 -->`) e as regras `EXEC-1` a
   `EXEC-3` no `spec validate` (CA-5); `EXEC-0` é aviso quando o log não pode ser lido (CA-6). Sem o
@@ -143,7 +143,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
 - **Gate de fechamento obrigatório também no texto das skills** (`L6.2`): elas diziam só que o sugeriam.
 - **`PLAN-3` é sempre aviso:** a task é um comportamento completo e pode tocar mais de 3 arquivos.
 - **`L4.8` com uma exceção**, só para o checkpoint de fim de bloco e só no modo automático, que ainda não
-  existe: até lá, todo checkpoint espera o usuário. PRD, spec, plano, commit e push sempre esperam.
+  existe: até lá, todo checkpoint espera o usuário.
 - **`L4.3` a `L4.5`:** um lugar esquecido de uma regra já aprovada é corrigido na task que o acha e contado em
   `outside_list` (no campo `decisions` da task, em log no formato 1 ou 2); qualquer outro erro do plano continua parando o trabalho.
 - **Gatilho do hand-off e do arquivamento (`L3.3`, `L3.4`, `L3.8`):** passam a valer no primeiro de três

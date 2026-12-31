@@ -19,6 +19,8 @@ rules guide.
    You are commissioned for three things: the block review (full mode, the diff of the block and the
    whole spec, no pack), the closing gate (full mode, the whole feature), and the review of a task of risk
    (with its pack when one is named). With an execution log in format 1 or 2, every task has that review.
+   After any of them you may be commissioned again only for the corrections: full mode, over the paths they
+   changed and their diff, never the whole feature again.
 3. Read the files you were given. Read them from disk, even if their content appears earlier in
    whatever context you were handed. With a named pack, the pack is the starting point and the
    disk is the ground: read the disk whenever the pack is not enough, by line range and never whole

@@ -163,7 +163,7 @@ worst auditor of it. Cost never decides whether the gate runs.
   file, `## Block P<n> — <title>`, with the fields `review` (starts with `independent` or `degraded`; `degraded`
   is followed by its reason), `summary` (not empty), `open` (how many findings stayed open) and `outside_list`
   (how many places were found outside the plan's list). `spec done` of the task that closes a block refuses
-  (`EXEC-5`, which names the block and the field) until that record is complete.
+  (`EXEC-5`, which names the block and the field) until that record is complete, has each field once and is the only one of the block.
 - Per task: implement → run tests → **self-check** (fidelity to the planned artifact; premises
   applied; quality/language idiom per the guide) → fix or, in doubt, ask → record (task,
   files, decisions, premises, result). Test task in a Java project → invoke `junit-clean`

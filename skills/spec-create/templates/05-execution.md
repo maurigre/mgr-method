@@ -6,7 +6,8 @@
      row in the cost table. A task without risk declares `review: block`; a task of risk (`risk` or
      `determined: decisao`; in both, an empty or unknown value counts too) declares its own review, `independent` or `degraded`. When every task of a
      block is `done`, the block's record (`## Block P<n> — <title>`) must carry `review`, `summary`,
-     `open` and `outside_list`; `spec done` refuses the task that closes the block until it is complete.
+     `open` and `outside_list`; `spec done` refuses the task that closes the block until it is complete, with each field once
+     and no second record of the same block.
      The block heading, the field KEYS and the `## Custo de comissão` heading are format identity and
      stay as written; the VALUES, and the column header of the cost table, are written in the user's
      language (`spec cost --write` writes that header when it creates the table). `degraded` is only

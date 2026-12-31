@@ -326,3 +326,8 @@ test("should report a ten-column row of a format 2 log with valid measures and l
   assert.deepEqual(problems, [{ code: "lines-invalid", line: 6, task: "P0.1", value: "x" }]);
   assert.deepEqual(costRows, []);
 });
+
+test("should keep the first value of a field repeated in the block of a task, without reporting it", () => {
+  const { blocks } = parse("## P0.1 — First\n- **review:** independent\n- **review:** block\n");
+  assert.deepEqual(blocks, [{ task: "P0.1", title: "First", line: 1, fields: { review: "independent" } }]);
+});

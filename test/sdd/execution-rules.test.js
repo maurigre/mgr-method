@@ -252,6 +252,7 @@ test("should report EXEC-2 in format 3 with the reason of the risk when a task o
     [{ determined: "decisao" }, ["determined: decisao"]],
     [{ determined: "decisão" }, ["determined: decisão"]],
     [{ determined: "" }, ["determined"]],
+    [{ determined: "decisao\n- **determined:** forma" }, ["determined: decisao, forma"]],
     [{ risk: "data", determined: "decisao" }, ["risk: data", "determined: decisao"]],
   ];
   for (const [task, reasons] of cases) {
@@ -303,6 +304,10 @@ test("should report one EXEC-5 for each problem of a block record", () => {
     [recordOf("P0", { open: "-1" }), "open-invalid"],
     [recordOf("P0", { outside_list: "1.5" }), "outside-list-invalid"],
     [recordOf("P0", { outside_list: null }), "outside-list-invalid"],
+    [`${recordOf("P0")}\n- **review:** degraded · reason`, "review-repeated"],
+    [`${recordOf("P0")}\n- **summary:** another`, "summary-repeated"],
+    [`${recordOf("P0")}\n- **open:** 3\n- **open:** 4`, "open-repeated"],
+    [`${recordOf("P0")}\n- **outside_list:** 2`, "outside-list-repeated"],
   ];
   for (const [record, problem] of cases) {
     const text = log({ marker: FORMAT_3_MARKER, blocks: [block("P0.1", "block"), record], rows: [ROW_3("P0.1")] });
@@ -310,6 +315,11 @@ test("should report one EXEC-5 for each problem of a block record", () => {
     assert.deepEqual(summary(result), [["EXEC-5", "P0", "error"]], problem);
     assert.equal(result[0].message, messagesEn.artifactExec5Message("P0", problem));
   }
+});
+
+test("should not judge a repeated field that is not one of the record", () => {
+  const text = log({ marker: FORMAT_3_MARKER, blocks: [block("P0.1", "block"), `${recordOf("P0")}\n- **note:** a\n- **note:** b`], rows: [ROW_3("P0.1")] });
+  assert.deepEqual(findings(text, { "P0.1": "done" }), []);
 });
 
 test("should accept a block record whose review is degraded with its reason", () => {
@@ -350,6 +360,15 @@ test("should not take the record of one block as the record of another", () => {
   assert.deepEqual(summary(twoBlocks("done", [recordOf("P0")])), [["EXEC-5", "P1", "error"]]);
   assert.deepEqual(summary(twoBlocks("done", [recordOf("P1")])), [["EXEC-5", "P0", "error"]]);
   assert.deepEqual(twoBlocks("done", [recordOf("P0"), recordOf("P1")]), []);
+});
+
+test("should report the second record of a closed block, even when the first one is complete", () => {
+  const records = [recordOf("P0"), recordOf("P1"), recordOf("P0", { open: "3" })];
+  const text = log({ marker: FORMAT_3_MARKER, blocks: [block("P0.1", "block"), block("P1.1", "block"), ...records], rows: [] });
+  const result = twoBlocks("done", records);
+  assert.deepEqual(summary(result), [["EXEC-5", "P0", "error"]]);
+  assert.equal(result[0].message, messagesEn.artifactExec5Message("P0", "repeated"));
+  assert.equal(result[0].line, text.split("\n").lastIndexOf("## Block P0 — Block P0") + 1);
 });
 
 test("should keep the EXEC-1 text of formats 1 and 2, and use the text of format 3 only in a format 3 log", () => {

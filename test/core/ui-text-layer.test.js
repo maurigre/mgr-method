@@ -908,7 +908,7 @@ const ACHADOS_DE_ARTEFATO = [
     "artifactExec5Remediation",
     PT,
     [],
-    "Escreva o registro do bloco como `## Block P<n> — <título>`, com os campos review (independent, ou degraded com o motivo), summary, open e outside_list, todos preenchidos.",
+    "Escreva o registro do bloco como `## Block P<n> — <título>`, com os campos review (independent, ou degraded com o motivo), summary, open e outside_list, todos preenchidos, com um registro por bloco e cada campo uma vez.",
   ],
   [
     "artifactExec5Example",

@@ -138,8 +138,8 @@ export function parse(rawText) {
     // O valor entra CRU, sem normalizar: quem julga se ele é válido é a `PLAN-6`. Normalizar aqui
     // apagaria o defeito antes de alguém poder apontá-lo.
     else if (chave === "status") { atual.status = valor.trim(); atual.statusDeclared = true; }
-    else if (chave === "determined") { atual.determined = valor.trim(); atual.determinedDeclared = true; }
-    else if (chave === "risk") { atual.risk = valor.trim(); atual.riskDeclared = true; }
+    else if (chave === "determined") { atual.determined = everyValue(atual.determinedDeclared, atual.determined, valor); atual.determinedDeclared = true; }
+    else if (chave === "risk") { atual.risk = everyValue(atual.riskDeclared, atual.risk, valor); atual.riskDeclared = true; }
   }
 
   // Tipo explícito em vez de `null` como sentinela: "formato não declarado" é decisão de
@@ -151,6 +151,10 @@ export function parse(rawText) {
     progress,
   };
 }
+
+// `determined` or `risk` written twice keeps both values, so it leaves its vocabulary: `PLAN-13` or `PLAN-14` shows them, and the
+// task counts as one of risk. Keeping only one would let `decisao` followed by `forma` drop the review without a word.
+const everyValue = (declared, before, value) => (declared ? `${before}, ${value.trim()}` : value.trim());
 
 // The borders come from `findBorders` (`src/install/managed-block.js`), the same match `locateBlock` makes
 // on the write path: `spec validate` and `spec done` must see the same block. A block without its closing

@@ -74,7 +74,7 @@ function parseBlocks(lines) {
     }
     const record = BLOCK_RECORD.exec(line);
     if (record) {
-      current = { block: record[1], title: record[2].trim(), line: index + 1, fields: {} };
+      current = { block: record[1], title: record[2].trim(), line: index + 1, fields: {}, repeatedFields: [] };
       blockRecords.push(current);
       return;
     }
@@ -83,7 +83,10 @@ function parseBlocks(lines) {
       return;
     }
     const field = current && FIELD.exec(line);
-    if (field && !(field[1] in current.fields)) current.fields[field[1]] = field[2].trim();
+    if (!field) return;
+    // The first value is the one kept. Only the record of a block also says which fields came again (`EXEC-5`).
+    if (!(field[1] in current.fields)) current.fields[field[1]] = field[2].trim();
+    else if (current.repeatedFields) current.repeatedFields.push(field[1]);
   });
   return { blocks, blockRecords };
 }

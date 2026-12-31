@@ -29,11 +29,23 @@ const BLOCK_REVIEW = "block";
 // The problems a block record can have (D-2), declared once: the text layer gives a sentence to each.
 export const RECORD_PROBLEM = Object.freeze({
   missing: "missing",
+  repeated: "repeated",
   reviewInvalid: "review-invalid",
   degradedWithoutReason: "degraded-without-reason",
   summaryEmpty: "summary-empty",
   openInvalid: "open-invalid",
   outsideListInvalid: "outside-list-invalid",
+  reviewRepeated: "review-repeated",
+  summaryRepeated: "summary-repeated",
+  openRepeated: "open-repeated",
+  outsideListRepeated: "outside-list-repeated",
+});
+// The problem of each field of the record (D-2) written more than once: its two values can disagree.
+const REPEATED_FIELD = Object.freeze({
+  review: RECORD_PROBLEM.reviewRepeated,
+  summary: RECORD_PROBLEM.summaryRepeated,
+  open: RECORD_PROBLEM.openRepeated,
+  outside_list: RECORD_PROBLEM.outsideListRepeated,
 });
 // The code of a task with no cost row at all, next to the row problems of the parser (`ROW_PROBLEM_CODES`):
 // together, every code `EXEC-3` names.
@@ -153,15 +165,21 @@ function recordProblems(record) {
   if (String(fields.summary ?? "").trim() === "") problems.push(RECORD_PROBLEM.summaryEmpty);
   if (!isCount(fields.open)) problems.push(RECORD_PROBLEM.openInvalid);
   if (!isCount(fields.outside_list)) problems.push(RECORD_PROBLEM.outsideListInvalid);
-  return problems;
+  const repeated = Object.keys(REPEATED_FIELD).filter((name) => record.repeatedFields.includes(name));
+  return [...problems, ...repeated.map((name) => REPEATED_FIELD[name])];
 }
 
 // EXEC-5 (D-2, D-3). One finding per problem of the record of a priority whose tasks are all `done`. The finding
-// names the block (`P<n>`), because `create` has fixed fields and the locator printed is the block's.
+// names the block (`P<n>`), because `create` has fixed fields and the locator printed is the block's. A second
+// record of the same block is a problem too: two records can disagree about what stayed open.
 function checkRecord(execParsed, block, file) {
-  const record = execParsed.blockRecords.find((candidate) => candidate.block === block);
-  return recordProblems(record).map((problem) => create({
-    code: "EXEC-5", severity: "error", file, line: record ? record.line : null, task: block,
+  const [record, repeated] = execParsed.blockRecords.filter((candidate) => candidate.block === block);
+  const located = [
+    ...recordProblems(record).map((problem) => ({ problem, line: record ? record.line : null })),
+    ...(repeated ? [{ problem: RECORD_PROBLEM.repeated, line: repeated.line }] : []),
+  ];
+  return located.map(({ problem, line }) => create({
+    code: "EXEC-5", severity: "error", file, line, task: block,
     message: text("artifactExec5Message", block, problem),
     remediation: text("artifactExec5Remediation"),
     example: text("artifactExec5Example"),

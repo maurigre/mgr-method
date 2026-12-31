@@ -28,10 +28,10 @@ A `L4.8` manda esperar o usuário em todo checkpoint. O modo automático de cont
 2. **O plano lista os lugares de cada regra.** Para cada regra alterada, a seção "Lugares de cada regra" traz o padrão buscado, os lugares achados, cada um com `[code:<caminho>:<linha>]` conferido pelo `PROV-2`, e o que ficou sem cobertura. Um lugar esquecido de uma regra aprovada é corrigido na task que o acha e contado em `outside_list` (`L4.3`). Qualquer outro erro do plano continua parando o trabalho (`L4.4`).
 3. **A revisão independente é do bloco.** Antes do último `spec done` de cada bloco de prioridade, o `mgr-review` revisa em modo completo o diff do bloco contra a spec inteira. O gate de fechamento continua. O que se corrige depois de uma revisão é revisado de novo, só no que mudou, antes da prova (ADR-0042).
 4. **Só a task de risco tem revisão própria.** É de risco a task que declara `risk` (`data`, `security` ou `contract`) ou cujo `determined` é `decisao`. Ela segue com o `mgr-task-review` e o pacote. O valor de `risk` fora do vocabulário dá `PLAN-14`, o de `determined` dá `PLAN-13`, e nos dois casos a task conta como de risco até ser corrigida.
-5. **O log de execução ganha o formato 3.** A task sem risco registra `review: block`, e cada bloco fechado tem `## Block P<n> — <título>` com `review`, `summary`, `open` e `outside_list`. Registro ausente ou incompleto dá `EXEC-5`, e o `spec done` recusa a task que fecha o bloco. A tabela de custo é a do formato 2. Os logs nos formatos 1 e 2 são conferidos como antes, com uma exceção: o `EXEC-4`, que é aviso, deixa de fazer o `spec done` recusar a task no formato 2. Neles toda task mantém a revisão própria.
+5. **O log de execução ganha o formato 3.** A task sem risco registra `review: block`, e cada bloco fechado tem `## Block P<n> — <título>` com `review`, `summary`, `open` e `outside_list`. Registro ausente, incompleto ou repetido, ou com campo repetido, dá `EXEC-5`, e o `spec done` recusa a task que fecha o bloco. A tabela de custo é a do formato 2. Os logs nos formatos 1 e 2 são conferidos como antes, com uma exceção: o `EXEC-4`, que é aviso, deixa de fazer o `spec done` recusar a task no formato 2. Neles toda task mantém a revisão própria.
 6. **O achado é corrigido na hora**, em todos os lugares do mesmo tipo, sem criar task. Só o usuário adia uma correção, e o adiamento é contado em `open`.
 7. **A medida de qualidade passa a ser o defeito que escapa** para o gate de fechamento e para a revisão externa, no lugar de achados por task. O `06-completion.md` traz os quatro números e a declaração de que o resultado é indício, não prova.
-8. **A `L4.8` ganha uma exceção, só para o checkpoint de fim de bloco.** Ele não espera o usuário quando três condições valem, lidas do disco: modo automático ligado pelo usuário e válido para a pasta; registro do bloco com `independent` e `open: 0`; e `summary` gravado. Condição que não pôde ser conferida não vale. PRD, spec, plano, commit e push sempre esperam. Hoje o runtime não tem o modo automático, então a exceção nunca se aplica.
+8. **A `L4.8` ganha uma exceção, só para o checkpoint de fim de bloco.** As condições dela e o que sempre espera o usuário estão na própria lei (`shared/laws/execution-laws.md`). Hoje o runtime não tem o modo automático, então a exceção nunca se aplica.
 
 **O que esta decisão emenda:**
 
@@ -43,7 +43,7 @@ A `L4.8` manda esperar o usuário em todo checkpoint. O modo automático de cont
 ## Alternatives Considered
 
 - **Mudar as regras só na prosa:** a revisão por task é cobrada pelo `EXEC-2` do formato 2, então a prosa contradiria o validador.
-- **Afrouxar o formato 2:** logs existentes passariam a ser julgados por outra regra (CONSTITUTION §2.7).
+- **Afrouxar o `EXEC-2` do formato 2, para aceitar `block`:** logs existentes passariam a ser julgados por outra regra (CONSTITUTION §2.7).
 - **Manter o `PLAN-3` como erro:** o número de arquivos não prova que a task tem dois comportamentos, e o erro obrigaria a dividir uma task que entrega um só.
 
 ## Consequences
@@ -51,7 +51,7 @@ A `L4.8` manda esperar o usuário em todo checkpoint. O modo automático de cont
 ### Positive
 - A revisão vê o comportamento inteiro do bloco, e não um pedaço por task.
 - O runtime recusa fechar um bloco sem o registro da revisão dele.
-- Fechar um log de formato 3 com pendência mostra o texto de cada `EXEC-*`, e não só o código.
+- Fechar um log de formato 3 com pendência mostra na saída de texto o que cada `EXEC-*` diz, e não só o código; o `--json` traz os códigos.
 
 ### Negative
 - Um defeito de task sem risco só é visto por revisor independente no fim do bloco, quando outras tasks já podem depender dele.

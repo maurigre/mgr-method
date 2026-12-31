@@ -144,6 +144,11 @@ test("should read a risk value and mark it as declared, or default it to empty a
   assert.deepEqual([absent.risk, absent.riskDeclared], ["", false]);
 });
 
+test("should keep every value of determined or risk written twice, so that it leaves the vocabulary", () => {
+  const [task] = parse("### P0.1 — x\n- **determined:** decisao\n- **determined:** forma\n- **risk:** data\n- **risk:**\n").tasks;
+  assert.deepEqual([task.determined, task.risk], ["decisao, forma", "data, "]);
+});
+
 test("should keep the risk value raw, without validating it against a vocabulary", () => {
   const [task] = parse("### P0.1 — x\n- **risk:** Dados livres\n").tasks;
   assert.equal(task.risk, "Dados livres");

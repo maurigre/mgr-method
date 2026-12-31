@@ -254,6 +254,8 @@ The rest of the procedure (two axes, origin, `L6.6`, report format) is the same 
 - **Block review (full mode).** Before the last `spec done` of a priority block, `mgr-review` runs this
   skill in the full mode over the diff of the whole block and the whole spec, with no pack. The closing gate
   is the same full mode, over the whole feature. The pack mode is not used for the block review.
+- **Round of corrections (full mode).** What is corrected after a block review or the closing gate comes back to
+  `mgr-review`, over the paths the corrections changed and their diff only.
 - The guide evolves with the project: the architecture changed (new ADR), `spec-init`
   regenerates `09-review-rules.md` — you always read the current version, never memorize.
   Same for the spec: read it from disk, never from memory.

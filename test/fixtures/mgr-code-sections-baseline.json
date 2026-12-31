@@ -4,7 +4,7 @@
   ],
   "spec-execute": [
     "4. **mgr-code:** probe the `mgr-mcp`. ON → retrieve repo patterns and similar\n   implementations; record decisions when finishing. OFF → warn visibly and proceed.",
-    "All tasks completed → hand back to `spec-create` (or inform the user) for the Completion\nphase: summary, SDD diff, ADRs, and the suggestion to run the `code-analyzer` over the\ntouched files. If mgr-code is ON, record the execution's patterns and decisions in\nmemory."
+    "All tasks completed → hand back to `spec-create` (or inform the user) for the Completion\nphase: summary, SDD diff, ADRs, and the closing gate, the full review by\n`mgr-review` over the whole feature, which is not optional (`L6.2`). If mgr-code is ON, record the execution's patterns and decisions in\nmemory."
   ],
   "code-analyzer": [
     "3. If the `mgr-mcp` is available, retrieve previous review reprovals/decisions for this\n   project for consistency; at the end, record the review result. Unavailable → warn and\n   proceed with the on-disk guide only."

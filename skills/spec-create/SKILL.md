@@ -9,8 +9,9 @@ license: Source-Available v1.0. LICENSE has complete terms
 Output language: {{MGR_USER_LANGUAGE}} — all user-facing interaction and generated artifacts
 use this language; generated file names and rule IDs stay in English.
 
-You drive a change from brief to delivery in 6 phases with blocking checkpoints,
-writing artifacts to `/specs/<feature-slug>/` at the project root.
+You drive a change from brief to delivery in 6 phases, with CHECKPOINTs 1 to 3 always blocking
+and the block checkpoints ruled by `L4.8`, writing artifacts to `/specs/<feature-slug>/` at the
+project root.
 
 ## mgr-code integration (mandatory at the start of each phase)
 
@@ -82,7 +83,7 @@ If the runtime is missing, STOP as described in `## MGR runtime (mandatory)`.
 The payload's `basis` is `file-existence`: an artifact on disk is **not** an approved artifact, and
 this command never says a phase is done or a checkpoint was approved.
 
-## Flow — 6 phases with checkpoints
+## Flow — 6 phases, with CHECKPOINTs 1 to 3 and the block checkpoints (`L4.8`)
 
 ### Phase 0 — Versioning (if the policy is enabled in the CONSTITUTION)
 Before opening the spec: are there COMPLETED spec branches not yet merged?
@@ -188,41 +189,54 @@ references the spec and `06-completion.md` references the ADR back.
 Tasks organized by **priority P0 (blocking) / P1 (core) / P2 (complementary)** —
 NEVER by fixed architectural layers. The order within each priority comes from the
 **dependency DAG**: every task declares an explicit `depends_on`.
-**Granularity:** task ≤ 30 min (target), ≤ 60 min (hard), ≤ 3 files; anything bigger,
-split BEFORE the checkpoint.
+**Granularity:** task ≤ 30 min (target), ≤ 60 min (hard). A task is defined by the complete behavior it
+delivers, not by its file count: a task that delivers a whole behavior may touch more than 3 files, and
+`PLAN-3` reports that as a warning. Anything bigger than the time limits is split BEFORE the checkpoint.
 **Format:** the plan opens with `<!-- mgr-plan-format: 1 -->` and each task declares its fields
 with English keys — `priority`, `depends_on`, `files`, `artifact`, `done_when`, `helper_skill`
 and the optional `status` (`todo` or `done`), which `node {{MGR_RUNTIME}} spec next` reads,
 and the optional `determined` (`forma` when the task gives the exact artifact — the exact text,
 signature or line — and `decisao` when a choice is left open; closed vocabulary, an identity like
-`status`; any other value is `PLAN-13`, an error under the plan marker and a warning without it).
+`status`; any other value is `PLAN-13`, an error under the plan marker and a warning without it),
+and the optional `risk` (`data`, `security` or `contract`, for a task that can lose user data, touches
+security or permission, changes a public contract or an installed layout; any other value is `PLAN-14`,
+an error under the plan marker and a warning without it).
+A task is of risk when it declares `risk` or when its `determined` is `decisao`; with the execution
+log in format 3, the one of the template, only a task of risk gets its own review during execution.
 The keys are the parseable identity; the values are written in the user's language. `artifact`
 is the rail of L4.3: name, shape, signature and QUANTITY. Run `node {{MGR_RUNTIME}} spec validate` on the plan
 before the checkpoint — it checks structure only, never judgement.
 Each task lists: goal, files, dependencies, suggested helper
 skill (`junit-clean` for Java test tasks, `code-analyzer` for review), and a done
 criterion.
+Before CHECKPOINT 3, every rule that the plan changes or creates is searched in the project, and the plan
+gets the section "Lugares de cada regra" (template `04-plan.md`): for each rule, the search pattern, one
+place per line ending in `[code:<path>:<line>]`, and what the search did not cover. A place that does not
+exist fails `PROV-2`. A place forgotten by an approved rule is corrected in the execution and
+counted as `L4.3` says.
 **CHECKPOINT 3 (blocking):** approve plan / adjust / abort.
 
 ### Phase 5 — Execution (delegated to the `spec-execute` skill)
 With the plan approved, invoke the `spec-execute` skill passing the slug. It loads the
 tiers from disk (constitution, brief, spec, pending tasks), executes the DAG P0→P1→P2
 with the development premises (security, performance, resources, clarity — vocabulary,
-not a checklist), records `05-execution.md`, applies the checkpoints per priority block
-and the context/hand-off control. **No automatic git** — commit/push only with explicit
+not a checklist), records `05-execution.md`, applies the checkpoints per priority block (`L4.8`),
+runs the block review before the last `spec done` of each block (log in format 3), and applies the
+context/hand-off control. **No automatic git** — commit/push only with explicit
 confirmation (Phase 6).
 Resuming an interrupted execution: invoke `spec-execute` directly, without going through
 planning again.
 
 ### Phase 6 — Completion (`06-completion.md`)
 Summary of what changed · tests (green?) · INCREMENTAL update of `/docs/sdd/` (diff)
-· links to created ADRs · pending items.
+· links to created ADRs · the four numbers of "Defects that escaped" · pending items.
 **Before the commit: `commit-check`.** Before displaying the commit message and asking, run
 `node {{MGR_RUNTIME}} spec commit-check <slug>`. On exit 1, do not ask: show the refusal, send the
 paths it names to an independent review (`mgr-review`, which did not write them), record that review
 with `node {{MGR_RUNTIME}} spec reviewed <slug> <taskId>` (or `--degraded <reason>`, with the reason
 declared) and run the check again. Stage each reviewed file whole: a partial staging is refused. A
-review that covers more than one task is recorded with the plan task that asked for it.
+review that covers more than one task is recorded with the plan task that asked for it. The block
+review is recorded the same way, on the task that closes its block.
 **Commit (with confirmation, never automatic):**
 if the policy is enabled, PREPARE the commit per the `### Commits` rules of the CONSTITUTION
 (header limit from `Commit header max:` — absent or `[TO CONFIRM]`: the header limit written in
@@ -231,8 +245,8 @@ only on an explicit "yes".
 **Push (with confirmation and guards):** only the spec's branch; never force-push; first
 display the checklist (gates green, convention ok, `git log origin/<branch>..<branch>` of
 what goes up) and ask; diverged remote → halt; PR flow → suggest opening the PR.
-**Final review:** suggest running the `code-analyzer` over the touched files before the
-human commit.
+**Final review (the closing gate, mandatory: `L6.2`):** commission the `code-analyzer` to `mgr-review`,
+in the full mode, over the whole feature, before the human commit.
 **AI-First evidence (conditional on the CONSTITUTION):** check the project policy.
 `enabled` → invoke `evidence-capture` passing the slug (MANDATORY on every feature —
 policy is not a per-case choice); it records `specs/<slug>/ai/`, updates `ai/index.md`,
@@ -247,9 +261,9 @@ This skill's role is **Planner**. Context control is **L3.1–L3.8**: mandatory 
 and hand-off on the first of three triggers (end of a block, the runtime ceiling reported by
 `spec done`, or the window percentage: 75% / ~95%), and the ANTI-COMPACTION hard rule.
 Writing the hand-off does not always end the session (L3.4): at the end of a block with the context
-measured below the ceiling, the work goes on in this session after the block checkpoint; at the
-ceiling, at ~95% (or still >75% after archiving), or at the end of a block with the context not
-measured or measured with no ceiling, it goes on in a new session.
+measured below the ceiling, the work goes on in this session after the block checkpoint
+(`L4.8`); at the ceiling, at ~95% (or still >75% after archiving), or at the end of a block with
+the context not measured or measured with no ceiling, it goes on in a new session.
 
 (During Phase 5, the detailed control — archiving, hand-off, anti-compaction — is
 driven by `spec-execute`; the laws above also apply while planning.)
@@ -257,7 +271,8 @@ driven by `spec-execute`; the laws above also apply while planning.)
 ## Behavior rules
 
 1. **The constitution is law.** A violation requires an explicit documented override.
-2. **Checkpoints are blocking.** Never skip; waiting for the answer is mandatory.
+2. **CHECKPOINTs 1 to 3 are blocking.** Never skip; waiting for the answer is mandatory. The checkpoint
+   at the end of a priority block follows `L4.8`.
 3. **Security first** in every task: input validation, authn/authz, errors that leak no
    info, sanitization against injection, secrets never hardcoded.
 4. **Good practices as the default:** SOLID, DRY without excess, null safety, immutability
@@ -273,5 +288,5 @@ driven by `spec-execute`; the laws above also apply while planning.)
 10. **Language:** the configured output language (the `Output language:` line above); if
     unresolved, the language of the existing CONSTITUTION/SDD.
 11. **Priorities + DAG, never fixed layers.**
-12. **Mandatory granularity** (≤30/60 min, ≤3 files).
+12. **Mandatory granularity** (≤30/60 min); a task is a complete behavior, and more than 3 files is a `PLAN-3` warning.
 13. **Active context control, never compaction** — L3.1–L3.8 in {{MGR_LAWS}}.

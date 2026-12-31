@@ -72,8 +72,8 @@ If the runtime is missing, follow the stop in "MGR runtime (mandatory)".
 |---|---|---|---|
 | `drafting` | `mgr-draft` | Writes the PRD and the technical spec from the brief | A few times per feature |
 | `execution` | `mgr-task` | Implements one approved plan task, producing the declared artifact | Once per task, so many times per feature |
-| `task-review` | `mgr-task-review` | Per-task review of one task's change against the rules guide and its spec, before the closing gate | Once per task |
-| `review` | `mgr-review` | Reviews code against the rules guide and the originating spec, citing verbatim | The closing gates (and per task on an installation without `mgr-task-review`) |
+| `task-review` | `mgr-task-review` | Per-task review of one task's change against the rules guide and its spec, for a task of risk, before the block review | Once per task of risk (once per task when the execution log is in format 1 or 2) |
+| `review` | `mgr-review` | Reviews code against the rules guide and the originating spec, citing verbatim | At the end of each block and at the closing gate (and in place of `mgr-task-review` on an installation without it) |
 
 That is the whole trade-off, stated as fact: `drafting` and `review` are where a mistake
 propagates, and `execution` is where the volume is. What follows from that is the user's call,

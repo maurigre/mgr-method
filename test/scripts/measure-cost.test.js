@@ -677,6 +677,13 @@ test("shouldPrintFormatTwoCategoriesTotalledApartAndLegacyRowsSeparately", () =>
   assert.doesNotMatch(output, /NAO DEVOLVIDA|sem tamanho entregue/);
 });
 
+test("should print a format 3 log as a format 2 log, naming its own format", () => {
+  const formatTwo = printedOutput("mc-f3-", FORMAT_TWO_RECORD).printed[0];
+  const formatThree = printedOutput("mc-f3-", FORMAT_TWO_RECORD.replace("format: 2", "format: 3")).printed[0];
+  assert.match(formatThree, /05-execution\.md, formato 3\)/);
+  assert.equal(formatThree.replace("formato 3", "formato 2"), formatTwo);
+});
+
 test("shouldNotComputeTheArtifactRatioInFormatTwoAndSayWhy", () => {
   const { printed } = printedOutput("mc-f2-razao-", FORMAT_TWO_RECORD);
   assert.match(printed[0], /artefato \/ comissao: nao calculada \(somaria categorias de peso diferente/);

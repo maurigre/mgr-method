@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { getMessages } from "../../src/core/messages.js";
 import { ROW_PROBLEM_CODES } from "../../src/sdd/execution-parser.js";
-import { MISSING_COST_ROW } from "../../src/sdd/execution-rules.js";
+import { MISSING_COST_ROW, RECORD_PROBLEM } from "../../src/sdd/execution-rules.js";
 
 const en = getMessages("en");
 const ptBR = getMessages("pt-BR");
@@ -13,10 +13,14 @@ const MESSAGES = [
   ["artifactExec1Message", ["P0.1"]],
   ["artifactExec2Message", ["P0.1"]],
   ["artifactExec3Message", ["P0.1", "missing"]],
+  ["artifactExec1Format3Message", ["P0.1"]],
+  ["artifactExec2Format3Message", ["P0.1"]],
+  ["artifactExec2RiskMessage", ["P0.1", ["risk: data"]]],
+  ["artifactExec5Message", ["P0", "missing"]],
 ];
-const REMEDIATIONS = ["artifactPlan7Remediation", "artifactExec0Remediation", "artifactExec1Remediation", "artifactExec2Remediation", "artifactExec3Remediation"];
-const EXAMPLES = ["artifactExec0Example", "artifactExec2Example", "artifactExec3Example"];
-const TRANSLATED_EXAMPLES = ["artifactPlan7Example", "artifactExec1Example"];
+const REMEDIATIONS = ["artifactPlan7Remediation", "artifactExec0Remediation", "artifactExec1Remediation", "artifactExec2Remediation", "artifactExec3Remediation", "artifactExec2Format3Remediation", "artifactExec2RiskRemediation", "artifactExec5Remediation"];
+const EXAMPLES = ["artifactExec0Example", "artifactExec2Example", "artifactExec3Example", "artifactExec2Format3Example", "artifactExec2RiskExample"];
+const TRANSLATED_EXAMPLES = ["artifactPlan7Example", "artifactExec1Example", "artifactExec1Format3Example", "artifactExec1RiskExample", "artifactExec5Example"];
 
 for (const [key, args] of MESSAGES) {
   test(`should render ${key} in each language with its arguments and a different text per language`, () => {
@@ -57,5 +61,13 @@ test("should name each log state and each cost problem in the language of the me
   for (const problem of [MISSING_COST_ROW, ...ROW_PROBLEM_CODES]) {
     assert.ok(!en.artifactExec3Message("P0.1", problem).endsWith(problem), problem);
     assert.ok(!ptBR.artifactExec3Message("P0.1", problem).endsWith(problem), problem);
+  }
+});
+
+test("should say each problem of a block record in its own sentence, in each language", () => {
+  for (const table of [en, ptBR]) {
+    const sentences = Object.values(RECORD_PROBLEM).map((problem) => table.artifactExec5Message("P0", problem));
+    for (const sentence of sentences) assert.match(sentence, /P0/);
+    assert.equal(new Set(sentences).size, sentences.length);
   }
 });

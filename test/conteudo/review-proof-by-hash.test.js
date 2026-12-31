@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import * as bundle from "../../src/core/bundle.js";
+import { readFlat } from "../helpers/flat-text.js";
 import { COMMIT_CHECK_REASONS, REVIEWED_REASONS } from "../../src/sdd/internal-review.js";
 
-const skill = (name) => readFileSync(path.join(bundle.skillsDir(), name, "SKILL.md"), "utf8").replace(/\s+/g, " ");
+const skill = (name) => readFlat(path.join(bundle.skillsDir(), name, "SKILL.md"));
 
 const COMMIT_CHECK_SENTENCES = [
   "Before displaying the commit message and asking, run `node {{MGR_RUNTIME}} spec commit-check <slug>`.",

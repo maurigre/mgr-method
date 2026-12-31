@@ -1839,7 +1839,7 @@ test("mgr spec validate: plano defeituoso reprova com exit 1 e ensina a corrigir
 
   assert.equal(resultado.status, 1, "erro estrutural tem de sair com exit 1");
   assert.match(resultado.stdout, /PLAN-1/);
-  assert.match(resultado.stdout, /PLAN-3/);
+  assert.match(resultado.stdout, /! PLAN-3/, "o aviso de granularidade sai ao lado dos erros");
   assert.match(resultado.stdout, /PLAN-4/);
   assert.match(resultado.stdout, /ESTRUTURAL/, "a saída declara o escopo da verificação");
   assert.match(resultado.stdout, /Próximos passos/);
@@ -1970,7 +1970,8 @@ test("mgr spec validate: achados PLAN-* não mudaram de forma", () => {
     try { return { stdout: execFileSync("node", [bin, "spec", "validate", "--all"], ptBR(repo)), status: 0 }; }
     catch (erro) { return { stdout: erro.stdout, status: erro.status }; }
   })();
-  assert.match(resultado.stdout, /x PLAN-3 P0\.1:\d+ — task com 4 arquivos; o teto é 3/);
+  assert.match(resultado.stdout, /! PLAN-3 P0\.1:\d+ — task com 4 arquivos; acima de 3, confira se ela entrega um comportamento só/);
+  assert.equal(resultado.status, 0);
 });
 
 // O outro lado da decisão: sem isto, a suíte não distingue "--strict funciona" de "--strict é

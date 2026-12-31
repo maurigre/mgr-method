@@ -17,7 +17,7 @@ import { manifestEngines } from "./measuring-engines.js";
 import { sumByCategory, transcriptEntries, transcriptsProjectDir, usageRecords } from "./transcript-usage.js";
 import { SPECS_DIR } from "../sdd/artifacts.js";
 import { DETERMINED_VALUES } from "../sdd/determined-values.js";
-import { COST_SECTION, MEASURED_FORMAT, NOT_RETURNED, SECTION_HEADING, TABLE_ROW, parse } from "../sdd/execution-parser.js";
+import { COST_SECTION, MEASURED_FORMATS, NOT_RETURNED, SECTION_HEADING, TABLE_ROW, parse } from "../sdd/execution-parser.js";
 import { EXECUTION_FILE } from "../sdd/execution-validator.js";
 import { DISK_QUERIES, isDiskError, readState } from "../sdd/local-copy.js";
 import { readPlan } from "../sdd/plan-progress.js";
@@ -126,7 +126,7 @@ export function resolveDetermined(planValue, flagValue) {
 }
 
 /**
- * One row of the cost table of the execution log, format 2 (DT-10): 10 cells. The four measured cells are
+ * One row of the cost table of the execution log, formats 2 and 3 (DT-10): 10 cells. The four measured cells are
  * the sums by category, kept apart, or all `—` when the engine has no `usage` (DT-11, D-7).
  *
  * @param {{task: string, agent: string, model: string, effort: string, measurement: Object,
@@ -205,11 +205,11 @@ const withRow = (logText, headerLine, row) => {
  * @param {string} row the row of `formatCostRow`
  * @param {string} headerLine the header line of the table, without the separator
  * @return {{state: string, text?: string, code?: string}} `appended` with the new text, or `refused` with
- *     `execution-format-1` when the log is not format 2, or `cost-row-not-visible`
+ *     `execution-format-1` when the log is neither format 2 nor format 3, or `cost-row-not-visible`
  */
 export function appendCostRow(logText, row, headerLine) {
   const before = parse(logText);
-  if (before.version !== MEASURED_FORMAT) return { state: "refused", code: "execution-format-1" };
+  if (!MEASURED_FORMATS.includes(before.version)) return { state: "refused", code: "execution-format-1" };
   const text = withRow(logText, headerLine, row);
   if (parse(text).costRows.length !== before.costRows.length + 1) {
     return { state: "refused", code: "cost-row-not-visible" };

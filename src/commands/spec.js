@@ -348,9 +348,13 @@ const PROGRESS_REASON_LINE = {
   [PROGRESS_REASONS.blockFenced]: (M, reason) => M.specDoneBlockFenced(reason.file),
 };
 
-function printRefusal(io, M, header, reasons, slug) {
+function printRefusal(io, M, header, reasons, slug, findings = []) {
   io.err(M.errorPrefix(header));
-  for (const reason of reasons) io.err(PROGRESS_REASON_LINE[reason.code](M, reason, slug));
+  for (const reason of reasons) {
+    io.err(PROGRESS_REASON_LINE[reason.code](M, reason, slug));
+    if (reason.code !== PROGRESS_REASONS.executionFindings) continue;
+    for (const finding of findings) io.err(M.specDoneExecutionFinding(finding.code, renderText(M, findingTexts(finding).message)));
+  }
 }
 
 // With `--json` the standard output is the JSON alone, so the LOG-1 and LOG-2 lines, the context line, the hand-off
@@ -433,9 +437,9 @@ export function specDone({ root, flags, positional, io, M, home = os.homedir(), 
   }
   const answer = (outcome, reasons, details = {}) =>
     io.out(JSON.stringify({ schemaVersion: 1, outcome, task: taskId, reasons, ...details }, null, 2));
-  const refuse = (reasons) => {
+  const refuse = (reasons, findings) => {
     if (flags.json) answer("refused", reasons);
-    else printRefusal(io, M, M.specDoneRefused(slug, taskId), reasons, slug);
+    else printRefusal(io, M, M.specDoneRefused(slug, taskId), reasons, slug, findings);
     return 1;
   };
   // The config is read before any write: an invalid `context.ceilingTokens` is a UsageError that exits 1 through the
@@ -443,7 +447,7 @@ export function specDone({ root, flags, positional, io, M, home = os.homedir(), 
   const fixedCeiling = readContextCeiling(readConfig(coreDir("project", root)));
   const ceilingOption = fixedCeiling.state === "set" ? { configCeiling: fixedCeiling.tokens } : {};
   const plan = planDone(root, slug, taskId);
-  if (plan.outcome === "refused") return refuse(plan.reasons);
+  if (plan.outcome === "refused") return refuse(plan.reasons, plan.findings);
   if (plan.outcome === "unchanged") {
     if (flags.json) answer("unchanged", []);
     else io.out(M.specDoneUnchanged(taskId));

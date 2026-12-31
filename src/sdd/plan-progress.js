@@ -11,12 +11,12 @@ import path from "node:path";
 import { InvariantError, UsageError } from "../core/errors.js";
 import { FENCE, markdownLines, rawMarkdownLines, withoutCr, withoutEveryCr } from "../core/markdown.js";
 import { findBorders, locateBlock } from "../install/managed-block.js";
-import { FIELD, FORMAT_MARKER, PLAN_FILE, PROGRESS_BORDERS, PROGRESS_CLOSE, PROGRESS_OPEN, STATUS_DONE, insideProgress, parse, priorityLevel, progressItems, repeatedTasks } from "./plan-parser.js";
+import { FIELD, FORMAT_MARKER, PLAN_FILE, PROGRESS_BORDERS, PROGRESS_CLOSE, PROGRESS_OPEN, STATUS_DONE, insideProgress, blockName, closedBlocks, parse, progressItems, repeatedTasks } from "./plan-parser.js";
 import { DISK_QUERIES, readState } from "./local-copy.js";
 import { replaceFile } from "./replace-file.js";
 import { ARCHIVE_DIR, SPECS_DIR, featureEntries } from "./artifacts.js";
 import { EXECUTION_FILE, readLog } from "./execution-validator.js";
-import { parse as parseLog } from "./execution-parser.js";
+import { BLOCK_RECORD_FORMAT, parse as parseLog } from "./execution-parser.js";
 import { UNREADABLE_STATES, check } from "./execution-rules.js";
 
 // Stable refusal codes: data, the same in every language (the command maps each one to a message key).
@@ -144,13 +144,12 @@ export function regenerateProgress(text, parsed, { file = PLAN_FILE } = {}) {
 }
 
 // DT-4: the block of `taskId` is closed when every task with the same priority level is `done`, as `parsed`
-// reads them. The block is named by its level, `P<n>`. An unknown task is a caller error, thrown: when its level
-// has no task at all, `every` over an empty list would report the block closed.
+// reads them. The block is named by its level, `P<n>`. An unknown task is a caller error, thrown: the
+// answer would be about a block that the task is not in.
 export function blockClosed(parsed, taskId) {
   if (!parsed.tasks.some((task) => task.id === taskId)) throw new InvariantError("specDoneUnknownTask", [taskId]);
-  const level = priorityLevel(taskId);
-  const sameBlock = parsed.tasks.filter((task) => priorityLevel(task.id) === level);
-  return { closed: sameBlock.every((task) => task.status === STATUS_DONE), block: `P${level}` };
+  const block = blockName(taskId);
+  return { closed: closedBlocks(parsed.tasks).includes(block), block };
 }
 
 // DT-4 of process-token-economy: the hand-off is due at the end of a block (`block-end`) and when the measured
@@ -174,12 +173,23 @@ function dependencyReasons(parsed, task) {
   return open.length ? [{ code: REASONS.dependencyOpen, ids: open }] : [];
 }
 
-// DT-3 and Q-1: an unreadable log refuses; a readable one refuses with the `EXEC-*` codes of this task.
+// DT-3 and Q-1: an unreadable log refuses; a readable one refuses with the `EXEC-*` codes of this task. The findings
+// of its block count too (D-3): `EXEC-5` names the block `P<n>`, and it exists only when, with this task `done`, the whole
+// block is. A warning (`EXEC-4`) never refuses.
+const findingsOf = (execution, taskId) =>
+  (execution.findings ?? []).filter((finding) =>
+    finding.severity !== "warning" && (finding.task === taskId || finding.task === blockName(taskId)));
+
+// In format 3 the findings go with the refusal: a task still open on disk has none of them in `spec validate`.
+// The refusal of formats 1 and 2 stays as it was (CA-6).
+const explainedFindings = (execution, taskId) =>
+  (execution.version === BLOCK_RECORD_FORMAT ? { findings: findingsOf(execution, taskId) } : {});
+
 function executionReasons(execution, taskId) {
   if (UNREADABLE_STATES.includes(execution.state)) {
     return [{ code: REASONS.executionUnreadable, file: execution.file, state: execution.state }];
   }
-  const codes = [...new Set((execution.findings ?? []).filter((finding) => finding.task === taskId).map((finding) => finding.code))].sort();
+  const codes = [...new Set(findingsOf(execution, taskId).map((finding) => finding.code))].sort();
   return codes.length ? [{ code: REASONS.executionFindings, codes }] : [];
 }
 
@@ -224,15 +234,15 @@ function fencedReasons(text, file) {
 const blockReasons = (text, file) => [...unclosedReasons(text, file), ...malformedReasons(text, file), ...fencedReasons(text, file)];
 
 // The decision of `spec done` over a plan already read as a regular file. `facts` is `{ taskId, text,
-// parsed, execution: { state, file, findings } }`, where `findings` are the `EXEC-*` of the log with the
-// target task treated as `done`. An unknown task is refused alone, as a precondition; the other refusals
+// parsed, execution: { state, file, version, findings } }`, where `version` is the format of the log and `findings`
+// are the `EXEC-*` of the log with the target task treated as `done`. The refusal over a format 3 log carries them too. An unknown task is refused alone, as a precondition; the other refusals
 // are reported at once, as in `archive.js`. With none, the task
 // already `done` with the right block is `unchanged`, and anything else is `marked` with the new text.
 export function decideDone({ taskId, text, parsed, execution, file = PLAN_FILE }) {
   const task = parsed.tasks.find((candidate) => candidate.id === taskId);
   if (!task) return refused([{ code: REASONS.unknownTask, task: taskId }]);
   const reasons = [...dependencyReasons(parsed, task), ...executionReasons(execution, taskId), ...blockReasons(text, file)];
-  if (reasons.length) return refused(reasons);
+  if (reasons.length) return { ...refused(reasons), ...explainedFindings(execution, taskId) };
   const marked = markDone(text, parsed, taskId, { file });
   return marked === text ? { outcome: "unchanged", reasons: [] } : { outcome: "marked", reasons: [], text: marked };
 }
@@ -310,7 +320,7 @@ function executionFacts(repo, slug, parsed, taskId) {
   const log = readLog(repo, file);
   const execParsed = parseLog(log.state === "regular" ? log.text : "");
   const plan = { ...parsed, tasks: withTaskDone(parsed.tasks, taskId) };
-  return { state: log.state, file, findings: check(execParsed, plan, file, { readState: log.state }) };
+  return { state: log.state, file, version: execParsed.version, findings: check(execParsed, plan, file, { readState: log.state }) };
 }
 
 export function planDone(repo, slug, taskId, { reads = DISK_QUERIES } = {}) {

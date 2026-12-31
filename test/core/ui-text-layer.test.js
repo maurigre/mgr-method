@@ -681,12 +681,12 @@ const ACHADOS_DE_ARTEFATO = [
     "Quebre o ciclo: uma das tasks tem de poder começar sem a outra, ou as duas são a mesma task.",
   ],
   ["artifactPlan2Example", PT, [], "- **depends_on:** [P0.1]   (e P0.1 não depende desta)"],
-  ["artifactPlan3Message", PT, [4, 3], "task com 4 arquivos; o teto é 3"],
+  ["artifactPlan3Message", PT, [4, 3], "task com 4 arquivos; acima de 3, confira se ela entrega um comportamento só"],
   [
     "artifactPlan3Remediation",
     PT,
     [],
-    "Quebre a task antes de executar — a granularidade existe para o trabalho caber num passo revisável.",
+    "Confirme que a task entrega um comportamento completo; quebre só se ela tiver mais de um.",
   ],
   ["artifactPlan3Example", PT, [], "- **files:** [src/a.js, test/a.test.js]"],
   ["artifactPlan4Message", PT, [["done_when", "artifact"]], "task sem done_when e sem artifact"],
@@ -731,6 +731,19 @@ const ACHADOS_DE_ARTEFATO = [
       + "Valor fora dele nunca conta como concluído, então a task será oferecida de novo.",
   ],
   ["artifactPlan6Example", PT, [], "- **status:** done"],
+  [
+    "artifactPlan14Message",
+    PT,
+    ["dificil", ["data", "security", "contract"]],
+    "o campo `risk` com `dificil` está fora do vocabulário fechado, que aceita só `data`, `security`, `contract`",
+  ],
+  [
+    "artifactPlan14Remediation",
+    PT,
+    [["data", "security", "contract"]],
+    "O vocabulário é fechado: use `data` ou `security` ou `contract`, ou remova o campo.",
+  ],
+  ["artifactPlan14Example", PT, [], "- **risk:** data"],
   [
     "artifactProv1Message",
     PT,
@@ -855,6 +868,53 @@ const ACHADOS_DE_ARTEFATO = [
     [],
     "## Diff do SDD\n\n- `03-contracts.md` — o comando novo entrou na tabela\n\nou\n\n"
       + "## Diff do SDD\n\nNenhuma alteração necessária: a feature não muda contrato nem arquitetura.",
+  ],
+  ["artifactExec1Format3Message", PT, ["P0.1"], "o log não tem o bloco da task P0.1, exigido quando a task está concluída"],
+  [
+    "artifactExec2Format3Message",
+    PT,
+    ["P0.1"],
+    "o bloco da task P0.1 não tem linha de revisão que comece com block, independent ou degraded",
+  ],
+  [
+    "artifactExec2Format3Remediation",
+    PT,
+    [],
+    "Registre review: block; a revisão independente do bloco inteiro vai no registro do bloco (## Block P<n>). Task revisada à parte registra independent ou degraded.",
+  ],
+  ["artifactExec2Format3Example", PT, [], "- **review:** block"],
+  ["artifactExec1Format3Example", PT, [], "## P0.1 — <título>\n- **files:** <caminhos>\n- **review:** block"],
+  ["artifactExec1RiskExample", PT, [], "## P0.1 — <título>\n- **files:** <caminhos>\n- **review:** independent · mgr-task-review · 0 standards · 0 spec"],
+  ["artifactExec2RiskExample", PT, [], "- **review:** independent · mgr-task-review · 0 standards · 0 spec"],
+  [
+    "artifactExec2RiskMessage",
+    PT,
+    ["P0.1", ["risk: data", "determined: decisao"]],
+    "a task P0.1 é de risco (risk: data, determined: decisao) e o bloco dela não tem revisão própria, que começa com independent ou degraded",
+  ],
+  [
+    "artifactExec2RiskRemediation",
+    PT,
+    [],
+    "A task de risco tem revisão própria: registre independent, com o revisor e a contagem de achados por eixo, ou degraded, com o motivo.",
+  ],
+  [
+    "artifactExec5Message",
+    PT,
+    ["P0", "missing"],
+    "o log não tem o registro do bloco P0, exigido quando todas as tasks dele estão concluídas",
+  ],
+  [
+    "artifactExec5Remediation",
+    PT,
+    [],
+    "Escreva o registro do bloco como `## Block P<n> — <título>`, com os campos review (independent, ou degraded com o motivo), summary, open e outside_list, todos preenchidos.",
+  ],
+  [
+    "artifactExec5Example",
+    PT,
+    [],
+    "## Block P0 — <título>\n- **review:** independent · mgr-review · 0 standards · 0 spec\n- **summary:** <comportamento entregue>\n- **open:** 0\n- **outside_list:** 0",
   ],
 ];
 
@@ -1204,7 +1264,7 @@ const FAMILIAS = [
   ["installCancelled in English", CANCELAMENTO, 1],
   ["the invariants in their original language", INVARIANTES, 8],
   ["the usage errors that were pt-BR, in pt-BR", ERROS_DE_USO_PT, 8],
-  ["the artifact finding texts in pt-BR", ACHADOS_DE_ARTEFATO, 56],
+  ["the artifact finding texts in pt-BR", ACHADOS_DE_ARTEFATO, 71],
   ["the 17 validator problems in pt-BR", PROBLEMAS_DO_VALIDATOR, 17],
   ["the hand-off texts in pt-BR", HANDOFF, 15],
   ["the 36 doctor finding texts in pt-BR", ACHADOS_DO_DOCTOR, 36],
@@ -1212,9 +1272,9 @@ const FAMILIAS = [
   ["the registry index problems in English", PROBLEMAS_DO_INDICE, 11],
 ];
 
-const TOTAL_DE_CASOS = 249;
+const TOTAL_DE_CASOS = 264;
 
-test("should keep the HEAD comparison table at 249 cases so it never shrinks in silence", () => {
+test("should keep the HEAD comparison table at 264 cases so it never shrinks in silence", () => {
   const total = FAMILIAS.reduce((soma, [, casos]) => soma + casos.length, 0);
   assert.equal(total, TOTAL_DE_CASOS);
 });
@@ -1287,12 +1347,13 @@ const IGUAIS_POR_DESENHO = new Map([
   ["agentsIntent", "layout only"],
   ["specStatusRoot", "layout only"], ["specStatusLine", "layout only"],
   ["specStatusArchivedLine", "layout only"],
-  ["instructionsStateLine", "layout only"], ["artifactSpec0Example", "code example"],
+  ["instructionsStateLine", "layout only"], ["specDoneExecutionFinding", "layout only"], ["artifactSpec0Example", "code example"],
   ["artifactSpec4Example", "code example"], ["artifactPlan0Example", "code example"],
   ["artifactPlan1Example", "code example"], ["artifactPlan3Example", "code example"],
-  ["artifactPlan6Example", "code example"], ["artifactPlan13Example", "code example"], ["installIntro", "command name"],
+  ["artifactPlan6Example", "code example"], ["artifactPlan13Example", "code example"], ["artifactPlan14Example", "code example"], ["installIntro", "command name"],
   ["artifactExec0Example", "code example"], ["artifactExec2Example", "code example"], ["artifactProv0Example", "code example"],
   ["artifactExec3Example", "code example"], ["artifactExec3Format2Example", "code example"], ["artifactExec4Example", "code example"],
+  ["artifactExec2Format3Example", "code example"], ["artifactExec2RiskExample", "code example"],
   ["addIntro", "command name"], ["versionLine", "product name and version"],
   ["existingSkillsLine", "layout with a technical term"], ["statusInstallSummary", "product name and version"],
   ["artifactSpec9Example", "code example"], ["artifactSpec10Example", "code example"],

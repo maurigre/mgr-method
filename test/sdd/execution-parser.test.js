@@ -59,6 +59,40 @@ test("should read the task blocks with their fields", () => {
   assert.equal(blocks[0].title, "First task");
 });
 
+test("should read the record of each block in its own list, and keep the task blocks as they were", () => {
+  const text = "## P0.1 — First\n- **review:** block\n\n## Block P0 — Block zero\n- **review:** independent · r · 0 standards · 0 spec\n- **summary:** done\n- **open:** 0\n";
+  const { blocks, blockRecords } = parse(text);
+  assert.deepEqual(blocks.map((block) => [block.task, block.title, block.fields]), [["P0.1", "First", { review: "block" }]]);
+  assert.deepEqual(blockRecords.map((record) => [record.block, record.title, record.line]), [["P0", "Block zero", 4]]);
+  assert.deepEqual(blockRecords[0].fields, { review: "independent · r · 0 standards · 0 spec", summary: "done", open: "0" });
+});
+
+test("should not take a record of a block as the block of a task, nor the fields after it as the task's", () => {
+  const text = "## P0.1 — First\n- **review:** block\n## Block P0 — Zero\n- **review:** independent\n";
+  assert.deepEqual(parse(text).blocks.map((block) => block.fields), [{ review: "block" }]);
+});
+
+test("should open a record only in the declared form, with the em dash", () => {
+  for (const heading of ["## Block P0 - Zero", "## Block P0 Zero", "### Block P0 — Zero", "## Blocks P0 — Zero", "## Block 0 — Zero"]) {
+    assert.deepEqual(parse(`${heading}\n- **review:** block\n`).blockRecords, [], heading);
+  }
+});
+
+test("should read the rows of format 3 as the rows of format 2, ten columns with the four measures", () => {
+  const row = "| P0.1 | orquestrador | opus | — | — | — | — | — | decisao | 10 |";
+  const text = `<!-- mgr-execution-format: 3 -->\n## Custo de comissão\n\n${HEADER}\n${row}\n`;
+  const { costRows, problems, version } = parse(text);
+  assert.equal(version, 3);
+  assert.deepEqual(problems, []);
+  assert.deepEqual(costRows.map((costRow) => [costRow.task, costRow.legacy, costRow.determined]), [["P0.1", false, "decisao"]]);
+});
+
+test("should keep an eight-column row of format 3 as a legacy row, as format 2 keeps it", () => {
+  const text = `<!-- mgr-execution-format: 3 -->\n## Custo de comissão\n\n${HEADER}\n${VALID_ROW}\n`;
+  const { costRows } = parse(text);
+  assert.deepEqual(costRows.map((costRow) => costRow.legacy), [true]);
+});
+
 test("should report each malformed cost row as data with its line, never as text", () => {
   const text = `## Custo de comissão\n\n${HEADER}\n| P0.1 | a | b | c | 1 | 2 |\n| P0.2 | a | b | c | 1.200 | 2 | forma | 3 |\n| P0.3 | a | b | c | 1 | x | forma | 3 |\n| P0.4 | a | b | c | 1 | 2 | talvez | 3 |\n| P0.5 | a | b | c | 1 | 2 | forma | muitas |\n`;
   assert.deepEqual(parse(text).problems, [

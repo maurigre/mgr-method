@@ -5,6 +5,8 @@ import { check } from "../../src/sdd/plan-rules.js";
 import { parse, progressItems } from "../../src/sdd/plan-parser.js";
 import { getMessages } from "../../src/core/messages.js";
 import { InvariantError } from "../../src/core/errors.js";
+import { check as checkExecution } from "../../src/sdd/execution-rules.js";
+import { parse as parseLog } from "../../src/sdd/execution-parser.js";
 
 const OPEN = "<!-- >>> mgr-progress >>> -->";
 const CLOSE = "<!-- <<< mgr-progress <<< -->";
@@ -159,6 +161,47 @@ test("should refuse with execution-findings carrying the sorted codes of the tar
 test("should not refuse for findings of other tasks nor for an absent log", () => {
   assert.equal(decide(PLAN, "P0.1", { ...clearLog, findings: [{ code: "EXEC-1", task: "P0.9" }] }).outcome, "marked");
   assert.equal(decide(PLAN, "P0.1", { state: "absent", file: "specs/x/05-execution.md" }).outcome, "marked");
+});
+
+const PLAN_TWO = ["<!-- mgr-plan-format: 1 -->", "# Plan", "", "### P0.1 — First", "- **status:** todo", "", "### P0.2 — Second", "- **status:** todo", ""].join("\n");
+const PLAN_FIRST_DONE = PLAN_TWO.replace("### P0.1 — First\n- **status:** todo", "### P0.1 — First\n- **status:** done");
+const LOG_FORMAT_3_FILE = "specs/x/05-execution.md";
+const ROW_3 = (id) => `| ${id} | orquestrador | opus | — | — | — | — | — | decisao | 10 |`;
+const LOG_FORMAT_3 = (records) => [
+  "<!-- mgr-execution-format: 3 -->", "# Log",
+  "## P0.1 — First", "- **review:** block", "",
+  "## P0.2 — Second", "- **review:** block", "",
+  ...records,
+  "## Custo de comissão", "",
+  "| task | agente | modelo | esforço | turns | cache read | cache created | output | determined | lines |",
+  "|---|---|---|---|---|---|---|---|---|---|",
+  `${ROW_3("P0.1")}`, `${ROW_3("P0.2")}`, "",
+].join("\n");
+const RECORD_P0 = [
+  "## Block P0 — Block zero", "- **review:** independent · mgr-review · 0 standards · 0 spec",
+  "- **summary:** the two tasks", "- **open:** 0", "- **outside_list:** 0", "",
+].join("\n");
+const executionOf = (logText, doneIds) => {
+  const parsed = parse(PLAN_TWO);
+  const done = { ...parsed, tasks: parsed.tasks.map((task) => (doneIds.includes(task.id) ? { ...task, status: "done" } : task)) };
+  return { state: "regular", file: LOG_FORMAT_3_FILE, findings: checkExecution(parseLog(logText), done, LOG_FORMAT_3_FILE, { readState: "regular" }) };
+};
+
+test("should refuse the task that closes its block while the record of the block is missing, naming EXEC-5", () => {
+  const execution = executionOf(LOG_FORMAT_3([]), ["P0.1", "P0.2"]);
+  assert.deepEqual(decideDone({ taskId: "P0.2", text: PLAN_FIRST_DONE, parsed: parse(PLAN_FIRST_DONE), execution }).reasons, [
+    { code: "execution-findings", codes: ["EXEC-5"] },
+  ]);
+});
+
+test("should accept the task that closes its block when the record of the block is complete", () => {
+  const execution = executionOf(LOG_FORMAT_3([RECORD_P0]), ["P0.1", "P0.2"]);
+  assert.equal(decideDone({ taskId: "P0.2", text: PLAN_FIRST_DONE, parsed: parse(PLAN_FIRST_DONE), execution }).outcome, "marked");
+});
+
+test("should not refuse a task that does not close its block for the missing record of the block", () => {
+  const execution = executionOf(LOG_FORMAT_3([]), ["P0.1"]);
+  assert.equal(decideDone({ taskId: "P0.1", text: PLAN_TWO, parsed: parse(PLAN_TWO), execution }).outcome, "marked");
 });
 
 test("should report every refusal at once", () => {
@@ -357,3 +400,11 @@ for (const [name, text] of UNCLOSED_TASK_CASES) {
     assert.equal(parsed.progress.closed, false);
   });
 }
+
+test("should not refuse a task for the incomplete record of another block", () => {
+  const plan = PLAN_FIRST_DONE.replace("### P0.2", "### P1.1");
+  const finding = { code: "EXEC-5", task: "P0" };
+  const decisionWith = (findings) => decideDone({ taskId: "P1.1", text: plan, parsed: parse(plan), execution: { state: "regular", file: LOG_FORMAT_3_FILE, findings } });
+  assert.equal(decisionWith([finding]).outcome, "marked");
+  assert.equal(decisionWith([{ ...finding, task: "P1" }]).outcome, "refused");
+});

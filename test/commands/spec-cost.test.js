@@ -514,3 +514,13 @@ test("should name every cost role in the help of both languages", () => {
     assert.ok(languageMessages.help.includes(roles), language);
   }
 });
+
+test("should write in a format 3 log the same row it writes in a format 2 log", () => {
+  const [format2, format3] = [COST_LOG, COST_LOG.replace("format: 2", "format: 3")].map((log) => {
+    const project = setupCostProject({ log });
+    assert.equal(run(project, ["x", "P0.1"], { role: "review", write: true }).exitCode, 0);
+    return logOf(project);
+  });
+  assert.match(format3, /^<!-- mgr-execution-format: 3 -->/);
+  assert.equal(format3.replace("format: 3", "format: 2"), format2);
+});

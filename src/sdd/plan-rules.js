@@ -2,7 +2,7 @@
 //
 // Duas famílias, e a distinção é o que protege quem já tem plano escrito:
 //
-//   CONSISTÊNCIA (PLAN-1, PLAN-2, PLAN-3, PLAN-6, PLAN-7, PLAN-12, PLAN-13) — rodam SEMPRE, sobre os campos que existirem
+//   CONSISTÊNCIA (PLAN-1, PLAN-2, PLAN-3, PLAN-6, PLAN-7, PLAN-12, PLAN-13, PLAN-14) — rodam SEMPRE, sobre os campos que existirem
 //   (a PLAN-7, sobre o bloco de progresso, só quando o bloco existe). Um plano
 //   legado que declare `depends_on` ganha verificação de dependência de graça, sem migrar nada.
 //
@@ -12,6 +12,7 @@
 import { create } from "./findings.js";
 import { STATUS_VALUES, priorityLevel, progressItems, repeatedTasks } from "./plan-parser.js";
 import { DETERMINED_VALUES } from "./determined-values.js";
+import { RISK_VALUES } from "./risk-values.js";
 import { text } from "../core/ui-text.js";
 
 const MAX_FILES = 3;
@@ -39,10 +40,11 @@ export function checkConsistency(parsed, file) {
       }));
     }
 
-    // PLAN-3 — granularidade: task que toca mais de 3 arquivos precisa ser quebrada.
+    // PLAN-3 — granularity: a task that touches more than 3 files asks for a check. Always a WARNING, with or
+    // without the marker (CA-38): the number of files does not prove that the task holds two behaviours.
     if (task.files.length > MAX_FILES) {
       findings.push(create({
-        code: "PLAN-3", severity: gravidade, file, line: task.line, task: task.id,
+        code: "PLAN-3", severity: "warning", file, line: task.line, task: task.id,
         message: text("artifactPlan3Message", task.files.length, MAX_FILES),
         remediation: text("artifactPlan3Remediation"),
         example: text("artifactPlan3Example"),
@@ -55,19 +57,36 @@ export function checkConsistency(parsed, file) {
   findings.push(...checkDuplicates(parsed, file, gravidade));
   findings.push(...checkProgress(parsed, file, gravidade));
   findings.push(...checkDetermined(parsed, file, gravidade));
+  findings.push(...checkRisk(parsed, file, gravidade));
   return findings;
 }
 
 // PLAN-13 — `determined` declared with a value outside the closed vocabulary (DT-5). The field is
 // optional: a plan without it has no finding. Severity follows the plan marker, like the rest of the family.
 function checkDetermined(parsed, file, severity) {
+  return checkClosedField(parsed, file, severity, {
+    field: "determined", values: DETERMINED_VALUES, code: "PLAN-13", prefix: "artifactPlan13",
+  });
+}
+
+// PLAN-14 — `risk` declared with a value outside the closed vocabulary (D-4). Same shape as PLAN-13: optional
+// field, severity follows the plan marker.
+function checkRisk(parsed, file, severity) {
+  return checkClosedField(parsed, file, severity, {
+    field: "risk", values: RISK_VALUES, code: "PLAN-14", prefix: "artifactPlan14",
+  });
+}
+
+// The one body behind PLAN-13 and PLAN-14 (QUAL-6): a declared field whose value leaves its closed vocabulary.
+function checkClosedField(parsed, file, severity, { field, values, code, prefix }) {
+  const declared = `${field}Declared`;
   return parsed.tasks
-    .filter((task) => task.determinedDeclared && !DETERMINED_VALUES.includes(task.determined))
+    .filter((task) => task[declared] && !values.includes(task[field]))
     .map((task) => create({
-      code: "PLAN-13", severity, file, line: task.line, task: task.id,
-      message: text("artifactPlan13Message", task.determined, DETERMINED_VALUES),
-      remediation: text("artifactPlan13Remediation", DETERMINED_VALUES),
-      example: text("artifactPlan13Example"),
+      code, severity, file, line: task.line, task: task.id,
+      message: text(`${prefix}Message`, task[field], values),
+      remediation: text(`${prefix}Remediation`, values),
+      example: text(`${prefix}Example`),
     }));
 }
 

@@ -2,4 +2,5 @@
 // it imports nothing, so the plan parser and the log parser can both read it without a cycle
 // (execution-parser.js already imports plan-parser.js, F-8).
 
-export const DETERMINED_VALUES = Object.freeze(["forma", "decisao"]);
+export const DETERMINED_OPEN = "decisao";
+export const DETERMINED_VALUES = Object.freeze(["forma", DETERMINED_OPEN]);

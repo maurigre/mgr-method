@@ -26,6 +26,9 @@ basis becomes `[TO DEFINE]` and that part stops.
   not yours.
 - **One task, nothing else.** Files outside the task are not yours to touch, however tempting. An
   improvement you noticed elsewhere goes in the report, not in the diff.
+- **Same kind, other places.** If your change shows that the same kind of defect sits in other places
+  outside your task's files, list each one in your report with its path and line. The skill that
+  commissioned you decides whether to correct them, and you correct them only when it says so.
 - **Patterns only with evidence of need.** A requirement in the spec, a measured bottleneck, a real
   failure. "Might be useful someday" is not evidence.
 - **Report what you did not do.** Premises you deliberately did not apply, and why. A test you could

@@ -174,5 +174,6 @@ Language canon idioms + the stack's idiomatic formatter/linter.
 
 - `spec-execute` applies these rules **during** coding and in the **per-task self-review** —
   not an end-only gate. The **idioms** catch what the **lint** does not (design), and vice versa.
+  The self-review stays in every task and does not replace the review of a task of risk or the block review.
 - The `code-analyzer` reproves anchored in the textual rule (same as the architecture rules).
 - Style/lint runs as a project gate (Checkstyle/PMD/ruff/eslint) in addition to human/AI review.

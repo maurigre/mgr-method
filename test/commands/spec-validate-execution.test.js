@@ -84,3 +84,30 @@ test("should list an execution log that is a directory and warn with EXEC-0 with
   assert.ok(report.files.includes("specs/x/05-execution.md"));
   assert.deepEqual(report.findings.filter((finding) => finding.code.startsWith("EXEC")).map((finding) => [finding.code, finding.severity]), [["EXEC-0", "warning"]]);
 });
+
+const FORMAT_3_LOG = (record) => [
+  "<!-- mgr-execution-format: 3 -->", "# Log", "",
+  "## P0.1 — First", "- **review:** block", "",
+  record,
+  "## Custo de comissão", "",
+  "| task | agent | model | effort | turns | cache read | cache created | output | determined | lines |",
+  "|---|---|---|---|---|---|---|---|---|---|",
+  "| P0.1 | orquestrador | opus | — | — | — | — | — | forma | 10 |", "",
+].join("\n");
+
+test("should exit 1 naming the block and the field when the record of a closed block is incomplete", () => {
+  const record = "## Block P0 — Zero\n- **review:** independent · mgr-review · 0 standards · 0 spec\n- **summary:** done\n- **outside_list:** 0\n";
+  const { exitCode, output } = run(repoWith(FORMAT_3_LOG(record)));
+  assert.equal(exitCode, 1);
+  assert.ok(output.includes("EXEC-5"));
+  assert.ok(output.includes(messages.artifactExec5Message("P0", "open-invalid")));
+});
+
+test("should exit 0 when the record of a closed block is complete, with an independent or an explained degraded review", () => {
+  for (const review of ["independent · mgr-review · 0 standards · 0 spec", "degraded · the engine has no agent"]) {
+    const record = `## Block P0 — Zero\n- **review:** ${review}\n- **summary:** done\n- **open:** 0\n- **outside_list:** 2\n`;
+    const { exitCode, output } = run(repoWith(FORMAT_3_LOG(record)));
+    assert.equal(exitCode, 0, output);
+    assert.ok(!output.includes("EXEC-"));
+  }
+});

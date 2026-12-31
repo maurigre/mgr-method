@@ -915,3 +915,64 @@ test("should name an unknown ceiling origin in both languages", () => {
   assert.equal(messages.specDoneContextMeasured(5, 9, "future"), "context: 5 of 9 tokens, measured from the transcript; the ceiling comes from origin future");
   assert.equal(getMessages("pt-BR").specDoneContextMeasured(5, 9, "future"), "contexto: 5 de 9 tokens, medido no transcript; o teto vem da origem future");
 });
+
+const BLOCK_ROW = (id) => `| ${id} | orquestrador | opus | — | — | — | — | — | forma | 10 |`;
+const FORMAT_3_LOG = [
+  "<!-- mgr-execution-format: 3 -->", "# Log", "",
+  "## P0.1 — First", "- **review:** block", "",
+  "## P0.2 — Second", "- **review:** block", "",
+  "## Custo de comissão", "",
+  "| task | agent | model | effort | turns | cache read | cache created | output | determined | lines |",
+  "|---|---|---|---|---|---|---|---|---|---|",
+  BLOCK_ROW("P0.1"), BLOCK_ROW("P0.2"), "",
+].join("\n");
+const BLOCK_RECORD = "## Block P0 — Zero\n- **review:** independent · mgr-review · 0 standards · 0 spec\n- **summary:** done\n- **open:** 0\n- **outside_list:** 0\n\n";
+
+test("should close a task inside the block, refuse the one that closes it without the block record, and accept it with the record", () => {
+  const root = specDoneProject({ prefix: "mgr-spec-done-block-", plan: PLAN, log: FORMAT_3_LOG });
+  assert.equal(run(specDone, root, ["x", "P0.1"]).exitCode, 0);
+  const before = planText(root);
+  const refusal = run(specDone, root, ["x", "P0.2"]);
+  assert.equal(refusal.exitCode, 1);
+  assert.ok(refusal.err.join("\n").includes(messages.specDoneExecutionFindings("EXEC-5", "x")), refusal.err.join("\n"));
+  assert.ok(refusal.err.includes(messages.specDoneExecutionFinding("EXEC-5", messages.artifactExec5Message("P0", "missing"))), refusal.err.join("\n"));
+  assert.equal(planText(root), before);
+  writeFileSync(path.join(root, LOG_PATH), FORMAT_3_LOG.replace("## Custo", `${BLOCK_RECORD}## Custo`));
+  assert.equal(run(specDone, root, ["x", "P0.2"]).exitCode, 0);
+  assert.match(planText(root), /- \[x\] P0\.2 — Second/);
+});
+
+test("should say each finding of a format 3 log under the reason of the log, with the reason of the risk", () => {
+  const plan = `${PLAN.replace("- **done_when:** b\n", "- **done_when:** b\n- **risk:** data\n")}${OPEN}\n`;
+  const root = specDoneProject({ prefix: "mgr-spec-done-risk-", plan, log: FORMAT_3_LOG });
+  const { exitCode, err } = run(specDone, root, ["x", "P0.1"]);
+  assert.equal(exitCode, 1);
+  assert.deepEqual(err, [
+    messages.errorPrefix(messages.specDoneRefused("x", "P0.1")),
+    messages.specDoneExecutionFindings("EXEC-2", "x"),
+    messages.specDoneExecutionFinding("EXEC-2", messages.artifactExec2RiskMessage("P0.1", ["risk: data"])),
+    messages.managedBlockNoClosingLine(PLAN_PATH),
+  ]);
+});
+
+test("should not say that the task is done when spec done refuses it for a format 3 log without its block", () => {
+  const root = specDoneProject({ prefix: "mgr-spec-done-no-block-", plan: PLAN, log: FORMAT_3_LOG.replace("## P0.1 — First", "## Notes") });
+  const { exitCode, err } = run(specDone, root, ["x", "P0.1"]);
+  assert.equal(exitCode, 1);
+  assert.deepEqual(err, [
+    messages.errorPrefix(messages.specDoneRefused("x", "P0.1")),
+    messages.specDoneExecutionFindings("EXEC-1", "x"),
+    messages.specDoneExecutionFinding("EXEC-1", messages.artifactExec1Format3Message("P0.1")),
+  ]);
+});
+
+test("should mark a task whose only finding is the EXEC-4 warning of a legacy cost row", () => {
+  for (const format of [2, 3]) {
+    const log = `${FORMAT_3_LOG.replace("mgr-execution-format: 3", `mgr-execution-format: ${format}`)
+      .replaceAll("**review:** block", "**review:** independent · mgr-review")
+      .replace(BLOCK_ROW("P0.1"), "| P0.1 | orquestrador | opus | — | — | — | forma | 10 |")}`;
+    const root = specDoneProject({ prefix: "mgr-spec-done-legacy-row-", plan: PLAN, log });
+    assert.equal(run(specDone, root, ["x", "P0.1"]).exitCode, 0, `format ${format}`);
+    assert.match(planText(root), /- \[x\] P0\.1 — First/);
+  }
+});

@@ -14,8 +14,11 @@ rules guide.
    defines who you are and what you may not do. With a named pack, follow the skill's section
    "Per-task review from a review pack", including its reading rule (never read the spec, plan,
    execution log, PRD or execution laws whole; read beyond the pack by line range and list each read
-   under `## Disk reads beyond the pack`); without a pack, as in the closing gate, review in the full
-   mode and read the whole feature.
+   under `## Disk reads beyond the pack`); without a pack, as in the block review and the closing gate,
+   review in the full mode.
+   You are commissioned for three things: the block review (full mode, the diff of the block and the
+   whole spec, no pack), the closing gate (full mode, the whole feature), and the review of a task of risk
+   (with its pack when one is named). With an execution log in format 1 or 2, every task has that review.
 3. Read the files you were given. Read them from disk, even if their content appears earlier in
    whatever context you were handed. With a named pack, the pack is the starting point and the
    disk is the ground: read the disk whenever the pack is not enough, by line range and never whole

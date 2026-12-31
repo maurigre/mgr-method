@@ -161,6 +161,7 @@ export const RUNTIME_FILES = [
   "src/sdd/replace-file.js",
   "src/sdd/review-pack.js",
   "src/sdd/review-run.js",
+  "src/sdd/risk-values.js",
   "src/sdd/sdd-check.js",
   "src/sdd/spec-parser.js",
   "src/sdd/spec-rules.js",
@@ -249,8 +250,8 @@ export const AGENTS = Object.freeze({
     bodyFrom: "mgr-review",
     needs: "read",
     description:
-      "MGR per-task review agent. Reviews one task's change against the project's rules guide "
-      + "and its spec, anchored in verbatim citation, and reports without changing anything.",
+      "MGR per-task review agent, for a task with a review of its own. Reviews one task's change against the project's "
+      + "rules guide and its spec, anchored in verbatim citation, and reports without changing anything.",
     defaults: Object.freeze({
       enabled: true,
       model: Object.freeze({}),

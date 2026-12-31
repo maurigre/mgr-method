@@ -5,9 +5,10 @@ import path from "node:path";
 import * as bundle from "../../src/core/bundle.js";
 import { specValidate } from "../../src/commands/spec.js";
 import { getMessages } from "../../src/core/messages.js";
+import { readFlat } from "../helpers/flat-text.js";
 import { tempDir } from "../../scripts/lib/tmp.mjs";
 
-const SPEC_EXECUTE = readFileSync(path.join(bundle.skillsDir(), "spec-execute", "SKILL.md"), "utf8").replace(/\s+/g, " ");
+const SPEC_EXECUTE = readFlat(path.join(bundle.skillsDir(), "spec-execute", "SKILL.md"));
 
 test("should tell spec-execute to close a task with spec done instead of editing the status by hand", () => {
   assert.ok(SPEC_EXECUTE.includes("close it with `node {{MGR_RUNTIME}} spec done <slug> <taskId>` instead of editing its `status` by hand"));
@@ -18,17 +19,17 @@ test("should tell spec-execute to regenerate the progress block after editing th
   assert.ok(SPEC_EXECUTE.includes("`node {{MGR_RUNTIME}} spec progress <slug> --write`"));
 });
 
-test("should describe the log block of a task in both formats and the refusal it enables", () => {
+test("should describe the log block of a task in every format and the refusal it enables", () => {
   assert.ok(SPEC_EXECUTE.includes("`## <taskId> — <title>` with the fields `files`, `decisions`, `tests` and `review`"));
-  assert.ok(SPEC_EXECUTE.includes("with `N` 1 or 2"));
+  assert.ok(SPEC_EXECUTE.includes("with `N` 1, 2 or 3"));
   assert.ok(SPEC_EXECUTE.includes("`spec done` refuses the task until they exist"));
 });
 
-test("should restrict the per-task review to the pack of the task and keep the full review for the closing gate", () => {
+test("should restrict the review of a task of risk to the pack of the task and keep the full review for the closing gate", () => {
   assert.ok(SPEC_EXECUTE.includes("the diff of the task and the spec lines it cites"));
   assert.ok(SPEC_EXECUTE.includes("line 2 is `review-pack: <path>`"));
   assert.ok(SPEC_EXECUTE.includes("The closing gate is commissioned without a pack"));
-  assert.ok(SPEC_EXECUTE.includes("The review is never skipped"));
+  assert.ok(SPEC_EXECUTE.includes("The review of a task of risk is never skipped"));
   assert.ok(SPEC_EXECUTE.includes("`independent · no review pack (<reason>)`"));
 });
 
@@ -45,7 +46,7 @@ test("should ship both plan examples at todo and cite spec done and spec progres
 
 test("should open the execution template with the format marker, a block with the four fields and the cost table", () => {
   const log = template("05-execution.md");
-  assert.ok(log.startsWith("<!-- mgr-execution-format: 2 -->\n"));
+  assert.ok(log.startsWith("<!-- mgr-execution-format: 3 -->\n"));
   for (const field of ["files", "decisions", "tests", "review"]) assert.ok(log.includes(`\n- **${field}:** `), field);
   assert.ok(log.includes("\n## Custo de comissão\n\n| task | agent | model | effort | turns | cache read | cache created | output | determined | lines |\n|---|---|---|---|---|---|---|---|---|---|\n"));
 });
@@ -57,6 +58,8 @@ const TEST_VALUES = [
   ["<junit-clean | code-analyzer | none>", "none"], ["<paths>", "a.js"], ["<decisions taken, each with its source>", "none"],
   ["<result, with the command that produced it>", "green"],
   ["independent · <reviewer> · <findings> (or: degraded · <reason>)", "independent · mgr-review · 0 standards · 0 spec"],
+  ["<behavior delivered by the block>", "the first behavior"], ["<number of findings left open>", "0"],
+  ["<number of places found outside the plan's list>", "0"],
   ["<agent>", "orquestrador"], ["<model>", "opus"], ["<effort>", "—"], ["<turns, or —>", "—"], ["<cache read, or —>", "—"], ["<cache created, or —>", "—"], ["<output, or —>", "—"],
   ["<forma or decisao>", "decisao"], ["<lines>", "10"],
 ];

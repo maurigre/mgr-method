@@ -55,6 +55,7 @@ const cells = { task: "P1.11", agent: "mgr-task", model: "sonnet", effort: "high
 const FORMAT_1 = "<!-- mgr-execution-format: 1 -->";
 const FORMAT_2 = "<!-- mgr-execution-format: 2 -->";
 const FORMAT_3 = "<!-- mgr-execution-format: 3 -->";
+const FORMAT_4 = "<!-- mgr-execution-format: 4 -->";
 const HEADER_LINE = "| task | agente | modelo | esforço | turnos | lidos do cache | gravados no cache | saída | determinado | linhas |";
 const SEPARATOR = "|---|---|---|---|---|---|---|---|---|---|";
 const TABLE_HEADER = [HEADER_LINE, SEPARATOR].join("\n");
@@ -510,10 +511,16 @@ test("should refuse a format 1 log and name the code without changing the caller
   assert.deepEqual(appendCostRow(log, ROW_NEW, HEADER_LINE), { state: "refused", code: "execution-format-1" });
 });
 
-test("should refuse a format 3 log with the same code", () => {
-  const log = [FORMAT_3, TITLE, "", TABLE_HEADER, ROW_OLD].join("\n");
+test("should refuse a log of a version that is not 2 or 3 with the same code", () => {
+  const log = [FORMAT_4, TITLE, "", TABLE_HEADER, ROW_OLD].join("\n");
 
   assert.deepEqual(appendCostRow(log, ROW_NEW, HEADER_LINE), { state: "refused", code: "execution-format-1" });
+});
+
+test("should append the row to a format 3 log, as to a format 2 log", () => {
+  const log = [FORMAT_3, TITLE, "", TABLE_HEADER, ROW_OLD].join("\n");
+
+  assert.equal(appendCostRow(log, ROW_NEW, HEADER_LINE).state, "appended");
 });
 
 test("should refuse a log without a format marker with the same code", () => {

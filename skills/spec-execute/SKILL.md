@@ -94,6 +94,11 @@ POST/GET/PATCH/DELETE"* — **not** four controllers, no renaming, no splitting,
   `spec-create`'s role).
 - If the plan really is wrong/insufficient (missing dependency, badly defined artifact) →
   **STOP** and report back to `spec-create`; replanning is not your role.
+- A place forgotten by a rule the plan already approved (one missing from its "Lugares de cada regra")
+  is corrected together with the task that finds it, and counted in `outside_list` of the block record.
+  A task that deletes or shortens a file named in that section has its line there updated, by you, when the task
+  closes; `PROV-2` accuses only a file or a line that no longer exists.
+  Any other plan error still stops you, as above.
 - Technical doubt → **search a solid source** (canon/official docs); not finding one →
   **ASK**. Never invent, never improvise to "keep moving".
 
@@ -101,7 +106,7 @@ POST/GET/PATCH/DELETE"* — **not** four controllers, no renaming, no splitting,
 
 Implementing one approved task is closed work: the plan already declares its exact artifact, and it
 asks nobody. That makes it an agent's job. **The block checkpoints stay here**, because an agent
-cannot ask a human.
+cannot ask a human; when they wait is `L4.8`.
 
 `node {{MGR_RUNTIME}} agents execution --json` returns the model and the effort declared for execution. Commission
 `mgr-task` with that model, hand it the task **by path** — the plan file and the task id — and take
@@ -151,29 +156,48 @@ worst auditor of it. Cost never decides whether the gate runs.
   `node {{MGR_RUNTIME}} spec progress <slug> --write` to regenerate the progress block from the status.
 - **The log block of each task** in `05-execution.md` is `## <taskId> — <title>` with the fields
   `files`, `decisions`, `tests` and `review`, plus one row of the task in `## Custo de comissão`. With
-  the marker `<!-- mgr-execution-format: N -->` on its own line, with `N` 1 or 2, `spec validate` reports a
+  the marker `<!-- mgr-execution-format: N -->` on its own line, with `N` 1, 2 or 3, `spec validate` reports a
   missing block, review or cost row as `EXEC-1`..`EXEC-3`, and `spec done` refuses the task until they exist.
-- Per task: implement → run tests → **review** (fidelity to the planned artifact; premises
+  In format 3 the `review` field of a task without risk is `block`, which means the block review covers it;
+  a task of risk keeps its own `independent` or `degraded`. Each priority block also has a record in the same
+  file, `## Block P<n> — <title>`, with the fields `review` (starts with `independent` or `degraded`; `degraded`
+  is followed by its reason), `summary` (not empty), `open` (how many findings stayed open) and `outside_list`
+  (how many places were found outside the plan's list). `spec done` of the task that closes a block refuses
+  (`EXEC-5`, which names the block and the field) until that record is complete, has each field once and is the only one of the block.
+- Per task: implement → run tests → **self-check** (fidelity to the planned artifact; premises
   applied; quality/language idiom per the guide) → fix or, in doubt, ask → record (task,
   files, decisions, premises, result). Test task in a Java project → invoke `junit-clean`
-  with the scope.
+  with the scope. The self-check stays in every task, and it does not replace the review of a task of risk
+  or the block review.
 - **A known defect does not leave the task.** "Left for the gate" is not a destination. Behaviour that is
   wrong against the spec or the plan, data that can be lost and documentation that states something false
-  are fixed in the task that found them, whoever found them and whatever the review called them. When the
-  fix does not fit the task, STOP and ask (`L4.5`): only the user defers it, and their answer goes in the
+  are fixed at once, in the task that found them and in every place of the same kind, whoever found them and
+  whatever the review called them. No new task is created for a finding, and each place that was outside the
+  plan's "Lugares de cada regra" is counted in `outside_list`. When the fix changes the spec or
+  does not fit the approved work, STOP and ask (`L4.5`): only the user defers it, and their answer goes in the
   `decisions` field. Code that was there before this work follows `L6.6`: ask before editing it. A
   preference (wording, organization) is not a defect: apply it when the planned artifact stays the same,
   otherwise drop it, and create no task for it.
-- **Who reviews is not who wrote.** Commission the per-task review to `mgr-task-review`, which runs the
+- **A task is of risk** when its plan declares `risk` (`data`, `security` or `contract`; an empty or
+  unknown value counts as risk too) or when its `determined` is `decisao` (an empty or unknown value, too). Only a task of risk gets its own
+  review. Every other task registers `review: block`, and its block review covers it.
+- **This is the rule of a log in format 3.** In a log in format 1 or 2, every task keeps a review of its own
+  (`independent` or `degraded`), commissioned as the review of a task of risk is, no block record is
+  asked, and a forgotten place is counted in the task's `decisions` field.
+  To take the review by block in a feature already started, change the marker to `3` by hand (from
+  format 1, see "A log in format 1" first) and write the record of each block already closed: `EXEC-5` asks
+  for it. Its `review` is `degraded · reviewed task by task`, and `independent` only after `mgr-review` reviews
+  that block. Its `outside_list` is the sum of the forgotten places counted in the `decisions` of its tasks. The `independent` of the tasks already closed stays valid.
+- **Who reviews is not who wrote.** A task of risk is reviewed by `mgr-task-review`, which runs the
   `code-analyzer` (`node {{MGR_RUNTIME}} agents task-review --json` gives its model and effort). If the
   installation has no `mgr-task-review` (an old one), commission `mgr-review` instead and declare the
-  degradation in the log. The closing gate stays on `mgr-review`. Either agent reviews in its own
+  degradation in the log. The closing gate and the block review stay on `mgr-review`. Either agent reviews in its own
   context, reloaded from disk, without the conversation that produced the code. The window that wrote an artifact carries the reasoning that
   produced its defect, and is the worst auditor of it. Where the engine cannot isolate the
   context, review anyway and say so in the log, as the `review` field: `degraded · reviewed in the authoring context`
-  (a marked log accepts a `review` that starts with `independent` or `degraded`, nothing else). Declared
-  degradation is acceptable; silent degradation is the failure.
-- **The per-task review runs from a review pack, not on the whole feature.** Build it with
+  (a log in format 1 or 2 accepts a `review` that starts with `independent` or `degraded`; a log in format 3 also
+  accepts `block`, and only in a task without risk). Declared degradation is acceptable; silent degradation is the failure.
+- **A task of risk runs its review from a review pack, not on the whole feature.** Build it with
   `node {{MGR_RUNTIME}} spec review-pack <slug> <taskId> --json` **before** the task's own `spec done`
   (after it, the snapshot belongs to the task itself and the pack refuses with `snapshot-invalid`):
   exit 0 writes `.specs-cache/<slug>/review/<taskId>.md`; exit 1 with `"outcome": "refused"` is a
@@ -189,15 +213,28 @@ worst auditor of it. Cost never decides whether the gate runs.
   task, as the review received before the pack. Write the `review` field as
   `independent · no review pack (<reason>)` (the reason is the first refusal `code` in `reasons`, or
   `not in this runtime` when the runtime does not know the subcommand).
-  The log accepts that value because it starts with `independent`. The review is never skipped.
+  The log accepts that value because it starts with `independent`. The review of a task of risk is never skipped.
+  What is corrected after it is seen by the block review; in a log in format 1 or 2, which has none, by a next round of
+  the task's own review.
+- **The block review comes before the block's last `spec done`** (log in format 3). When the last task of a priority block is
+  implemented, commission `mgr-review` in the full mode, over the diff of the block and the whole spec, with no
+  pack: line 1 of the prompt is the marker, then the tasks of the block, the paths they changed and the diff.
+  Fix what it finds; a finding that stays open is counted in the block record's `open`, and only the
+  user defers one. Then `mgr-review` reviews the corrections, and only them, in the full mode (the paths they changed and
+  their diff), with the role `review` and the next round, until none is left to fix: a correction nobody reviewed is not
+  recorded as reviewed (`L6.2`). Write the block record, then run `spec done` of the task that closes the block.
+  The cost of each round goes in with `--role review`, and its proof with `node {{MGR_RUNTIME}} spec reviewed <slug> <taskId>`
+  (or `--degraded <reason>`), both on that task. Without an independent reviewer, the block record says
+  `degraded` with the reason. The per-task self-check does not replace this review.
 - **The closing gate is commissioned without a pack:** the full review, on both axes, whole guide and
-  whole spec, runs once there.
+  whole spec, runs once there. Its corrections are reviewed as those of the block review are, before `spec reviewed`.
 - **Execution checkpoint:** when each priority block completes (P0, then P1), show a
-  summary and wait for the user's ok.
+  summary and wait for the user's ok, except where `L4.8` allows going on without it.
 - Every implementation decision traces to the spec, the constitution or the real code;
   whatever derives from none → `[TO DEFINE]` + a question (never invent).
 - A task that reveals a plan problem (missing dependency, blown estimate) → STOP and
-  report to the user; replanning is spec-create's role, not yours.
+  report to the user; replanning is spec-create's role, not yours. The exception is a place forgotten by a rule
+  the plan already approved, which "Fidelity to the plan" tells you to correct and count.
 - **Project quality gates** (defined in the CONSTITUTION by `spec-init`): before marking
   a feature complete, run the verification build — coverage (JaCoCo and, if adopted,
   PITest) at the project thresholds, linters (Checkstyle/PMD/SpotBugs+FindSecBugs) and
@@ -210,8 +247,9 @@ worst auditor of it. Cost never decides whether the gate runs.
   `node {{MGR_RUNTIME}} spec commit-check <slug>`. On exit 1, do not ask: show the refusal, send the
   paths it names to an independent review (`mgr-review`, which did not write them), record that review
   with `node {{MGR_RUNTIME}} spec reviewed <slug> <taskId>` (or `--degraded <reason>`, with the reason
-  declared) and run the check again. Stage each reviewed file whole: a partial staging is refused. A
-  review that covers more than one task is recorded with the plan task that asked for it.
+  declared) and run the check again. What that review leads you to correct is reviewed again before it is recorded. Stage each reviewed file whole: a partial staging is refused. A
+  review that covers more than one task is recorded with the plan task that asked for it. The block review
+  is recorded the same way, on the task that closes its block.
 
 ## Token economy (discipline in every step)
 
@@ -228,7 +266,7 @@ worst auditor of it. Cost never decides whether the gate runs.
   mgr-commission: <slug> <taskId> <role> <round>
   ```
 
-  `role` is `task`, `task-review` (the per-task review) or `review` (the closing gate); `round` is an integer from 1, with no leading zero. The marker is how
+  `role` is `task`, `task-review` (the review of one task) or `review` (the closing gate, and the block review on the task that closes the block); `round` is an integer from 1, with no leading zero. The marker is how
   the runtime finds the subagent transcript, so a commission without it cannot be measured. A new
   commission of the same task and role takes the **next** round number (2, then 3), never a number
   already used: after an interrupted commission, redo it with the next round, because two transcripts
@@ -248,7 +286,7 @@ worst auditor of it. Cost never decides whether the gate runs.
   measured. It refuses, and writes nothing, when the marker is found in no subagent transcript
   (`commission-not-found`), when it is found in more than one (`commission-ambiguous`), when there is no
   `determined` from either source (`determined-missing`) or the two differ (`determined-mismatch`), when
-  the log is not in format 2, and when there is no log. When the measurement is `unavailable` — the engine
+  the log is not in format 2 or 3, and when there is no log. When the measurement is `unavailable` — the engine
   records no token usage (`engine-without-usage`), the subagent transcript has no usage record
   (`no-usage-record`), or the transcript cannot be read (`transcript-unreadable`) — the command prints the
   declaration of that degradation, with or without `--write`. With `--write`, the row is written with `—`
@@ -277,7 +315,8 @@ worst auditor of it. Cost never decides whether the gate runs.
   **A log in format 1** (`<!-- mgr-execution-format: 1 -->`, the table with `tokens` and `chamadas`)
   is refused by `spec cost --write`. To migrate, change that marker to `2` by hand: the old rows stay
   valid as legacy rows (reported as a warning, since their number is the final context, not the
-  consumption), and the rows written from then on take the ten columns.
+  consumption), and the rows written from then on take the ten columns. A log in format 3 takes the same ten
+  columns as format 2.
 
   `determined` is `forma` when the plan gave that task's exact artifact and `decisao` when a
   choice was left open. **It is closed vocabulary, and it is decided in the plan, before the task
@@ -301,12 +340,13 @@ neither the runtime nor the tool gives a real count, the ANTI-COMPACTION hard ru
 a resumption loads only S/A/B(pending)/D — never archived E/F.
 
 Both `block-end` and `ceiling` wait for the task that just closed to be recorded, never a task in the
-middle; `block-end` also comes after the block checkpoint, which stays blocking. The window-percentage
-trigger writes the hand-off as soon as it is reached, even in the middle of a task.
+middle; `block-end` also comes after the block checkpoint, which waits for the user except where
+`L4.8` allows it. The window-percentage trigger writes the hand-off as soon as it is reached, even in
+the middle of a task.
 
 Writing the hand-off does not always end the session (L3.4). For `block-end` and `ceiling`, follow the
 sentence of `spec done` (`handoff.endSession` with `--json`): at the end of a block with the context
-measured below the ceiling, go on in this session after the block checkpoint; at the ceiling, or at the
+measured below the ceiling, go on in this session after the block checkpoint (`L4.8`); at the ceiling, or at the
 end of a block with the context not measured or measured with no ceiling, go on in a new session. The
 window-percentage trigger (~95%, or still >75% after archiving) always ends the session.
 
@@ -319,6 +359,6 @@ deleting that file.
 ## Closing
 
 All tasks completed → hand back to `spec-create` (or inform the user) for the Completion
-phase: summary, SDD diff, ADRs, and the suggestion to run the `code-analyzer` over the
-touched files. If mgr-code is ON, record the execution's patterns and decisions in
+phase: summary, SDD diff, ADRs, and the closing gate, the full review by
+`mgr-review` over the whole feature, which is not optional (`L6.2`). If mgr-code is ON, record the execution's patterns and decisions in
 memory.

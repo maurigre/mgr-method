@@ -12,7 +12,7 @@
 //   main(argv)                — entry point, resolve exit code por DT-2
 
 import { getMessages } from "../src/core/messages.js";
-import { MEASURED_FORMAT, NOT_RETURNED as NAO_DEVOLVIDO, parse as parseExecution } from "../src/sdd/execution-parser.js";
+import { MEASURED_FORMATS, NOT_RETURNED as NAO_DEVOLVIDO, parse as parseExecution } from "../src/sdd/execution-parser.js";
 import { STATUS_DONE, parse as parsePlan } from "../src/sdd/plan-parser.js";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -29,7 +29,7 @@ export function estimateTokens(chars) {
 
 // Parses the cost table under `## Custo de comissão` (accent optional). A format 1 log has 8 columns:
 // task | agente | modelo | esforço | tokens | chamadas | determinado | linhas
-// A format 2 log has 10 (turnos, lidos, gravados and saida in place of tokens and chamadas), and still
+// A format 2 or 3 log has 10 (turnos, lidos, gravados and saida in place of tokens and chamadas), and still
 // accepts the 8 column row as legacy.
 //
 // Every problem is reported with its line: missing section, wrong column count, a measure that is not an
@@ -77,7 +77,7 @@ const toLine = (row) => ({
   ...(row.legacy ? { legacy: true } : {}),
 });
 
-// Same parse as `parseCostTable`, plus the log format: the output of a format 2 log differs from format 1.
+// Same parse as `parseCostTable`, plus the log format: the output of a format 2 or 3 log differs from format 1.
 export function parseCostRecord(texto) {
   const { costRows, problems, version } = parseExecution(texto);
   return {
@@ -332,7 +332,7 @@ const missingSizeLine = (count) => `  ${count} linha(s) sem tamanho entregue, fo
 // nenhum achado**. Medido. A condicao certa nao e sobre COMO o total ficou vazio — e sobre o
 // total estar vazio, e por isso ela e derivada do total.
 function formatOutput(slug, method, measured, cost) {
-  if (cost.version === MEASURED_FORMAT) return formatMeasuredOutput(slug, method, measured, cost);
+  if (MEASURED_FORMATS.includes(cost.version)) return formatMeasuredOutput(slug, method, measured, cost);
   // `tokens`/`chamadas` trazem o travessao `NAO_DEVOLVIDO` quando o harness nao devolveu
   // numero (task do orquestrador). Imprimir `0` afirmaria que foi de graca; o travessao diz
   // o que e: nao ha numero. Nao se usa `null` aqui — DES-1/QUAL-1 proibem sentinela.
@@ -383,8 +383,8 @@ const categoryTotals = (rows) => {
   });
 };
 
-// Format 2 (DT-13): four measured categories, each with its own total, never summed together. The legacy
-// rows (format 1 inside a format 2 log) stay apart, outside the totals, with their count declared. The
+// Formats 2 and 3 (DT-13): four measured categories, each with its own total, never summed together. The legacy
+// rows (format 1 inside such a log) stay apart, outside the totals, with their count declared. The
 // artifact/commission ratio is not computed: it would sum categories of different weight.
 function formatMeasuredOutput(slug, method, measured, cost) {
   const measuredRows = cost.linhas.filter((row) => !row.legacy);
@@ -401,7 +401,7 @@ function formatMeasuredOutput(slug, method, measured, cost) {
     "",
     ...artifactLines(measured),
     "",
-    "  custo de comissao (do registro em 05-execution.md, formato 2)",
+    `  custo de comissao (do registro em 05-execution.md, formato ${cost.version})`,
     costRow(COST_HEADER, CATEGORY_HEADER_CELLS),
     ...measuredRows.map((row) => costRow(row, categoryCells(row))),
     costRow(costTotal(sumNumbers(sizes)), totalCells),

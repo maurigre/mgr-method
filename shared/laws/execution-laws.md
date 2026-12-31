@@ -275,8 +275,9 @@ context that `spec done` reports, measured from the transcript, reached the runt
 setting or the documented default, minus one task's margin when it fits); or the context passed 75%
 of the window, which stays in force for windows smaller than the ceiling. When neither the runtime
 nor the tool gives a real count, archive by event (`L3.8`). Archive E→`05-execution.md` (a
-structured block per task: what was done, files,
-decisions) and F→`.specs-cache/<feature>/logs/`, replacing them in context with a short reference.
+structured block per task: what was done, files, decisions; and, at the end of a priority block, the
+record of that block) and F→`.specs-cache/<feature>/logs/`, replacing them in context with a short
+reference.
 **Validate that S/A/B remain intact.**
 
 **Size estimate:** 1 character ≈ 0.25 token + 20% buffer; if the tool exposes a real count, use it.
@@ -285,12 +286,12 @@ Imprecision is acceptable — the 75% threshold has margin.
 ### L3.4 — Hand-off at the end of a block, at the runtime ceiling, or at ~95% `[All]`
 
 The hand-off is due on the FIRST of three triggers: the end of a block (reason `block-end`, after the
-block checkpoint, which stays blocking), the ceiling reported by `spec done` (reason `ceiling`), or
-~95% of the hard limit (or still >75% after archiving). For `block-end` and `ceiling` it comes once the
-task that just closed is recorded, never in the middle of a task; for the third trigger it is written
-as soon as it is reached, even in the middle of a task. Generate `/specs/<slug>/.handoff.md` with the
-state (done/missing), pending tasks, decisions, modified uncommitted files, next task and
-resumption instructions.
+block checkpoint, which waits for the user except where `L4.8` allows it), the ceiling reported by
+`spec done` (reason `ceiling`), or ~95% of the hard limit (or still >75% after archiving). For
+`block-end` and `ceiling` it comes once the task that just closed is recorded, never in the middle of
+a task; for the third trigger it is written as soon as it is reached, even in the middle of a task.
+Generate `/specs/<slug>/.handoff.md` with the state (done/missing), pending tasks, decisions, modified
+uncommitted files, next task and resumption instructions.
 
 Writing the hand-off and ending the session are two decisions. The hand-off is written in every row
 below, and again at the next trigger when the session went on; whether the session ends depends on
@@ -298,7 +299,7 @@ the situation:
 
 | Situation | Hand-off written | Session ends |
 |---|---|---|
-| End of a block, context `measured` below the ceiling | yes | no: go on in this session, after the block checkpoint |
+| End of a block, context `measured` below the ceiling | yes | no: go on in this session, after the block checkpoint (`L4.8`) |
 | Ceiling reached, with or without the end of a block | yes | yes |
 | End of a block, context not measured (`unavailable`, `ambiguous`, `failed`) or measured with no ceiling | yes | yes |
 | ~95% of the hard limit, or still >75% after archiving | yes | yes |
@@ -331,7 +332,8 @@ as `unavailable` (nothing to measure, with its `reason`), `ambiguous` (more than
 the same window, none chosen) or `failed` (the transcripts could not be listed or read): only a
 `measured` context can reach the ceiling, so the ceiling trigger gives no reason then, and the
 trigger goes back to the end of the block and to this law. With no measurement, the end of a block
-ends the session (`L3.4`): write the hand-off and go on in a new one.
+ends the session (`L3.4`): write the hand-off, after the block checkpoint (`L4.8`), and go on in a
+new one.
 
 ---
 
@@ -362,15 +364,28 @@ name, shape, signature and **quantity**. Do NOT change the shape, scope, quantit
 artifacts on your own — even if it seems better. Optimizing/reorganizing outside the plan is
 **forbidden** here.
 
+The one exception is a **forgotten place**: a place that applies a rule the plan already approved and that
+is missing from the plan's list of places. It is corrected in the task that finds it and counted in
+`outside_list` of the block record, or in the task's `decisions` field when the log is in format 1 or 2.
+It changes no rule, no behaviour and no artifact the plan names.
+
 ### L4.4 — A wrong plan stops the work `[Executor]`
 
 If the plan really is wrong or insufficient (missing dependency, badly defined artifact) →
 **STOP** and report back to the Planner. Replanning is not the Executor's role.
 
+A forgotten place (`L4.3`) is not a wrong plan. Neither is a line of the plan's list of places that went stale
+because the task deleted or shortened the file it names: the line is updated when that task closes. Any other error of the
+plan stops the work.
+
 ### L4.5 — Added scope is never absorbed silently `[All]`
 
 If a task needs work beyond what the spec describes, or you are tempted to drop, narrow, defer or
 make an exception to specified behaviour so it fits — surface it and ask.
+
+Correcting a forgotten place (`L4.3`) is not added scope, because the rule was already approved, and it is
+never silent, because it is counted. When a correction changes the spec or does not fit the approved work,
+surface it and ask.
 
 ### L4.6 — Scope creep is reported, not reproved `[Verifier]`
 
@@ -389,6 +404,19 @@ not evidence.
 
 Never skip a checkpoint; waiting for the answer is mandatory. **No automatic git action** —
 commit and push happen only through an explicit confirmation flow.
+
+**The only exception is the checkpoint at the end of a priority block.** It does not wait for the user when
+the three conditions hold, all read from disk:
+
+1. the automatic mode is on and valid for this folder, turned on by the user;
+2. the record of the block has a `review` that starts with `independent`, and `open: 0`;
+3. the `summary` of the block is written in that record.
+
+A condition that could not be checked does not hold, and the checkpoint waits. While the runtime offers no
+way to confirm the automatic mode, condition 1 does not hold.
+
+**What always waits for the user, in any mode:** the approval of the PRD, of the spec and of the plan, and
+every commit and push.
 
 ---
 
@@ -431,7 +459,7 @@ The absence of a correct seam is information to report, not a reason to write a 
 Measured **separately** and reported **side by side**: **never** re-rank one against the other nor
 merge the findings — the separation exists so one cannot mask the other.
 
-### L6.2 — Anti-self-confirmation `[Verifier]`
+### L6.2 — Anti-self-confirmation `[Planner, Executor, Verifier]`
 
 **Who reviews is not who wrote.** Verification reloads from disk and treats the spec as the only
 ground; it does not use the conversation that produced the code. The window that wrote an artifact
@@ -439,6 +467,14 @@ carries the reasoning that produced its defect, and is the worst auditor of it. 
 cannot isolate the context, review anyway and say so in the report: *"reviewed in the authoring
 context — anti-self-confirmation degraded"*. **Declared degradation is acceptable; silent
 degradation is the failure.**
+
+**A correction made after a review is new code:** what it changed is reviewed again before the proof of the
+review is recorded, and only what it changed.
+
+**Where it is mandatory:** the review of each priority block, before the block closes, the review of
+each task of risk, and the closing gate. A task without risk is covered by the review of its block, and its self-check does not
+replace that review. In an execution log in format 1 or 2 there is no review by block, and every task keeps
+a review of its own.
 
 ### L6.3 — Severity calibration `[Verifier]`
 

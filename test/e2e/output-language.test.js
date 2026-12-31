@@ -1221,6 +1221,34 @@ const MARKED_LOG = [
   "",
 ].join("\n");
 
+const CLOSED_PLAN = [
+  "<!-- mgr-plan-format: 1 -->", "# Plan", "",
+  "### P0.1 — First",
+  "- **artifact:** a", "- **done_when:** b", "- **risk:** data", "- **status:** done", "",
+  "### P0.2 — Second",
+  "- **artifact:** c", "- **done_when:** d", "- **status:** done", "",
+].join("\n");
+const OPEN_PLAN = [
+  "<!-- mgr-plan-format: 1 -->", "# Plan", "",
+  "### P0.1 — First",
+  "- **artifact:** a", "- **done_when:** b", "- **status:** todo", "",
+].join("\n");
+const FORMAT_3_LOG = [
+  "<!-- mgr-execution-format: 3 -->", "# Log", "",
+  "## P0.1 — First", "- **review:** block", "",
+  "## P0.2 — Second", "- **review:** ok", "", "",
+].join("\n");
+const FORMAT_3_FEATURES = [
+  ["gama", CLOSED_PLAN, ""],
+  ["epsilon", OPEN_PLAN, [
+    "## Custo de comissão", "",
+    "| task | agent | model | effort | turns | cache read | cache created | output | determined | lines |",
+    "|---|---|---|---|---|---|---|---|---|---|",
+    "| P0.1 | orquestrador | opus | — | — | — | — | — | forma | 1 |", "",
+  ].join("\n")],
+  ["delta", CLOSED_PLAN, "## Block P0 — Zero\n- **review:** degraded\n"],
+];
+
 const progressRepo = () => {
   const repo = tempDir("mgr-progress-lang-");
   for (const slug of ["alfa", "beta"]) {
@@ -1230,6 +1258,11 @@ const progressRepo = () => {
   }
   writeFileSync(path.join(repo, "specs", "alfa", "05-execution.md"), MARKED_LOG);
   mkdirSync(path.join(repo, "specs", "beta", "05-execution.md"));
+  for (const [slug, plan, record] of FORMAT_3_FEATURES) {
+    mkdirSync(path.join(repo, "specs", slug), { recursive: true });
+    writeFileSync(path.join(repo, "specs", slug, "04-plan.md"), plan);
+    writeFileSync(path.join(repo, "specs", slug, "05-execution.md"), `${FORMAT_3_LOG}${record}`);
+  }
   return repo;
 };
 
@@ -1253,6 +1286,16 @@ for (const language of IDIOMAS) {
     exigirIdiomaUnico(language, [refusal.out, refusal.err, unreadable.out, unreadable.err], SPEC_DONE_KEYS, [repo], "spec done refusal");
   });
 
+  test(`should say what the record of the block lacks when spec done refuses, only in ${language}`, () => {
+    const repo = progressRepo();
+    const table = getMessages(language);
+    const refusal = cli(["spec", "done", "epsilon", "P0.1", "--user-language", language], { cwd: repo, env: { LC_ALL: LOCALE_CONTRARIO[language] } });
+    assert.equal(refusal.status, 1, refusal.err);
+    const missing = table.specDoneExecutionFinding("EXEC-5", table.artifactExec5Message("P0", "missing"));
+    assert.ok(refusal.err.includes(missing), `the missing record is said in ${language}: ${refusal.err}`);
+    exigirIdiomaUnico(language, [refusal.out, refusal.err], SPEC_DONE_KEYS, [repo], "spec done refusal of a block");
+  });
+
   test(`should print spec progress --write with its LOG-1 lines only in ${language}`, () => {
     const repo = progressRepo();
     const table = getMessages(language);
@@ -1268,7 +1311,7 @@ for (const language of IDIOMAS) {
     const repo = progressRepo();
     const findings = progressFindings(repo);
     const codes = new Set(findings.map((finding) => finding.code));
-    for (const code of ["PLAN-7", "EXEC-0", "EXEC-1", "EXEC-2", "EXEC-3"]) {
+    for (const code of ["PLAN-7", "EXEC-0", "EXEC-1", "EXEC-2", "EXEC-3", "EXEC-5"]) {
       assert.ok(codes.has(code), `the fixture must produce ${code}, and it produced ${[...codes].join(", ")}`);
     }
     const result = cli(["spec", "validate", "--all", "--user-language", language], { cwd: repo, env: { LC_ALL: LOCALE_CONTRARIO[language] } });

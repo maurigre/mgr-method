@@ -45,12 +45,15 @@ test("PLAN-2 relata o ciclo uma vez, não uma por task", () => {
   assert.equal(checkConsistency(parsed, "f").filter((f) => f.code === "PLAN-2").length, 1);
 });
 
-test("PLAN-3 acusa mais de 3 arquivos e aceita exatamente 3", () => {
-  const quatro = plano("### P0.1 — a\n- **files:** [a, b, c, d]\n");
-  assert.deepEqual(codigos(checkConsistency(quatro, "f")), ["PLAN-3"]);
+test("should report PLAN-3 as a warning, with or without the marker, and accept exactly 3 files", () => {
+  for (const withMarker of [true, false]) {
+    const fourFiles = checkConsistency(plano("### P0.1 — a\n- **files:** [a, b, c, d]\n", withMarker), "f");
+    assert.deepEqual(codigos(fourFiles), ["PLAN-3"], `with marker: ${withMarker}`);
+    assert.equal(fourFiles[0].severity, "warning", `with marker: ${withMarker}`);
 
-  const tres = plano("### P0.1 — a\n- **files:** [a, b, c]\n");
-  assert.deepEqual(checkConsistency(tres, "f"), []);
+    const threeFiles = plano("### P0.1 — a\n- **files:** [a, b, c]\n", withMarker);
+    assert.deepEqual(checkConsistency(threeFiles, "f"), [], `with marker: ${withMarker}`);
+  }
 });
 
 test("as regras de consistência rodam TAMBÉM sem marcador, mas como AVISO — nunca reprovam", () => {
@@ -224,6 +227,33 @@ test("should report nothing for determined when the field is absent", () => {
 test("should keep the other findings of a plan unchanged when determined is absent", () => {
   const withDependency = plano("### P0.1 — a\n- **depends_on:** [P9.9]\n- **artifact:** 1 x\n- **done_when:** y\n");
   assert.deepEqual(codigos(check(withDependency, "04-plan.md")), ["PLAN-1"]);
+});
+
+const planWithRisk = (value, withMarker = true) =>
+  plano(`### P0.1 — a\n- **artifact:** 1 x\n- **done_when:** y\n- **risk:** ${value}\n`, withMarker);
+
+test("should report PLAN-14 as an error when the plan declares the marker and risk is outside the vocabulary", () => {
+  const [finding] = check(planWithRisk("dificil"), "04-plan.md").filter((f) => f.code === "PLAN-14");
+  assert.equal(finding.line, 2);
+  assert.equal(finding.severity, "error");
+  assert.equal(finding.task, "P0.1");
+  assert.match(renderText(getMessages("pt-BR"), findingTexts(finding).message), /o campo `risk` com `dificil` está fora do vocabulário fechado, que aceita só `data`, `security`, `contract`/);
+});
+
+test("should report PLAN-14 as a warning when the plan has no marker and risk is outside the vocabulary", () => {
+  const [finding] = check(planWithRisk("dificil", false), "04-plan.md").filter((f) => f.code === "PLAN-14");
+  assert.equal(finding.severity, "warning");
+});
+
+test("should report nothing for risk when it holds a value of the vocabulary", () => {
+  for (const valid of ["data", "security", "contract"]) {
+    assert.deepEqual(codigos(check(planWithRisk(valid), "04-plan.md")), [], `\`${valid}\` is in the vocabulary`);
+  }
+});
+
+test("should report nothing for risk when the field is absent", () => {
+  const withoutField = plano("### P0.1 — a\n- **artifact:** 1 x\n- **done_when:** y\n");
+  assert.deepEqual(codigos(check(withoutField, "04-plan.md")), []);
 });
 
 // A fixture inválida existe para ser defeituosa, e a varredura por diretório não a alcança.

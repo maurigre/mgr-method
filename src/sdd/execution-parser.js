@@ -22,6 +22,9 @@ export const FORMAT_MARKER = new RegExp(
 // The block of a task opens only in the declared form, at the first column and with the em dash
 // (`## <taskId> — <title>`; R2-P1: a hyphen let a header out of the form satisfy `EXEC-1`).
 const TASK_BLOCK = new RegExp(`^##${HEADING_SPACE}+(P\\d+\\.\\d+)${HEADING_SPACE}+—${HEADING_SPACE}+(.*)$`);
+// The record of a block, format 3 (D-2): `## Block P<n> — <título>`. It is kept apart from the task blocks, so a
+// record never counts as the block of a task.
+const BLOCK_RECORD = new RegExp(`^##${HEADING_SPACE}+Block${HEADING_SPACE}+(P\\d+)${HEADING_SPACE}+—${HEADING_SPACE}+(.*)$`);
 // Any heading of level 1 or 2 ends the block of a task, so the fields of another section never count for
 // the task before it; a level 3 to 6 heading is a part of the block.
 export const SECTION_HEADING = new RegExp(`^${HEADING_INDENT}#{1,2}(?:${HEADING_SPACE}|$)`);
@@ -34,7 +37,7 @@ export const COST_SECTION = new RegExp(`^${HEADING_INDENT}##${HEADING_SPACE}+Cus
 // P2.37).
 export const COST_ROW = /^\|\s*(P\d+\.\d+(?:\s+a\s+P\d+\.\d+)?)\s*(?:\||$)/;
 // The problems a cost row of a task can have, declared once: the parser emits these names, and the text layer
-// gives a sentence to each code of the list. The list is not the order of the checks: a format 2 row checks the
+// gives a sentence to each code of the list. The list is not the order of the checks: a measured row checks the
 // measures before the lines, while `measuredInvalid` is listed after `linesInvalid`. The list keeps this order,
 // which a test asserts (class C6; review of P2.37).
 const ROW_PROBLEM = Object.freeze({
@@ -51,13 +54,16 @@ const SEPARATOR_ROW = /^\|(\s*-+\s*\|)+\s*$/;
 
 export const NOT_RETURNED = "—";
 const INTEGER = /^\d+$/;
-// The log version that carries the four measured columns (DT-10), and the width of each version's row.
-export const MEASURED_FORMAT = 2;
+// The log versions that carry the four measured columns (DT-10; format 3 keeps them, D-1), and the version that
+// adds the record of each block (D-2). The width of each version's row is the same for 2 and 3.
+export const MEASURED_FORMATS = Object.freeze([2, 3]);
+export const BLOCK_RECORD_FORMAT = 3;
 const LEGACY_WIDTH = 8;
 const MEASURED_WIDTH = 10;
 
 function parseBlocks(lines) {
   const blocks = [];
+  const blockRecords = [];
   let current = null;
   lines.forEach((line, index) => {
     const header = TASK_BLOCK.exec(line);
@@ -66,14 +72,23 @@ function parseBlocks(lines) {
       blocks.push(current);
       return;
     }
+    const record = BLOCK_RECORD.exec(line);
+    if (record) {
+      current = { block: record[1], title: record[2].trim(), line: index + 1, fields: {}, repeatedFields: [] };
+      blockRecords.push(current);
+      return;
+    }
     if (SECTION_HEADING.test(line)) {
       current = null;
       return;
     }
     const field = current && FIELD.exec(line);
-    if (field && !(field[1] in current.fields)) current.fields[field[1]] = field[2].trim();
+    if (!field) return;
+    // The first value is the one kept. Only the record of a block also says which fields came again (`EXEC-5`).
+    if (!(field[1] in current.fields)) current.fields[field[1]] = field[2].trim();
+    else if (current.repeatedFields) current.repeatedFields.push(field[1]);
   });
-  return blocks;
+  return { blocks, blockRecords };
 }
 
 const isInteger = (cell) => INTEGER.test(cell);
@@ -115,7 +130,7 @@ function costRow(columns, line) {
   };
 }
 
-// Format 2 (DT-10): the four measured cells are all integers or all `—`; categories are kept apart, never summed.
+// Formats 2 and 3 (DT-10): the four measured cells are all integers or all `—`; categories are kept apart, never summed.
 // Its order is determined, then the measures, then lines.
 function measuredRow(columns, line) {
   const [task, , , , turns, cacheRead, cacheCreate, output, determined, delivered] = columns;
@@ -151,7 +166,7 @@ function rowResult(columns, line, measuredLog) {
 function parseCost(lines, version) {
   const sectionIndex = lines.findIndex((line) => COST_SECTION.test(line));
   if (sectionIndex === -1) return { costRows: [], problems: [{ code: TABLE_PROBLEM.sectionMissing }] };
-  const measuredLog = version === MEASURED_FORMAT;
+  const measuredLog = MEASURED_FORMATS.includes(version);
   const accepted = measuredLog ? [MEASURED_WIDTH, LEGACY_WIDTH] : [LEGACY_WIDTH];
   const costRows = [];
   const problems = [];
@@ -192,10 +207,12 @@ export function parse(rawText) {
   const marker = FORMAT_MARKER.exec(lines.join("\n"));
   const version = marker ? Number(marker[1]) : 0;
   const { costRows, problems } = parseCost(lines, version);
+  const { blocks, blockRecords } = parseBlocks(lines);
   return {
     declared: marker !== null,
     version,
-    blocks: parseBlocks(lines),
+    blocks,
+    blockRecords,
     costRows,
     problems,
   };

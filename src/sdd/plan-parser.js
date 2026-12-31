@@ -36,7 +36,7 @@ export const PROGRESS_CLOSE = "<!-- <<< mgr-progress <<< -->";
 export const PROGRESS_BORDERS = Object.freeze([PROGRESS_OPEN, PROGRESS_CLOSE]);
 const PROGRESS_ITEM = /^\s*-\s+\[( |x)\]\s+(P\d+\.\d+)\s+—\s+(.*)$/;
 
-const KNOWN_FIELDS = new Set(["priority", "depends_on", "files", "artifact", "done_when", "helper_skill", "status", "determined"]);
+const KNOWN_FIELDS = new Set(["priority", "depends_on", "files", "artifact", "done_when", "helper_skill", "status", "determined", "risk"]);
 
 // Vocabulário FECHADO do estado da task (ADR-0014). Em inglês porque aqui o valor é IDENTIDADE,
 // não prosa — a mesma regra que o ADR-0012 aplicou às chaves. `status: concluído` não pode
@@ -59,6 +59,15 @@ export const priorityLevel = (id) => {
   const encontrado = String(id).match(/^P(\d+)\./);
   return encontrado ? Number(encontrado[1]) : Number.MAX_SAFE_INTEGER;
 };
+
+// The block of a task is its priority level, `P<n>`. A block is closed when every task of its level is `done`. Single
+// source for the hand-off at the end of a block (`plan-progress.js`) and for `EXEC-5` (`execution-rules.js`): two copies
+// could announce the end of a block whose record was never required.
+export const blockName = (taskId) => `P${priorityLevel(taskId)}`;
+export function closedBlocks(tasks) {
+  const open = new Set(tasks.filter((task) => task.status !== STATUS_DONE).map((task) => blockName(task.id)));
+  return [...new Set(tasks.map((task) => blockName(task.id)))].filter((block) => !open.has(block));
+}
 
 // `[a, b]` ou `a, b` ou vazio — o autor escreve à mão, então as duas formas valem.
 function parseList(raw) {
@@ -106,6 +115,9 @@ export function parse(rawText) {
         // Same rule as `status`: absence is the empty string, presence is declared and read raw.
         determined: "",
         determinedDeclared: false,
+        // Same rule as `determined`: absence is the empty string, presence is declared and read raw.
+        risk: "",
+        riskDeclared: false,
       };
       tasks.push(atual);
       continue;
@@ -126,7 +138,8 @@ export function parse(rawText) {
     // O valor entra CRU, sem normalizar: quem julga se ele é válido é a `PLAN-6`. Normalizar aqui
     // apagaria o defeito antes de alguém poder apontá-lo.
     else if (chave === "status") { atual.status = valor.trim(); atual.statusDeclared = true; }
-    else if (chave === "determined") { atual.determined = valor.trim(); atual.determinedDeclared = true; }
+    else if (chave === "determined") { atual.determined = everyValue(atual.determinedDeclared, atual.determined, valor); atual.determinedDeclared = true; }
+    else if (chave === "risk") { atual.risk = everyValue(atual.riskDeclared, atual.risk, valor); atual.riskDeclared = true; }
   }
 
   // Tipo explícito em vez de `null` como sentinela: "formato não declarado" é decisão de
@@ -138,6 +151,10 @@ export function parse(rawText) {
     progress,
   };
 }
+
+// `determined` or `risk` written twice keeps both values, so it leaves its vocabulary: `PLAN-13` or `PLAN-14` shows them, and the
+// task counts as one of risk. Keeping only one would let `decisao` followed by `forma` drop the review without a word.
+const everyValue = (declared, before, value) => (declared ? `${before}, ${value.trim()}` : value.trim());
 
 // The borders come from `findBorders` (`src/install/managed-block.js`), the same match `locateBlock` makes
 // on the write path: `spec validate` and `spec done` must see the same block. A block without its closing

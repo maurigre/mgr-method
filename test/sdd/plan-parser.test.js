@@ -137,6 +137,23 @@ test("should keep the determined value raw, without validating it against a voca
   assert.equal(task.determined, "Decisão livre");
 });
 
+test("should read a risk value and mark it as declared, or default it to empty and undeclared", () => {
+  const [declared] = parse("### P0.1 — x\n- **risk:** security\n").tasks;
+  const [absent] = parse("### P0.1 — x\n- **done_when:** ok\n").tasks;
+  assert.deepEqual([declared.risk, declared.riskDeclared], ["security", true]);
+  assert.deepEqual([absent.risk, absent.riskDeclared], ["", false]);
+});
+
+test("should keep every value of determined or risk written twice, so that it leaves the vocabulary", () => {
+  const [task] = parse("### P0.1 — x\n- **determined:** decisao\n- **determined:** forma\n- **risk:** data\n- **risk:**\n").tasks;
+  assert.deepEqual([task.determined, task.risk], ["decisao, forma", "data, "]);
+});
+
+test("should keep the risk value raw, without validating it against a vocabulary", () => {
+  const [task] = parse("### P0.1 — x\n- **risk:** Dados livres\n").tasks;
+  assert.equal(task.risk, "Dados livres");
+});
+
 test("should not declare the format from a marker spread over several lines", () => {
   for (const marker of ["<!--\nmgr-plan-format: 1 -->", "<!-- mgr-plan-format:\n1 -->", "<!-- mgr-plan-format: 1\n-->"]) {
     assert.deepEqual(parse(novo.replace("<!-- mgr-plan-format: 1 -->", marker)).format, { declared: false, version: 0 });

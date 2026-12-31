@@ -5,7 +5,7 @@ Deciders: Mauri Reis
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 

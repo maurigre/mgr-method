@@ -32,7 +32,7 @@ const markdownUnder = (directory) =>
 
 test("should require the block review before the last spec done of a block in spec-execute", () => {
   assert.ok(SPEC_EXECUTE.includes("The block review comes before the block's last `spec done`** (log in format 3)."));
-  assert.ok(SPEC_EXECUTE.includes("Its cost goes in with `--role review`, and its proof with"));
+  assert.ok(SPEC_EXECUTE.includes("The cost of each round goes in with `--role review`, and its proof with"));
   assert.ok(SPEC_EXECUTE.includes("the block record says `degraded` with the reason"));
 });
 
@@ -63,6 +63,7 @@ test("should keep the per-task self-check as a separate step from the block revi
 
 test("should make the mgr-task agent report other places of the same kind instead of editing them", () => {
   assert.ok(TASK_AGENT.includes("**Same kind, other places.**"));
+  assert.ok(TASK_AGENT.includes("**Lines of the plan that went stale.**"));
   assert.ok(TASK_AGENT.includes("The skill that commissioned you decides whether to correct them"));
 });
 
@@ -76,7 +77,7 @@ test("should define a task by its complete behavior and make more than 3 files a
 
 test("should declare the optional risk field and its meaning in spec-create", () => {
   assert.ok(SPEC_CREATE.includes("and the optional `risk` (`data`, `security` or `contract`"));
-  assert.ok(SPEC_CREATE.includes("A task is of risk when it declares `risk` or when its `determined` is `decisao`"));
+  assert.ok(SPEC_CREATE.includes("A task is of risk when it declares `risk` or when its `determined` is `decisao` (in both, an empty or unknown value counts too)"));
 });
 
 test("should require the places section before CHECKPOINT 3 in spec-create", () => {
@@ -89,6 +90,7 @@ test("should require the places section before CHECKPOINT 3 in spec-create", () 
 
 test("should ship the places section with the pattern, the places and the gap in the plan template", () => {
   assert.ok(PLAN_TEMPLATE.includes("## Lugares de cada regra"));
+  assert.ok(PLAN_TEMPLATE.includes("This heading is format identity and stays as written, in any language."));
   assert.ok(PLAN_TEMPLATE.includes("**Pattern searched:** the pattern and the paths"));
   assert.ok(PLAN_TEMPLATE.includes("one per line, each ending in [code:<path>:<line>]"));
   assert.ok(PLAN_TEMPLATE.includes("**Not covered:** what the search did not reach"));
@@ -110,7 +112,7 @@ test("should fix the corrections at once in every place of the same kind, withou
 test("should count a forgotten place of an approved rule in outside_list and stop on any other plan error in spec-execute", () => {
   assert.ok(SPEC_EXECUTE.includes("A place forgotten by a rule the plan already approved"));
   assert.ok(SPEC_EXECUTE.includes("counted in `outside_list` of the block record"));
-  assert.ok(SPEC_EXECUTE.includes("Any other plan error still stops you, as above."));
+  assert.ok(SPEC_EXECUTE.includes("A task that deletes or shortens a file named in that section has its line there updated, by you, when the task closes; `PROV-2` accuses only a file or a line that no longer exists. Any other plan error still stops you, as above."));
   assert.ok(SPEC_EXECUTE.includes("The exception is a place forgotten by a rule the plan already approved, which \"Fidelity to the plan\" tells you to correct and count."));
 });
 
@@ -212,7 +214,7 @@ test("should require the independent review of the block and of a task of risk i
 test("should carry the forgotten place and the stop for any other plan error in L4.3, L4.4 and L4.5", () => {
   assert.ok(lawText("L4.3").includes("The one exception is a **forgotten place**: a place that applies a rule the plan already approved and that is missing from the plan's list of places."));
   assert.ok(lawText("L4.3").includes("It is corrected in the task that finds it and counted in `outside_list` of the block record, or in the task's `decisions` field when the log is in format 1 or 2."));
-  assert.ok(lawText("L4.4").includes("A forgotten place (`L4.3`) is not a wrong plan. Any other error of the plan stops the work."));
+  assert.ok(lawText("L4.4").includes("A forgotten place (`L4.3`) is not a wrong plan. Neither is a line of the plan's list of places that went stale because the task deleted or shortened the file it names: the line is updated when that task closes. Any other error of the plan stops the work."));
   assert.ok(lawText("L4.5").includes("Correcting a forgotten place (`L4.3`) is not added scope, because the rule was already approved, and it is never silent, because it is counted."));
 });
 
@@ -235,6 +237,18 @@ test("should tell spec-execute how a started feature takes the review by block",
   assert.ok(SPEC_EXECUTE.includes("change the marker to `3` by hand"));
   assert.ok(SPEC_EXECUTE.includes("write the record of each block already closed: `EXEC-5` asks for it. Its `review` is `degraded · reviewed task by task`, and `independent` only after `mgr-review` reviews that block. Its `outside_list` is the sum of the forgotten places counted in the `decisions` of its tasks."));
   assert.ok(SPEC_EXECUTE.includes("no block record is asked, and a forgotten place is counted in the task's `decisions` field."));
+});
+
+test("should have what is corrected after a review reviewed again before its proof, and bind who commissions it", () => {
+  const law = lawText("L6.2");
+  assert.ok(law.startsWith("### L6.2 — Anti-self-confirmation `[Planner, Executor, Verifier]`"));
+  assert.ok(law.includes("what it changed is reviewed again before the proof of the review is recorded, and only what it changed."));
+  assert.ok(SPEC_EXECUTE.includes("Then `mgr-review` reviews the corrections, and only them, in the full mode"));
+  assert.ok(SPEC_EXECUTE.includes("What is corrected after it is seen by the block review; in a log in format 1 or 2, which has none, by a next round of the task's own review."));
+  for (const text of [SPEC_EXECUTE, SPEC_CREATE]) assert.ok(text.includes("What that review leads you to correct is reviewed again before it is recorded."));
+  assert.ok(SPEC_EXECUTE.includes("a correction nobody reviewed is not recorded as reviewed (`L6.2`)"));
+  assert.ok(SPEC_EXECUTE.includes("Its corrections are reviewed as those of the block review are, before `spec reviewed`."));
+  assert.ok(SPEC_CREATE.includes("What is corrected after it is reviewed again by `mgr-review`, and only that, before `spec reviewed` (`L6.2`)."));
 });
 
 test("should treat the closing gate as mandatory in the laws and in the skills", () => {

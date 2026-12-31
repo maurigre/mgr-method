@@ -96,6 +96,8 @@ POST/GET/PATCH/DELETE"* — **not** four controllers, no renaming, no splitting,
   **STOP** and report back to `spec-create`; replanning is not your role.
 - A place forgotten by a rule the plan already approved (one missing from its "Lugares de cada regra")
   is corrected together with the task that finds it, and counted in `outside_list` of the block record.
+  A task that deletes or shortens a file named in that section has its line there updated, by you, when the task
+  closes; `PROV-2` accuses only a file or a line that no longer exists.
   Any other plan error still stops you, as above.
 - Technical doubt → **search a solid source** (canon/official docs); not finding one →
   **ASK**. Never invent, never improvise to "keep moving".
@@ -177,7 +179,7 @@ worst auditor of it. Cost never decides whether the gate runs.
   preference (wording, organization) is not a defect: apply it when the planned artifact stays the same,
   otherwise drop it, and create no task for it.
 - **A task is of risk** when its plan declares `risk` (`data`, `security` or `contract`; an empty or
-  unknown value counts as risk too) or when its `determined` is `decisao`. Only a task of risk gets its own
+  unknown value counts as risk too) or when its `determined` is `decisao` (an empty or unknown value, too). Only a task of risk gets its own
   review. Every other task registers `review: block`, and its block review covers it.
 - **This is the rule of a log in format 3.** In a log in format 1 or 2, every task keeps a review of its own
   (`independent` or `degraded`), commissioned as the review of a task of risk is, no block record is
@@ -212,16 +214,20 @@ worst auditor of it. Cost never decides whether the gate runs.
   `independent · no review pack (<reason>)` (the reason is the first refusal `code` in `reasons`, or
   `not in this runtime` when the runtime does not know the subcommand).
   The log accepts that value because it starts with `independent`. The review of a task of risk is never skipped.
+  What is corrected after it is seen by the block review; in a log in format 1 or 2, which has none, by a next round of
+  the task's own review.
 - **The block review comes before the block's last `spec done`** (log in format 3). When the last task of a priority block is
   implemented, commission `mgr-review` in the full mode, over the diff of the block and the whole spec, with no
   pack: line 1 of the prompt is the marker, then the tasks of the block, the paths they changed and the diff.
   Fix what it finds; a finding that stays open is counted in the block record's `open`, and only the
-  user defers one. Write the block record, then run `spec done` of the task that closes the block.
-  Its cost goes in with `--role review`, and its proof with `node {{MGR_RUNTIME}} spec reviewed <slug> <taskId>`
+  user defers one. Then `mgr-review` reviews the corrections, and only them, in the full mode (the paths they changed and
+  their diff), with the role `review` and the next round, until none is left to fix: a correction nobody reviewed is not
+  recorded as reviewed (`L6.2`). Write the block record, then run `spec done` of the task that closes the block.
+  The cost of each round goes in with `--role review`, and its proof with `node {{MGR_RUNTIME}} spec reviewed <slug> <taskId>`
   (or `--degraded <reason>`), both on that task. Without an independent reviewer, the block record says
   `degraded` with the reason. The per-task self-check does not replace this review.
 - **The closing gate is commissioned without a pack:** the full review, on both axes, whole guide and
-  whole spec, runs once there.
+  whole spec, runs once there. Its corrections are reviewed as those of the block review are, before `spec reviewed`.
 - **Execution checkpoint:** when each priority block completes (P0, then P1), show a
   summary and wait for the user's ok, except where `L4.8` allows going on without it.
 - Every implementation decision traces to the spec, the constitution or the real code;
@@ -241,7 +247,7 @@ worst auditor of it. Cost never decides whether the gate runs.
   `node {{MGR_RUNTIME}} spec commit-check <slug>`. On exit 1, do not ask: show the refusal, send the
   paths it names to an independent review (`mgr-review`, which did not write them), record that review
   with `node {{MGR_RUNTIME}} spec reviewed <slug> <taskId>` (or `--degraded <reason>`, with the reason
-  declared) and run the check again. Stage each reviewed file whole: a partial staging is refused. A
+  declared) and run the check again. What that review leads you to correct is reviewed again before it is recorded. Stage each reviewed file whole: a partial staging is refused. A
   review that covers more than one task is recorded with the plan task that asked for it. The block review
   is recorded the same way, on the task that closes its block.
 

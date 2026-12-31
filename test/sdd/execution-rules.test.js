@@ -208,7 +208,7 @@ const planWith = (tasks) => parsePlan([
     `### ${id} — Task ${id}`,
     `- **status:** ${status}`,
     ...(risk === undefined ? [] : [`- **risk:** ${risk}`]),
-    ...(determined ? [`- **determined:** ${determined}`] : []),
+    ...(determined === undefined ? [] : [`- **determined:** ${determined}`]),
   ]),
 ].join("\n"));
 const RECORD = { review: REVIEW, summary: "the behavior delivered", open: "0", outside_list: "0" };
@@ -250,6 +250,8 @@ test("should report EXEC-2 in format 3 with the reason of the risk when a task o
     [{ risk: "" }, ["risk"]],
     [{ risk: "contract", determined: "forma" }, ["risk: contract"]],
     [{ determined: "decisao" }, ["determined: decisao"]],
+    [{ determined: "decisão" }, ["determined: decisão"]],
+    [{ determined: "" }, ["determined"]],
     [{ risk: "data", determined: "decisao" }, ["risk: data", "determined: decisao"]],
   ];
   for (const [task, reasons] of cases) {

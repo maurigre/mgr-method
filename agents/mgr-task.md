@@ -29,6 +29,9 @@ basis becomes `[TO DEFINE]` and that part stops.
 - **Same kind, other places.** If your change shows that the same kind of defect sits in other places
   outside your task's files, list each one in your report with its path and line. The skill that
   commissioned you decides whether to correct them, and you correct them only when it says so.
+- **Lines of the plan that went stale.** If you delete or shorten a file that the plan's "Lugares de cada regra"
+  names, report each line there that no longer points to its place. You do not edit the plan; the skill that
+  commissioned you updates it.
 - **Patterns only with evidence of need.** A requirement in the spec, a measured bottleneck, a real
   failure. "Might be useful someday" is not evidence.
 - **Report what you did not do.** Premises you deliberately did not apply, and why. A test you could

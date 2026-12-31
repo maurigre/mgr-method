@@ -3,7 +3,8 @@
 
 <!-- Tasks by priority + DAG. A task delivers one complete behavior; ≤30 min target (≤60 hard).
      More than 3 files in a task is a PLAN-3 warning, not an error.
-     `risk` is optional: `data`, `security` or `contract`. A task with `risk`, or with `determined: decisao`,
+     `risk` is optional: `data`, `security` or `contract`. A task with `risk`, or with `determined: decisao`
+     (in both, an empty or unknown value counts too),
      is of risk and gets its own review in execution; every other task is covered by its block review.
      The marker above declares the format: with it, the MGR runtime's `spec validate` (see the `spec-create` skill) checks presence too.
      Field KEYS stay in English (they are the parseable identity); the VALUES are written in
@@ -44,7 +45,8 @@
 
 ## Lugares de cada regra
 
-<!-- One block per rule the plan changes or creates. Search the project before the checkpoint,
+<!-- This heading is format identity and stays as written, in any language.
+     One block per rule the plan changes or creates. Search the project before the checkpoint,
      and write the places the search found: one per line, each ending in [code:<path>:<line>].
      "Not covered" names what the search did not reach (e.g. installed copies, which change only with `update`).
      Shape of each block:

@@ -374,7 +374,9 @@ It changes no rule, no behaviour and no artifact the plan names.
 If the plan really is wrong or insufficient (missing dependency, badly defined artifact) →
 **STOP** and report back to the Planner. Replanning is not the Executor's role.
 
-A forgotten place (`L4.3`) is not a wrong plan. Any other error of the plan stops the work.
+A forgotten place (`L4.3`) is not a wrong plan. Neither is a line of the plan's list of places that went stale
+because the task deleted or shortened the file it names: the line is updated when that task closes. Any other error of the
+plan stops the work.
 
 ### L4.5 — Added scope is never absorbed silently `[All]`
 
@@ -457,7 +459,7 @@ The absence of a correct seam is information to report, not a reason to write a 
 Measured **separately** and reported **side by side**: **never** re-rank one against the other nor
 merge the findings — the separation exists so one cannot mask the other.
 
-### L6.2 — Anti-self-confirmation `[Verifier]`
+### L6.2 — Anti-self-confirmation `[Planner, Executor, Verifier]`
 
 **Who reviews is not who wrote.** Verification reloads from disk and treats the spec as the only
 ground; it does not use the conversation that produced the code. The window that wrote an artifact
@@ -465,6 +467,9 @@ carries the reasoning that produced its defect, and is the worst auditor of it. 
 cannot isolate the context, review anyway and say so in the report: *"reviewed in the authoring
 context — anti-self-confirmation degraded"*. **Declared degradation is acceptable; silent
 degradation is the failure.**
+
+**A correction made after a review is new code:** what it changed is reviewed again before the proof of the
+review is recorded, and only what it changed.
 
 **Where it is mandatory:** the review of each priority block, before the block closes, the review of
 each task of risk, and the closing gate. A task without risk is covered by the review of its block, and its self-check does not

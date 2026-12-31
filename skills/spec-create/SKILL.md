@@ -201,7 +201,7 @@ signature or line — and `decisao` when a choice is left open; closed vocabular
 and the optional `risk` (`data`, `security` or `contract`, for a task that can lose user data, touches
 security or permission, changes a public contract or an installed layout; any other value is `PLAN-14`,
 an error under the plan marker and a warning without it).
-A task is of risk when it declares `risk` or when its `determined` is `decisao`; with the execution
+A task is of risk when it declares `risk` or when its `determined` is `decisao` (in both, an empty or unknown value counts too); with the execution
 log in format 3, the one of the template, only a task of risk gets its own review during execution.
 The keys are the parseable identity; the values are written in the user's language. `artifact`
 is the rail of L4.3: name, shape, signature and QUANTITY. Run `node {{MGR_RUNTIME}} spec validate` on the plan
@@ -234,7 +234,7 @@ Summary of what changed · tests (green?) · INCREMENTAL update of `/docs/sdd/` 
 `node {{MGR_RUNTIME}} spec commit-check <slug>`. On exit 1, do not ask: show the refusal, send the
 paths it names to an independent review (`mgr-review`, which did not write them), record that review
 with `node {{MGR_RUNTIME}} spec reviewed <slug> <taskId>` (or `--degraded <reason>`, with the reason
-declared) and run the check again. Stage each reviewed file whole: a partial staging is refused. A
+declared) and run the check again. What that review leads you to correct is reviewed again before it is recorded. Stage each reviewed file whole: a partial staging is refused. A
 review that covers more than one task is recorded with the plan task that asked for it. The block
 review is recorded the same way, on the task that closes its block.
 **Commit (with confirmation, never automatic):**
@@ -246,7 +246,8 @@ only on an explicit "yes".
 display the checklist (gates green, convention ok, `git log origin/<branch>..<branch>` of
 what goes up) and ask; diverged remote → halt; PR flow → suggest opening the PR.
 **Final review (the closing gate, mandatory: `L6.2`):** commission the `code-analyzer` to `mgr-review`,
-in the full mode, over the whole feature, before the human commit.
+in the full mode, over the whole feature, before the human commit. What is corrected after it is reviewed again by
+`mgr-review`, and only that, before `spec reviewed` (`L6.2`).
 **AI-First evidence (conditional on the CONSTITUTION):** check the project policy.
 `enabled` → invoke `evidence-capture` passing the slug (MANDATORY on every feature —
 policy is not a per-case choice); it records `specs/<slug>/ai/`, updates `ai/index.md`,

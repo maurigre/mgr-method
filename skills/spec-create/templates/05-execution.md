@@ -4,7 +4,7 @@
 <!-- Real-time log, written while each task runs. The marker above declares the format: with it, the
      MGR runtime's `spec validate` checks that every task `done` in the plan has its block here, and a
      row in the cost table. A task without risk declares `review: block`; a task of risk (`risk` or
-     `determined: decisao`) declares its own review, `independent` or `degraded`. When every task of a
+     `determined: decisao`; in both, an empty or unknown value counts too) declares its own review, `independent` or `degraded`. When every task of a
      block is `done`, the block's record (`## Block P<n> — <title>`) must carry `review`, `summary`,
      `open` and `outside_list`; `spec done` refuses the task that closes the block until it is complete.
      The block heading, the field KEYS and the `## Custo de comissão` heading are format identity and

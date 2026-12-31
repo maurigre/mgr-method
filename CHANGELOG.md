@@ -8,12 +8,17 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) · [SemVer]
   [ADR-0045](docs/adr/0045-revisao-por-bloco-e-lugares-de-cada-regra.md)): a task sem risco registra
   `review: block`, e cada bloco terminado tem `## Block P<n> — <título>` com `review`, `summary`, `open` e
   `outside_list`. **`EXEC-5`** acusa o registro ausente ou incompleto, e o `spec done` recusa a task que
-  fecha o bloco, mostrando o texto de cada `EXEC-*`. Os logs nos formatos 1 e 2 são conferidos como antes;
+  fecha o bloco, mostrando o texto de cada `EXEC-*`. Os logs nos formatos 1 e 2 são conferidos como antes, salvo
+  o `EXEC-4`, que como aviso deixa de fazer o `spec done` recusar a task no formato 2;
   passar do 2 para o 3 é trocar o marcador à mão e escrever o registro de cada bloco já fechado.
 - **Campo `risk` na task do plano** (`data`, `security` ou `contract`) e **`PLAN-14`**, que acusa valor fora do
   vocabulário. Task com `risk` ou com `determined: decisao` é de risco: `review: block` nela dá `EXEC-2`.
+  Valor vazio ou fora do vocabulário em qualquer dos dois também conta como risco. O `spec next --json` traz
+  `risk` e `riskDeclared` na task oferecida.
 - **Seção "Lugares de cada regra" no template do plano:** para cada regra alterada, o padrão buscado, os
   lugares achados (conferidos pelo `PROV-2`) e o que ficou sem cobertura.
+- **Correção feita depois de uma revisão é revisada de novo**, só no que mudou, antes do `spec reviewed` (`L6.2`,
+  que passa a obrigar também quem planeja e quem executa).
 - **Seção "Defects that escaped" no template do `06-completion.md`**, com quatro números e a declaração de que
   o resultado é indício, não prova.
 - **Compactação por tempo parado desligada por padrão** (emenda de 2026-12-18, DT-16): o config ganha
